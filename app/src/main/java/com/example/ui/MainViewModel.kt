@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -110,6 +111,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _updateUiState = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
     val updateUiState: StateFlow<UpdateUiState> = _updateUiState.asStateFlow()
 
+    // Update found by the automatic check at app launch (null = nothing to show).
+    private val _autoUpdatePrompt = MutableStateFlow<UpdateUiState.UpdateAvailable?>(null)
+    val autoUpdatePrompt: StateFlow<UpdateUiState.UpdateAvailable?> = _autoUpdatePrompt.asStateFlow()
+
     init {
         val db = AppDatabase.getInstance(application)
         val prefs = AppPreferences(application)
@@ -118,7 +123,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.ensureSeeded()
             _isSeeded.value = true
+            autoCheckForUpdates()
         }
+    }
+
+    /**
+     * Runs once per app launch. If a manifest URL was saved earlier, checks it silently
+     * (no loading UI, errors ignored) and exposes the result through [autoUpdatePrompt].
+     */
+    private suspend fun autoCheckForUpdates() {
+        val settings = repository.settingsFlow.first()
+        val url = settings.remoteManifestUrl
+        if (url.isBlank()) return
+        val result = runCatching {
+            repository.checkOnlineUpdate(url, settings.catalogVersion)
+        }.getOrNull()
+        if (result is OnlineUpdateResult.UpdateAvailable) {
+            _autoUpdatePrompt.value = UpdateUiState.UpdateAvailable(
+                manifest = result.manifest,
+                hasNewCatalog = result.hasNewCatalog,
+                hasNewAppBinary = result.hasNewAppBinary
+            )
+        }
+    }
+
+    fun dismissAutoUpdatePrompt() {
+        _autoUpdatePrompt.value = null
+    }
+
+    fun applyAutoUpdatePrompt(manifest: RemoteManifestDto) {
+        _autoUpdatePrompt.value = null
+        applyManifestUpdate(manifest)
     }
 
     val uiState: StateFlow<MainUiState> = combine(
