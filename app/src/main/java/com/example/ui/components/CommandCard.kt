@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -63,6 +64,18 @@ fun extractCommandPlaceholders(command: String): List<String> {
         .map { it.groupValues[1] }
         .distinct()
         .toList()
+}
+
+fun shellPromptPrefix(shellType: String): String {
+    return when (shellType.trim().lowercase()) {
+        "powershell", "pwsh" -> "PS>"
+        "cmd", "command prompt" -> "CMD>"
+        "bash", "bash / linux", "linux", "sh", "zsh", "ssh" -> "$"
+        "python" -> ">>>"
+        "sql", "sql / db" -> "SQL>"
+        "terminal", "cli", "" -> ">"
+        else -> "${shellType.trim().take(10)}>"
+    }
 }
 
 @Composable
@@ -182,11 +195,39 @@ fun CommandCard(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            // Badges row (Admin required / Custom)
+            // Badges row (Execution Environment / Admin required / Custom)
             Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val displayShell = item.shellType.trim().ifBlank { "Terminal" }
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Terminal,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = displayShell,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                }
                 if (item.requiresAdmin) {
                     Surface(
                         shape = RoundedCornerShape(50),
@@ -237,7 +278,7 @@ fun CommandCard(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // PowerShell Code Terminal Box (Always LTR)
+            // Command Terminal Box (Always LTR)
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Box(
                     modifier = Modifier
@@ -252,7 +293,7 @@ fun CommandCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "PS>",
+                            text = shellPromptPrefix(item.shellType),
                             style = CodeTextStyle,
                             color = TerminalAccent,
                             fontWeight = FontWeight.Bold

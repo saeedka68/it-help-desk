@@ -32,6 +32,7 @@ data class RemoteCommandDto(
     val titleFa: String,
     val descriptionFa: String,
     val notesFa: String = "",
+    val shellType: String = "PowerShell",
     val requiresAdmin: Boolean = true,
     val sortOrder: Int = 100
 )

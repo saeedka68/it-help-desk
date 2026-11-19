@@ -146,7 +146,7 @@ fun FavoritesAndRecentScreen(
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(
-                                text = "می‌توانید اسکرین‌شات‌ها، دیاگرام‌های شبکه، اسکریپت‌های ps1 و فایل‌های راهنما را آپلود کرده و مستقیماً در برنامه مشاهده کنید.",
+                                text = "می‌توانید اسکرین‌شات‌ها، دیاگرام‌های شبکه، اسکریپت‌ها (ps1، bat، sh) و فایل‌های راهنما را آپلود کرده و مستقیماً در برنامه مشاهده کنید.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

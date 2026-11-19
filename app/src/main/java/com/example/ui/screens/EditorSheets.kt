@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -73,12 +74,22 @@ import com.example.ui.components.AttachmentPreviewGallery
 import com.example.ui.components.CloudPillButton
 import com.example.ui.components.categoryAccentPalette
 import com.example.ui.components.categoryIconOptions
+import com.example.ui.components.shellPromptPrefix
 import com.example.ui.theme.CodeTextStyle
 import com.example.ui.theme.TerminalAccent
 import com.example.ui.theme.TerminalBg
 import com.example.ui.theme.TerminalBorder
 import com.example.ui.theme.TerminalText
 import kotlinx.coroutines.launch
+
+private val presetShellRunners = listOf(
+    "CMD",
+    "PowerShell",
+    "Bash / Linux",
+    "Terminal",
+    "Python",
+    "SQL"
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -182,7 +193,7 @@ fun ParameterBuilderSheet(
                 ) {
                     Row(modifier = Modifier.horizontalScroll(rememberScrollState())) {
                         Text(
-                            text = "PS> ",
+                            text = "${shellPromptPrefix(item.shellType)} ",
                             style = CodeTextStyle,
                             color = TerminalAccent,
                             fontWeight = FontWeight.Bold
@@ -245,6 +256,7 @@ fun CommandEditorSheet(
         descriptionFa: String,
         notesFa: String,
         requiresAdmin: Boolean,
+        shellType: String,
         pendingAttachments: List<SavedAttachmentFile>
     ) -> Unit
 ) {
@@ -263,6 +275,15 @@ fun CommandEditorSheet(
     var descriptionFa by remember(editingCommand) { mutableStateOf(editingCommand?.descriptionFa.orEmpty()) }
     var notesFa by remember(editingCommand) { mutableStateOf(editingCommand?.notesFa.orEmpty()) }
     var requiresAdmin by remember(editingCommand) { mutableStateOf(editingCommand?.requiresAdmin ?: true) }
+
+    val initialShell = editingCommand?.shellType?.trim()?.ifBlank { "Terminal" } ?: "Terminal"
+    val initialMatch = presetShellRunners.find { it.equals(initialShell, ignoreCase = true) }
+    var selectedShellPreset by remember(editingCommand) {
+        mutableStateOf(initialMatch ?: "__CUSTOM__")
+    }
+    var customShellInput by remember(editingCommand) {
+        mutableStateOf(if (initialMatch == null) initialShell else "")
+    }
     var validationError by remember { mutableStateOf<String?>(null) }
 
     val pendingFiles = remember(editingCommand?.id) { mutableStateListOf<SavedAttachmentFile>() }
@@ -380,6 +401,115 @@ fun CommandEditorSheet(
                     .testTag("input_command_title")
             )
 
+            // Execution environment (Shell / Runner) selector
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "محیط اجرا (Shell / ابزار اجرا) *",
+                    style = MaterialTheme.typography.labelLarge
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    presetShellRunners.forEach { runner ->
+                        val isSelected = selectedShellPreset == runner
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(50))
+                                .clickable {
+                                    selectedShellPreset = runner
+                                    validationError = null
+                                }
+                                .testTag("shell_chip_$runner")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Terminal,
+                                    contentDescription = null,
+                                    tint = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = runner,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    val isCustomSelected = selectedShellPreset == "__CUSTOM__"
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (isCustomSelected) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (isCustomSelected) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(50))
+                            .clickable {
+                                selectedShellPreset = "__CUSTOM__"
+                                validationError = null
+                            }
+                            .testTag("shell_chip_custom")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "سایر (دلخواه)",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (isCustomSelected) MaterialTheme.colorScheme.onTertiary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                if (selectedShellPreset == "__CUSTOM__") {
+                    OutlinedTextField(
+                        value = customShellInput,
+                        onValueChange = {
+                            customShellInput = it
+                            validationError = null
+                        },
+                        label = { Text("نام محیط اجرای دلخواه *") },
+                        placeholder = { Text("مثال: Docker، Cisco IOS، MikroTik، Git Bash") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("input_custom_shell")
+                    )
+                }
+            }
+
+            val resolvedShell = if (selectedShellPreset == "__CUSTOM__") customShellInput.trim() else selectedShellPreset
+            val commandPlaceholder = when (resolvedShell.lowercase()) {
+                "cmd" -> "ipconfig /flushdns"
+                "powershell" -> "Clear-DnsClientCache"
+                "bash / linux" -> "sudo systemctl status nginx"
+                "python" -> "python3 -m http.server 8080"
+                "sql" -> "SELECT * FROM users;"
+                else -> "ping 8.8.8.8"
+            }
+
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 OutlinedTextField(
                     value = command,
@@ -387,8 +517,8 @@ fun CommandEditorSheet(
                         command = it
                         validationError = null
                     },
-                    label = { Text("PowerShell Command *") },
-                    placeholder = { Text("Clear-DnsClientCache") },
+                    label = { Text("متن دستور (Command) *") },
+                    placeholder = { Text(commandPlaceholder) },
                     textStyle = CodeTextStyle,
                     minLines = 2,
                     maxLines = 4,
@@ -438,7 +568,7 @@ fun CommandEditorSheet(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "نیاز به اجرای PowerShell به صورت Administrator",
+                    text = "نیاز به اجرای دستور با دسترسی مدیر (Administrator / sudo)",
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.weight(1f)
                 )
@@ -533,10 +663,16 @@ fun CommandEditorSheet(
                 text = if (editingCommand == null) "ذخیره و افزودن دستور" else "ثبت تغییرات دستور",
                 icon = Icons.Rounded.Save,
                 onClick = {
+                    val finalShell = if (selectedShellPreset == "__CUSTOM__") {
+                        customShellInput.trim()
+                    } else {
+                        selectedShellPreset
+                    }
                     when {
                         selectedCategory == null -> validationError = "لطفاً یک دسته‌بندی انتخاب کنید."
                         titleFa.isBlank() -> validationError = "عنوان فارسی دستور را وارد کنید."
-                        command.isBlank() -> validationError = "متن دستور PowerShell را وارد کنید."
+                        finalShell.isBlank() -> validationError = "نام محیط اجرای دستور (مثل CMD، PowerShell یا Bash) را وارد کنید."
+                        command.isBlank() -> validationError = "متن دستور را وارد کنید."
                         descriptionFa.isBlank() -> validationError = "توضیحات کاربرد دستور را وارد کنید."
                         else -> onSave(
                             editingCommand?.id,
@@ -546,6 +682,7 @@ fun CommandEditorSheet(
                             descriptionFa,
                             notesFa,
                             requiresAdmin,
+                            finalShell,
                             pendingFiles.toList()
                         )
                     }

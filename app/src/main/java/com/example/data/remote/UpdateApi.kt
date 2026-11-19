@@ -27,7 +27,7 @@ interface UpdateApi {
 
         fun create(moshi: Moshi = createMoshi()): UpdateApi {
             val logging = HttpLoggingInterceptor().apply {
-                level = HttpLoggingInterceptor.Level.BASIC
+                level = HttpLoggingInterceptor.Level.NONE
             }
             val client = OkHttpClient.Builder()
                 .connectTimeout(15, TimeUnit.SECONDS)
@@ -48,7 +48,7 @@ interface UpdateApi {
 interface GitHubSyncApi {
     @GET("repos/{owner}/{repo}/contents/{path}")
     suspend fun getFileContent(
-        @Header("Authorization") authHeader: String,
+        @Header("Authorization") authHeader: String? = null,
         @Header("Accept") accept: String = "application/vnd.github+json",
         @Header("X-GitHub-Api-Version") apiVersion: String = "2022-11-28",
         @Path("owner") owner: String,
@@ -70,8 +70,9 @@ interface GitHubSyncApi {
 
     companion object {
         fun create(moshi: Moshi = UpdateApi.createMoshi()): GitHubSyncApi {
+            // Never log Authorization headers or token payloads.
             val logging = HttpLoggingInterceptor().apply {
-                level = HttpLoggingInterceptor.Level.BASIC
+                level = HttpLoggingInterceptor.Level.NONE
             }
             val client = OkHttpClient.Builder()
                 .connectTimeout(20, TimeUnit.SECONDS)

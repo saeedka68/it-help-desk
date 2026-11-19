@@ -33,7 +33,11 @@ data class AppSettings(
     val githubFilePath: String = DEFAULT_GITHUB_FILE_PATH,
     val hasGitHubToken: Boolean = false,
     val lastGitHubPushAt: Long = 0L,
-    val lastGitHubPushMessage: String = ""
+    val lastGitHubPushMessage: String = "",
+    val lastGitHubFileSha: String = "",
+    val hasPendingLocalChanges: Boolean = false,
+    val lastSnapshotAt: Long = 0L,
+    val lastSnapshotReason: String = ""
 )
 
 class AppPreferences(private val context: Context) {
@@ -50,6 +54,10 @@ class AppPreferences(private val context: Context) {
         val GITHUB_TOKEN_ENC = stringPreferencesKey("github_token_enc")
         val LAST_GITHUB_PUSH_AT = longPreferencesKey("last_github_push_at")
         val LAST_GITHUB_PUSH_MESSAGE = stringPreferencesKey("last_github_push_message")
+        val LAST_GITHUB_FILE_SHA = stringPreferencesKey("last_github_file_sha")
+        val HAS_PENDING_LOCAL_CHANGES = booleanPreferencesKey("has_pending_local_changes")
+        val LAST_SNAPSHOT_AT = longPreferencesKey("last_snapshot_at")
+        val LAST_SNAPSHOT_REASON = stringPreferencesKey("last_snapshot_reason")
     }
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -68,7 +76,11 @@ class AppPreferences(private val context: Context) {
             githubFilePath = prefs[Keys.GITHUB_FILE_PATH]?.takeIf { it.isNotBlank() } ?: DEFAULT_GITHUB_FILE_PATH,
             hasGitHubToken = encryptedToken.isNotBlank(),
             lastGitHubPushAt = prefs[Keys.LAST_GITHUB_PUSH_AT] ?: 0L,
-            lastGitHubPushMessage = prefs[Keys.LAST_GITHUB_PUSH_MESSAGE] ?: ""
+            lastGitHubPushMessage = prefs[Keys.LAST_GITHUB_PUSH_MESSAGE] ?: "",
+            lastGitHubFileSha = prefs[Keys.LAST_GITHUB_FILE_SHA] ?: "",
+            hasPendingLocalChanges = prefs[Keys.HAS_PENDING_LOCAL_CHANGES] ?: false,
+            lastSnapshotAt = prefs[Keys.LAST_SNAPSHOT_AT] ?: 0L,
+            lastSnapshotReason = prefs[Keys.LAST_SNAPSHOT_REASON] ?: ""
         )
     }
 
@@ -88,6 +100,10 @@ class AppPreferences(private val context: Context) {
         context.dataStore.edit { it[Keys.GITHUB_AUTO_PUSH] = enabled }
     }
 
+    suspend fun markLocalChangesPending(pending: Boolean = true) {
+        context.dataStore.edit { it[Keys.HAS_PENDING_LOCAL_CHANGES] = pending }
+    }
+
     suspend fun saveGitHubSyncConfig(
         repo: String,
         branch: String,
@@ -105,6 +121,12 @@ class AppPreferences(private val context: Context) {
         val cleanPath = filePath.trim().trimStart('/').ifBlank { DEFAULT_GITHUB_FILE_PATH }
 
         context.dataStore.edit { prefs ->
+            val oldRepo = prefs[Keys.GITHUB_REPO] ?: DEFAULT_GITHUB_REPO
+            val oldBranch = prefs[Keys.GITHUB_BRANCH] ?: DEFAULT_GITHUB_BRANCH
+            val oldPath = prefs[Keys.GITHUB_FILE_PATH] ?: DEFAULT_GITHUB_FILE_PATH
+            if (oldRepo != cleanRepo || oldBranch != cleanBranch || oldPath != cleanPath) {
+                prefs[Keys.LAST_GITHUB_FILE_SHA] = ""
+            }
             prefs[Keys.GITHUB_REPO] = cleanRepo
             prefs[Keys.GITHUB_BRANCH] = cleanBranch
             prefs[Keys.GITHUB_FILE_PATH] = cleanPath
@@ -132,6 +154,8 @@ class AppPreferences(private val context: Context) {
 
     suspend fun recordGitHubPush(
         newCatalogVersion: String? = null,
+        newFileSha: String? = null,
+        clearPendingLocalChanges: Boolean = false,
         message: String,
         pushedAt: Long = System.currentTimeMillis()
     ) {
@@ -139,8 +163,62 @@ class AppPreferences(private val context: Context) {
             if (!newCatalogVersion.isNullOrBlank()) {
                 prefs[Keys.CATALOG_VERSION] = newCatalogVersion
             }
+            if (!newFileSha.isNullOrBlank()) {
+                prefs[Keys.LAST_GITHUB_FILE_SHA] = newFileSha
+            }
+            if (clearPendingLocalChanges) {
+                prefs[Keys.HAS_PENDING_LOCAL_CHANGES] = false
+            }
             prefs[Keys.LAST_GITHUB_PUSH_AT] = pushedAt
             prefs[Keys.LAST_GITHUB_PUSH_MESSAGE] = message
+        }
+    }
+
+    suspend fun recordGitHubPull(
+        newCatalogVersion: String? = null,
+        newFileSha: String? = null,
+        keepPendingLocalChanges: Boolean? = null,
+        message: String,
+        checkedAt: Long = System.currentTimeMillis()
+    ) {
+        context.dataStore.edit { prefs ->
+            if (!newCatalogVersion.isNullOrBlank()) {
+                prefs[Keys.CATALOG_VERSION] = newCatalogVersion
+            }
+            if (!newFileSha.isNullOrBlank()) {
+                prefs[Keys.LAST_GITHUB_FILE_SHA] = newFileSha
+            }
+            if (keepPendingLocalChanges != null) {
+                prefs[Keys.HAS_PENDING_LOCAL_CHANGES] = keepPendingLocalChanges
+            }
+            prefs[Keys.LAST_UPDATE_CHECK_AT] = checkedAt
+            prefs[Keys.LAST_UPDATE_MESSAGE] = message
+            prefs[Keys.LAST_GITHUB_PUSH_AT] = checkedAt
+            prefs[Keys.LAST_GITHUB_PUSH_MESSAGE] = message
+        }
+    }
+
+    suspend fun recordSnapshot(
+        snapshotAt: Long,
+        reasonFa: String
+    ) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.LAST_SNAPSHOT_AT] = snapshotAt
+            prefs[Keys.LAST_SNAPSHOT_REASON] = reasonFa
+        }
+    }
+
+    suspend fun restoreSnapshotSyncState(
+        catalogVersion: String,
+        lastGitHubFileSha: String,
+        hasPendingLocalChanges: Boolean,
+        message: String
+    ) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.CATALOG_VERSION] = catalogVersion
+            prefs[Keys.LAST_GITHUB_FILE_SHA] = lastGitHubFileSha
+            prefs[Keys.HAS_PENDING_LOCAL_CHANGES] = hasPendingLocalChanges
+            prefs[Keys.LAST_UPDATE_MESSAGE] = message
         }
     }
 
@@ -161,6 +239,8 @@ class AppPreferences(private val context: Context) {
     suspend fun resetCatalogVersion() {
         context.dataStore.edit { prefs ->
             prefs[Keys.CATALOG_VERSION] = SeedCatalog.BUNDLED_VERSION
+            prefs[Keys.LAST_GITHUB_FILE_SHA] = ""
+            prefs[Keys.HAS_PENDING_LOCAL_CHANGES] = false
             prefs[Keys.LAST_UPDATE_MESSAGE] = "بازنشانی به نسخه پایه"
         }
     }

@@ -5,13 +5,16 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.CommandRepository
+import com.example.data.GitHubPullResult
 import com.example.data.GitHubPushResult
+import com.example.data.GitHubTwoWaySyncResult
 import com.example.data.OnlineUpdateResult
 import com.example.data.local.AppDatabase
 import com.example.data.local.AppPreferences
 import com.example.data.local.AppSettings
 import com.example.data.local.AttachmentEntity
 import com.example.data.local.AttachmentStorage
+import com.example.data.local.CatalogSnapshotStorage
 import com.example.data.local.CommandCategoryEntity
 import com.example.data.local.CommandItemEntity
 import com.example.data.local.SavedAttachmentFile
@@ -52,6 +55,7 @@ sealed interface GitHubPushUiState {
     data object Idle : GitHubPushUiState
     data object Pushing : GitHubPushUiState
     data class Success(val messageFa: String) : GitHubPushUiState
+    data class Conflict(val remoteSha: String, val messageFa: String) : GitHubPushUiState
     data class Error(val messageFa: String) : GitHubPushUiState
 }
 
@@ -68,7 +72,8 @@ data class MainUiState(
     val allAttachments: List<AttachmentEntity> = emptyList(),
     val searchQuery: String = "",
     val selectedFilter: HomeFilter = HomeFilter.ALL_CATEGORIES,
-    val settings: AppSettings = AppSettings()
+    val settings: AppSettings = AppSettings(),
+    val hasPreSyncSnapshot: Boolean = false
 ) {
     val attachmentsByCommandId: Map<String, List<AttachmentEntity>>
         get() = allAttachments.groupBy { it.commandId }
@@ -93,6 +98,7 @@ data class MainUiState(
                     append(cmd.command).append(' ')
                     append(cmd.descriptionFa).append(' ')
                     append(cmd.notesFa).append(' ')
+                    append(cmd.shellType).append(' ')
                     if (cat != null) {
                         append(cat.titleFa).append(' ').append(cat.subtitleFa)
                     }
@@ -134,7 +140,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         val db = AppDatabase.getInstance(application)
         val prefs = AppPreferences(application)
-        repository = CommandRepository(db.commandDao(), prefs)
+        val snapshotStorage = CatalogSnapshotStorage(application)
+        repository = CommandRepository(
+            dao = db.commandDao(),
+            preferences = prefs,
+            snapshotStorage = snapshotStorage
+        )
 
         viewModelScope.launch {
             repository.ensureSeeded()
@@ -197,7 +208,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             allAttachments = attachments,
             searchQuery = query,
             selectedFilter = filter,
-            settings = settings
+            settings = settings,
+            hasPreSyncSnapshot = repository.hasPreSyncSnapshot() || settings.lastSnapshotAt > 0L
         )
     }.stateIn(
         scope = viewModelScope,
@@ -233,6 +245,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         descriptionFa: String,
         notesFa: String,
         requiresAdmin: Boolean,
+        shellType: String = "PowerShell",
         pendingAttachments: List<SavedAttachmentFile> = emptyList(),
         onDone: () -> Unit = {}
     ) {
@@ -244,7 +257,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 command = command,
                 descriptionFa = descriptionFa,
                 notesFa = notesFa,
-                requiresAdmin = requiresAdmin
+                requiresAdmin = requiresAdmin,
+                shellType = shellType
             )
             pendingAttachments.forEach { file ->
                 repository.saveAttachment(savedId, file)
@@ -369,6 +383,69 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun pullFromGitHubNow(forceApply: Boolean = false) {
+        autoPushJob?.cancel()
+        viewModelScope.launch {
+            _gitHubPushUiState.value = GitHubPushUiState.Pushing
+            when (val res = repository.pullFromGitHub(forceApply = forceApply)) {
+                is GitHubPullResult.AlreadyUpToDate -> {
+                    val msg = if (res.hasPendingLocalChanges) {
+                        "فایل مخزن بدون تغییر است (SHA برابر)؛ تغییرات محلی شما آماده ارسال هستند."
+                    } else {
+                        "تغییر جدیدی در مخزن گیت‌هاب وجود ندارد (SHA برابر است)."
+                    }
+                    _gitHubPushUiState.value = GitHubPushUiState.Success(msg)
+                }
+                is GitHubPullResult.Updated -> {
+                    _gitHubPushUiState.value = GitHubPushUiState.Success(
+                        "نسخه ${res.catalogVersion} از GitHub دریافت و ادغام شد (${res.commandsCount} دستور)."
+                    )
+                }
+                is GitHubPullResult.Error -> {
+                    _gitHubPushUiState.value = GitHubPushUiState.Error(res.messageFa)
+                }
+            }
+        }
+    }
+
+    fun twoWaySyncWithGitHub() {
+        autoPushJob?.cancel()
+        viewModelScope.launch {
+            _gitHubPushUiState.value = GitHubPushUiState.Pushing
+            when (val res = repository.twoWaySyncWithGitHub()) {
+                is GitHubTwoWaySyncResult.AlreadySynced -> {
+                    _gitHubPushUiState.value = GitHubPushUiState.Success(res.messageFa)
+                }
+                is GitHubTwoWaySyncResult.Synced -> {
+                    _gitHubPushUiState.value = GitHubPushUiState.Success(res.messageFa)
+                }
+                is GitHubTwoWaySyncResult.Conflict -> {
+                    _gitHubPushUiState.value = GitHubPushUiState.Conflict(
+                        remoteSha = res.remoteSha,
+                        messageFa = res.messageFa
+                    )
+                }
+                is GitHubTwoWaySyncResult.Error -> {
+                    _gitHubPushUiState.value = GitHubPushUiState.Error(res.messageFa)
+                }
+            }
+        }
+    }
+
+    fun restoreLastSnapshot(onResult: (Result<String>) -> Unit = {}) {
+        viewModelScope.launch {
+            val res = repository.restoreLastSnapshot()
+            res.onSuccess { msg ->
+                _gitHubPushUiState.value = GitHubPushUiState.Success(msg)
+            }.onFailure { err ->
+                _gitHubPushUiState.value = GitHubPushUiState.Error(
+                    err.localizedMessage ?: "خطا در بازیابی آخرین بکاپ"
+                )
+            }
+            onResult(res)
+        }
+    }
+
     fun clearGitHubPushState() {
         _gitHubPushUiState.value = GitHubPushUiState.Idle
     }
@@ -389,6 +466,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         when (val result = repository.pushCatalogToGitHub(changelogFa)) {
             is GitHubPushResult.Success -> {
                 _gitHubPushUiState.value = GitHubPushUiState.Success(result.messageFa)
+            }
+            is GitHubPushResult.Conflict -> {
+                _gitHubPushUiState.value = GitHubPushUiState.Conflict(
+                    remoteSha = result.remoteSha,
+                    messageFa = result.messageFa
+                )
             }
             is GitHubPushResult.Error -> {
                 _gitHubPushUiState.value = GitHubPushUiState.Error(result.messageFa)

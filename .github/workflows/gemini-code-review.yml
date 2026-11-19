@@ -1,0 +1,195 @@
+name: Gemini AI Code Review & Auto-Fix
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      delivery_mode:
+        description: "How to return suggested fixes (pull_request or commit)"
+        required: false
+        default: "pull_request"
+        type: choice
+        options:
+          - pull_request
+          - commit
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: gemini-review-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gemini-review-and-fix:
+    # Skip bot/auto-fix commits to prevent infinite trigger loops
+    if: >-
+      (github.event.head_commit == null || !contains(github.event.head_commit.message, '[skip ci]')) &&
+      github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Detect Gradle version
+        id: gv
+        run: |
+          V=$(sed -n 's#.*gradle-\([0-9.]*\)-.*#\1#p' gradle/wrapper/gradle-wrapper.properties 2>/dev/null | head -1)
+          echo "version=${V:-9.3.1}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: ${{ steps.gv.outputs.version }}
+
+      - name: Create debug keystore
+        run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+      - name: Run initial Kotlin compile check
+        id: initial_compile
+        continue-on-error: true
+        run: |
+          if [ -f ./gradlew ]; then
+            chmod +x ./gradlew
+            GRADLE_CMD=./gradlew
+          else
+            GRADLE_CMD=gradle
+          fi
+          set +e
+          $GRADLE_CMD compileDebugKotlin --stacktrace \
+            --no-parallel \
+            --no-configuration-cache \
+            -Pkotlin.compiler.execution.strategy=daemon \
+            -Dorg.gradle.parallel=false 2>&1 | tee /tmp/gradle_compile.log
+          EXIT_CODE=${PIPESTATUS[0]}
+          echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
+          exit $EXIT_CODE
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Analyze changed files with Gemini API
+        id: gemini_review
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: gemini-2.5-flash
+          COMPILE_EXIT_CODE: ${{ steps.initial_compile.outputs.exit_code || '0' }}
+          COMPILE_LOG_PATH: /tmp/gradle_compile.log
+          REVIEW_REPORT_PATH: /tmp/gemini_review_report.md
+          GITHUB_EVENT_BEFORE: ${{ github.event.before }}
+        run: |
+          python3 .github/scripts/gemini_review_fix.py
+          cat /tmp/gemini_review_report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify compilation after Gemini fixes
+        id: verify_compile
+        if: steps.gemini_review.outputs.fixes_applied == 'true'
+        continue-on-error: true
+        run: |
+          if [ -f ./gradlew ]; then
+            GRADLE_CMD=./gradlew
+          else
+            GRADLE_CMD=gradle
+          fi
+          $GRADLE_CMD compileDebugKotlin --stacktrace \
+            --no-parallel \
+            --no-configuration-cache \
+            -Pkotlin.compiler.execution.strategy=daemon \
+            -Dorg.gradle.parallel=false
+
+      - name: Revert AI edits if verification compile failed when initial compile passed
+        if: >-
+          steps.gemini_review.outputs.fixes_applied == 'true' &&
+          steps.initial_compile.outcome == 'success' &&
+          steps.verify_compile.outcome != 'success'
+        run: |
+          echo "Verification compile failed after AI edits; reverting unsafe edits."
+          git checkout -- .
+
+      - name: Append verification status to report
+        if: steps.gemini_review.outputs.fixes_applied == 'true'
+        run: |
+          if [ "${{ steps.verify_compile.outcome }}" = "success" ]; then
+            echo "- **نتیجه کامپایل پس از اصلاحات Gemini:** موفق ✅" >> /tmp/gemini_review_report.md
+          else
+            echo "- **نتیجه کامپایل پس از اصلاحات Gemini:** ناموفق ⚠️ (لطفاً لاگ بیلد را بررسی کنید)" >> /tmp/gemini_review_report.md
+          fi
+
+      - name: Check for remaining modified files to publish
+        id: git_status
+        run: |
+          # Never commit temporary debug.keystore
+          git checkout -- debug.keystore 2>/dev/null || true
+          rm -f debug.keystore
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Commit fixes directly (when workflow_dispatch delivery_mode == commit)
+        if: >-
+          steps.git_status.outputs.has_changes == 'true' &&
+          github.event_name == 'workflow_dispatch' &&
+          inputs.delivery_mode == 'commit'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "fix(ai): apply Gemini AI review fixes [skip ci]"
+          git push origin HEAD:main
+
+      - name: Create Pull Request with Gemini AI fixes
+        if: >-
+          steps.git_status.outputs.has_changes == 'true' &&
+          !(github.event_name == 'workflow_dispatch' && inputs.delivery_mode == 'commit')
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          commit-message: "fix(ai): apply Gemini AI code review & compile fixes [skip ci]"
+          branch: "ai/gemini-autofix-${{ github.run_id }}"
+          base: main
+          delete-branch: true
+          title: "fix(ai): اصلاحات پیشنهادی Gemini AI برای شاخه main"
+          body-path: /tmp/gemini_review_report.md
+
+      - name: Comment review summary on Pull Request
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const reportPath = '/tmp/gemini_review_report.md';
+            if (!fs.existsSync(reportPath)) return;
+            const body = fs.readFileSync(reportPath, 'utf8');
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body
+            });

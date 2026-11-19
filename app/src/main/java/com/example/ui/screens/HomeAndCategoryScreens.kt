@@ -167,7 +167,7 @@ fun HomeScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "It ToolKit",
+                        text = "IT Toolkit",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.Bold
@@ -236,12 +236,12 @@ fun HomeScreen(
                         )
                         Column {
                             Text(
-                                text = "It ToolKit",
+                                text = "IT Toolkit",
                                 style = MaterialTheme.typography.titleLarge,
                                 color = MaterialTheme.colorScheme.onBackground
                             )
                             Text(
-                                text = "منوی تعاملی PowerShell • نسخه کاتالوگ ${uiState.settings.catalogVersion}",
+                                text = "جعبه ابزار تعاملی IT • نسخه کاتالوگ ${uiState.settings.catalogVersion}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -501,7 +501,7 @@ private fun HeroMenuBanner(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "منوی ابری دستورات PowerShell",
+                        text = "منوی ابری دستورات و ابزارهای IT",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -540,7 +540,7 @@ private fun HeroMenuBanner(
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = "نکته: برای اجرای اغلب دستورات در ویندوز، PowerShell را با گزینه Run as Administrator باز کنید.",
+                        text = "نکته: برای اجرای دستورات سیستمی با دسترسی کامل، محیط اجرایی (CMD، PowerShell یا ترمینال) را با دسترسی مدیر (Run as Administrator / sudo) باز کنید.",
                         style = MaterialTheme.typography.bodySmall,
                         color = cloudTokens.adminBadgeText
                     )
@@ -854,7 +854,7 @@ fun EmptyCommandsPlaceholder(
             text = if (isSearch) {
                 "عبارت دیگری امتحان کنید یا دستور دلخواه خود را به برنامه اضافه نمایید."
             } else {
-                "می‌توانید با دکمه زیر دستورات PowerShell جدیدی به این بخش اضافه کنید."
+                "می‌توانید با دکمه زیر دستورات و اسکریپت‌های جدیدی با محیط اجرای دلخواه به این بخش اضافه کنید."
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant

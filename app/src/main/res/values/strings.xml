@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">It ToolKit</string>
+    <string name="app_name">IT Toolkit</string>
     <string name="cd_search">جستجو</string>
     <string name="cd_clear_search">پاک کردن جستجو</string>
     <string name="cd_back">بازگشت</string>
@@ -12,5 +12,5 @@
     <string name="cd_delete">حذف</string>
     <string name="cd_edit">ویرایش</string>
     <string name="cd_about">درباره نرم افزار</string>
-    <string name="cd_app_logo">لوگوی برنامه It ToolKit</string>
+    <string name="cd_app_logo">لوگوی برنامه IT Toolkit</string>
 </resources>

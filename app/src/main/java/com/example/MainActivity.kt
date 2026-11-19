@@ -166,6 +166,9 @@ fun ITCommandsApp(
             is GitHubPushUiState.Success -> {
                 showToastMessage(gitHubPushState.messageFa)
             }
+            is GitHubPushUiState.Conflict -> {
+                showToastMessage(gitHubPushState.messageFa)
+            }
             is GitHubPushUiState.Error -> {
                 showToastMessage(gitHubPushState.messageFa)
             }
@@ -175,7 +178,7 @@ fun ITCommandsApp(
 
     fun copyToClipboard(text: String, toastMessage: String) {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("PowerShell Command", text))
+        clipboard.setPrimaryClip(ClipData.newPlainText("IT Command", text))
         showToastMessage(toastMessage)
     }
 
@@ -184,7 +187,7 @@ fun ITCommandsApp(
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, text)
         }
-        context.startActivity(Intent.createChooser(intent, "اشتراک‌گذاری دستور PowerShell"))
+        context.startActivity(Intent.createChooser(intent, "اشتراک‌گذاری دستور"))
     }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -504,7 +507,15 @@ fun ITCommandsApp(
                                             }
                                         },
                                         onCopyText = ::copyToClipboard,
-                                        onShowMessage = ::showToastMessage
+                                        onShowMessage = ::showToastMessage,
+                                        onTwoWaySyncNow = viewModel::twoWaySyncWithGitHub,
+                                        onPullFromGitHubNow = { viewModel.pullFromGitHubNow(forceApply = false) },
+                                        onRestoreLastSnapshot = {
+                                            viewModel.restoreLastSnapshot { res ->
+                                                res.onSuccess { showToastMessage(it) }
+                                                    .onFailure { showToastMessage(it.localizedMessage ?: "خطا در بازیابی بکاپ") }
+                                            }
+                                        }
                                     )
                                 }
                             }
@@ -526,7 +537,7 @@ fun ITCommandsApp(
             onViewAttachment = ::handleViewAttachment,
             onDeleteExistingAttachment = ::handleDeleteAttachment,
             onDismiss = { showCommandEditor = false },
-            onSave = { existingId, catId, titleFa, cmd, descFa, notesFa, reqAdmin, pendingFiles ->
+            onSave = { existingId, catId, titleFa, cmd, descFa, notesFa, reqAdmin, shellType, pendingFiles ->
                 viewModel.saveCommand(
                     existingId = existingId,
                     categoryId = catId,
@@ -535,6 +546,7 @@ fun ITCommandsApp(
                     descriptionFa = descFa,
                     notesFa = notesFa,
                     requiresAdmin = reqAdmin,
+                    shellType = shellType,
                     pendingAttachments = pendingFiles
                 ) {
                     showCommandEditor = false

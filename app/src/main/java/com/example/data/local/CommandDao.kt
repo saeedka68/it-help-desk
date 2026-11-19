@@ -104,6 +104,70 @@ interface CommandDao {
         upsertCommands(mergedCommands)
     }
 
+    /**
+     * Safely merges incoming remote catalog items with local custom items and user metadata.
+     * Local custom categories/commands and favorite/usage counters are always preserved.
+     * For non-custom IDs present on both sides, if a local item was edited more recently while offline,
+     * the newer local edit is preserved only when [preserveNewerLocalEdits] is true.
+     */
+    @Transaction
+    suspend fun mergeRemoteCatalog(
+        newCategories: List<CommandCategoryEntity>,
+        newCommands: List<CommandItemEntity>,
+        preserveNewerLocalEdits: Boolean
+    ): Pair<Int, Int> {
+        val existingCategories = getAllCategoriesOnce().associateBy { it.id }
+        val existingCommands = getAllCommandsOnce().associateBy { it.id }
+
+        val mergedCategories = newCategories.map { incoming ->
+            val old = existingCategories[incoming.id]
+            when {
+                old == null -> incoming
+                old.isCustom -> old
+                preserveNewerLocalEdits && old.updatedAt > incoming.updatedAt -> old
+                else -> incoming
+            }
+        }
+
+        val mergedCommands = newCommands.map { incoming ->
+            val old = existingCommands[incoming.id]
+            when {
+                old == null -> incoming
+                old.isCustom -> old.copy(
+                    isFavorite = old.isFavorite,
+                    lastCopiedAt = old.lastCopiedAt,
+                    copyCount = old.copyCount
+                )
+                preserveNewerLocalEdits && old.updatedAt > incoming.updatedAt -> old
+                else -> incoming.copy(
+                    isFavorite = old.isFavorite,
+                    lastCopiedAt = old.lastCopiedAt,
+                    copyCount = old.copyCount,
+                    isCustom = old.isCustom
+                )
+            }
+        }
+
+        if (mergedCategories.isNotEmpty()) {
+            upsertCategories(mergedCategories)
+        }
+        if (mergedCommands.isNotEmpty()) {
+            upsertCommands(mergedCommands)
+        }
+        return mergedCategories.size to mergedCommands.size
+    }
+
+    @Transaction
+    suspend fun restoreFromSnapshot(
+        snapshotCategories: List<CommandCategoryEntity>,
+        snapshotCommands: List<CommandItemEntity>
+    ) {
+        deleteAllCommands()
+        deleteAllCategories()
+        upsertCategories(snapshotCategories)
+        upsertCommands(snapshotCommands)
+    }
+
     @Transaction
     suspend fun resetToBundledDefaults(
         seedCategories: List<CommandCategoryEntity>,

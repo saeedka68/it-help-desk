@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.CreateNewFolder
@@ -39,15 +40,18 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FileOpen
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.SettingsBrightness
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -120,7 +124,10 @@ fun UpdateAndManageScreen(
     onResetDefaults: () -> Unit,
     onCopyText: (String, String) -> Unit,
     onShowMessage: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onTwoWaySyncNow: () -> Unit = {},
+    onPullFromGitHubNow: () -> Unit = {},
+    onRestoreLastSnapshot: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var manifestUrlInput by remember(uiState.settings.remoteManifestUrl) {
@@ -142,6 +149,7 @@ fun UpdateAndManageScreen(
     var showPasteImportDialog by remember { mutableStateOf(false) }
     var pastedJson by remember { mutableStateOf("") }
     var showResetConfirm by remember { mutableStateOf(false) }
+    var showRestoreSnapshotConfirm by remember { mutableStateOf(false) }
     var pendingExportJson by remember { mutableStateOf<String?>(null) }
 
     val createJsonFileLauncher = rememberLauncherForActivityResult(
@@ -248,6 +256,31 @@ fun UpdateAndManageScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showResetConfirm = false }) {
+                    Text("انصراف")
+                }
+            }
+        )
+    }
+
+    if (showRestoreSnapshotConfirm) {
+        AlertDialog(
+            onDismissRequest = { showRestoreSnapshotConfirm = false },
+            title = { Text("بازیابی آخرین بکاپ خودکار") },
+            text = {
+                Text("دستورات و دسته‌بندی‌ها به آخرین نسخه پشتیبان ثبت‌شده پیش از همگام‌سازی بازگردانده می‌شوند (فایل‌ها و تصاویر پیوست‌شده حفظ می‌شوند). ادامه می‌دهید؟")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showRestoreSnapshotConfirm = false
+                        onRestoreLastSnapshot()
+                    }
+                ) {
+                    Text("بازیابی بکاپ", color = MaterialTheme.colorScheme.primary)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRestoreSnapshotConfirm = false }) {
                     Text("انصراف")
                 }
             }
@@ -489,7 +522,7 @@ fun UpdateAndManageScreen(
             }
         }
 
-        // 1.5 Automatic GitHub Push Section
+        // 1.5 Two-Way GitHub Sync Section (Pull, Merge & Auto-Push with SHA Check)
         item {
             CloudSurfaceCard(
                 cornerRadius = 28.dp,
@@ -512,22 +545,55 @@ fun UpdateAndManageScreen(
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.CloudUpload,
+                                imageVector = Icons.Rounded.CloudSync,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(28.dp)
                             )
                             Column {
                                 Text(
-                                    text = "ارسال خودکار به GitHub (Auto-Push)",
+                                    text = "همگام‌سازی دوطرفه با GitHub",
                                     style = MaterialTheme.typography.titleLarge
                                 )
                                 Text(
-                                    text = "با فعال‌سازی، هر افزودن یا ویرایش دستور به‌طور خودکار در فایل update.json گیت‌هاب پوش می‌شود.",
+                                    text = "بررسی تغییر با SHA مخزن، ادغام ایمن (Pull) و ارسال خودکار تغییرات (Auto-Push).",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                        }
+                    }
+
+                    // SHA & Local Sync Status Pill
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            val shaShort = uiState.settings.lastGitHubFileSha.take(10).ifBlank { "ثبت‌نشده" }
+                            Text(
+                                text = "شناسه SHA ثبت‌شده: $shaShort",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (uiState.settings.hasPendingLocalChanges) {
+                                    "وضعیت محلی: دارای تغییرات جدید آماده ارسال به GitHub"
+                                } else {
+                                    "وضعیت محلی: همگام با آخرین وضعیت ذخیره‌شده"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (uiState.settings.hasPendingLocalChanges) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
                         }
                     }
 
@@ -551,7 +617,7 @@ fun UpdateAndManageScreen(
                                 Text(
                                     text = if (uiState.settings.hasGitHubToken) {
                                         if (uiState.settings.githubAutoPushEnabled) "فعال • تغییرات به‌طور خودکار ارسال می‌شوند"
-                                        else "غیرفعال • فقط با دکمه ارسال دستی انجام می‌شود"
+                                        else "غیرفعال • فقط با دکمه همگام‌سازی/ارسال دستی انجام می‌شود"
                                     } else {
                                         "ابتدا توکن دسترسی GitHub (PAT) را در زیر ثبت کنید"
                                     },
@@ -720,7 +786,7 @@ fun UpdateAndManageScreen(
                                 githubTokenInput = ""
                                 onShowMessage(
                                     if (willHaveToken) "تنظیمات گیت‌هاب ذخیره و Auto-Push فعال شد."
-                                    else "تنظیمات مخزن ذخیره شد. برای Auto-Push توکن را وارد کنید."
+                                    else "تنظیمات مخزن ذخیره شد. برای Push توکن را وارد کنید."
                                 )
                             },
                             modifier = Modifier
@@ -729,34 +795,79 @@ fun UpdateAndManageScreen(
                         )
 
                         CloudPillButton(
-                            text = if (gitHubPushState is GitHubPushUiState.Pushing) "در حال Push..." else "Push فوری به گیت‌هاب",
-                            icon = Icons.Rounded.CloudUpload,
+                            text = if (gitHubPushState is GitHubPushUiState.Pushing) "در حال همگام‌سازی..." else "همگام‌سازی دوطرفه",
+                            icon = Icons.Rounded.Sync,
                             isCompact = true,
                             enabled = gitHubPushState !is GitHubPushUiState.Pushing,
                             onClick = {
-                                if (githubTokenInput.isNotBlank()) {
-                                    onSaveGitHubSyncConfig(
-                                        githubRepoInput,
-                                        githubBranchInput,
-                                        githubFilePathInput,
-                                        githubTokenInput,
-                                        uiState.settings.githubAutoPushEnabled,
-                                        true
-                                    )
-                                    githubTokenInput = ""
-                                } else {
-                                    onSaveGitHubSyncConfig(
-                                        githubRepoInput,
-                                        githubBranchInput,
-                                        githubFilePathInput,
-                                        null,
-                                        uiState.settings.githubAutoPushEnabled,
-                                        true
-                                    )
-                                }
+                                val tokenToSave = githubTokenInput.takeIf { it.isNotBlank() }
+                                onSaveGitHubSyncConfig(
+                                    githubRepoInput,
+                                    githubBranchInput,
+                                    githubFilePathInput,
+                                    tokenToSave,
+                                    uiState.settings.githubAutoPushEnabled,
+                                    false
+                                )
+                                if (tokenToSave != null) githubTokenInput = ""
+                                onTwoWaySyncNow()
                             },
                             modifier = Modifier
                                 .weight(1.15f)
+                                .testTag("two_way_sync_btn")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CloudPillButton(
+                            text = "دریافت از گیت‌هاب (Pull)",
+                            icon = Icons.Rounded.CloudDownload,
+                            isCompact = true,
+                            enabled = gitHubPushState !is GitHubPushUiState.Pushing,
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            shadowTint = MaterialTheme.colorScheme.secondary,
+                            onClick = {
+                                val tokenToSave = githubTokenInput.takeIf { it.isNotBlank() }
+                                onSaveGitHubSyncConfig(
+                                    githubRepoInput,
+                                    githubBranchInput,
+                                    githubFilePathInput,
+                                    tokenToSave,
+                                    uiState.settings.githubAutoPushEnabled,
+                                    false
+                                )
+                                if (tokenToSave != null) githubTokenInput = ""
+                                onPullFromGitHubNow()
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("pull_github_now_btn")
+                        )
+
+                        CloudPillButton(
+                            text = "Push فوری",
+                            icon = Icons.Rounded.CloudUpload,
+                            isCompact = true,
+                            enabled = gitHubPushState !is GitHubPushUiState.Pushing,
+                            containerColor = MaterialTheme.colorScheme.tertiary,
+                            onClick = {
+                                val tokenToSave = githubTokenInput.takeIf { it.isNotBlank() }
+                                onSaveGitHubSyncConfig(
+                                    githubRepoInput,
+                                    githubBranchInput,
+                                    githubFilePathInput,
+                                    tokenToSave,
+                                    uiState.settings.githubAutoPushEnabled,
+                                    true
+                                )
+                                if (tokenToSave != null) githubTokenInput = ""
+                            },
+                            modifier = Modifier
+                                .weight(1f)
                                 .testTag("push_github_now_btn")
                         )
                     }
@@ -769,7 +880,7 @@ fun UpdateAndManageScreen(
                         ) {
                             CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.5.dp)
                             Spacer(modifier = Modifier.width(10.dp))
-                            Text("در حال ارسال کاتالوگ به مخزن GitHub...", style = MaterialTheme.typography.bodySmall)
+                            Text("در حال بررسی SHA و همگام‌سازی با GitHub...", style = MaterialTheme.typography.bodySmall)
                         }
                     }
 
@@ -782,11 +893,61 @@ fun UpdateAndManageScreen(
                         )
                     }
 
+                    if (gitHubPushState is GitHubPushUiState.Conflict) {
+                        val conflictColor = Color(0xFFEF6C00)
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = conflictColor.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, conflictColor.copy(alpha = 0.45f))
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.WarningAmber,
+                                        contentDescription = null,
+                                        tint = conflictColor,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = "تداخل نسخه (عدم تطابق SHA)",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = conflictColor
+                                        )
+                                        Text(
+                                            text = gitHubPushState.messageFa,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                                CloudPillButton(
+                                    text = "دریافت و ادغام مجدد (Sync)",
+                                    icon = Icons.Rounded.Sync,
+                                    isCompact = true,
+                                    containerColor = conflictColor,
+                                    onClick = onTwoWaySyncNow,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("resolve_conflict_sync_btn")
+                                )
+                            }
+                        }
+                    }
+
                     if (gitHubPushState is GitHubPushUiState.Error) {
                         StatusBannerCard(
                             icon = Icons.Rounded.ErrorOutline,
                             tint = MaterialTheme.colorScheme.error,
-                            title = "خطا در ارسال به GitHub",
+                            title = "خطا در همگام‌سازی با GitHub",
                             body = gitHubPushState.messageFa
                         )
                     }
@@ -878,6 +1039,35 @@ fun UpdateAndManageScreen(
                         onClick = { showPasteImportDialog = true },
                         modifier = Modifier.fillMaxWidth()
                     )
+
+                    if (uiState.hasPreSyncSnapshot) {
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        )
+                        if (uiState.settings.lastSnapshotAt > 0L) {
+                            val snapFormatter = remember {
+                                SimpleDateFormat("yyyy/MM/dd - HH:mm", Locale.getDefault())
+                            }
+                            Text(
+                                text = "آخرین بکاپ خودکار: ${snapFormatter.format(Date(uiState.settings.lastSnapshotAt))} • ${uiState.settings.lastSnapshotReason}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        CloudPillButton(
+                            text = "بازیابی آخرین بکاپ خودکار پیش از همگام‌سازی",
+                            icon = Icons.Rounded.History,
+                            isCompact = true,
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            shadowTint = MaterialTheme.colorScheme.secondary,
+                            onClick = { showRestoreSnapshotConfirm = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("restore_snapshot_btn")
+                        )
+                    }
                 }
             }
         }
@@ -987,13 +1177,13 @@ fun UpdateAndManageScreen(
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                text = "It ToolKit",
+                                text = "IT Toolkit",
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary
                             )
                             Text(
-                                text = "جعبه ابزار جامع و تعاملی دستورات PowerShell ویژه کارشناسان IT و شبکه",
+                                text = "جعبه ابزار جامع و تعاملی دستورات خط فرمان و مدیریت سیستم ویژه کارشناسان IT و شبکه",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1006,7 +1196,7 @@ fun UpdateAndManageScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         AboutInfoRow(
                             label = "نام نرم‌افزار",
-                            value = "It ToolKit"
+                            value = "IT Toolkit"
                         )
                         AboutInfoRow(
                             label = "نسخه برنامه",

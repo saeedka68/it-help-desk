@@ -27,6 +27,7 @@ data class CommandItemEntity(
     val titleFa: String,
     val descriptionFa: String,
     val notesFa: String = "",
+    val shellType: String = "PowerShell",
     val requiresAdmin: Boolean = true,
     val isFavorite: Boolean = false,
     val isCustom: Boolean = false,

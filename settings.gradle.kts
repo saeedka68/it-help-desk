@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "It ToolKit"
+rootProject.name = "IT Toolkit"
 
 include(":app")

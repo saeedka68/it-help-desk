@@ -6,6 +6,7 @@ import com.example.data.local.AppPreferences
 import com.example.data.local.AppSettings
 import com.example.data.local.AttachmentEntity
 import com.example.data.local.AttachmentStorage
+import com.example.data.local.CatalogSnapshotStorage
 import com.example.data.local.CommandCategoryEntity
 import com.example.data.local.CommandDao
 import com.example.data.local.CommandItemEntity
@@ -27,7 +28,12 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.UUID
+import javax.net.ssl.SSLException
 
 sealed class OnlineUpdateResult {
     data class UpdateAvailable(
@@ -41,8 +47,65 @@ sealed class OnlineUpdateResult {
 }
 
 sealed class GitHubPushResult {
-    data class Success(val catalogVersion: String, val messageFa: String) : GitHubPushResult()
+    data class Success(
+        val catalogVersion: String,
+        val fileSha: String,
+        val messageFa: String
+    ) : GitHubPushResult()
+
+    data class Conflict(
+        val remoteSha: String,
+        val messageFa: String
+    ) : GitHubPushResult()
+
     data class Error(val messageFa: String) : GitHubPushResult()
+}
+
+sealed class GitHubPullResult {
+    data class AlreadyUpToDate(
+        val sha: String,
+        val catalogVersion: String,
+        val hasPendingLocalChanges: Boolean
+    ) : GitHubPullResult()
+
+    data class Updated(
+        val sha: String,
+        val catalogVersion: String,
+        val categoriesCount: Int,
+        val commandsCount: Int,
+        val hasNewAppBinary: Boolean,
+        val manifest: RemoteManifestDto
+    ) : GitHubPullResult()
+
+    data class Error(
+        val messageFa: String,
+        val rolledBack: Boolean = false
+    ) : GitHubPullResult()
+}
+
+sealed class GitHubTwoWaySyncResult {
+    data class AlreadySynced(
+        val sha: String,
+        val catalogVersion: String,
+        val messageFa: String
+    ) : GitHubTwoWaySyncResult()
+
+    data class Synced(
+        val directionFa: String,
+        val sha: String,
+        val catalogVersion: String,
+        val messageFa: String
+    ) : GitHubTwoWaySyncResult()
+
+    data class Conflict(
+        val remoteSha: String,
+        val messageFa: String
+    ) : GitHubTwoWaySyncResult()
+
+    data class Error(
+        val messageFa: String,
+        val rolledBack: Boolean = false
+    ) : GitHubTwoWaySyncResult()
 }
 
 class CommandRepository(
@@ -50,9 +113,12 @@ class CommandRepository(
     private val preferences: AppPreferences,
     private val updateApi: UpdateApi = UpdateApi.create(),
     private val moshi: Moshi = UpdateApi.createMoshi(),
-    private val gitHubSyncApi: GitHubSyncApi = GitHubSyncApi.create(moshi)
+    private val gitHubSyncApi: GitHubSyncApi = GitHubSyncApi.create(moshi),
+    private val snapshotStorage: CatalogSnapshotStorage? = null,
+    private val tokenDecryptor: (String) -> String = { TokenCrypto.decrypt(it) }
 ) {
-    private val gitHubPushMutex = Mutex()
+    private val gitHubSyncMutex = Mutex()
+
     val categoriesFlow: Flow<List<CommandCategoryEntity>> = dao.observeCategories()
     val commandsFlow: Flow<List<CommandItemEntity>> = dao.observeAllCommands()
     val attachmentsFlow: Flow<List<AttachmentEntity>> = dao.observeAllAttachments()
@@ -86,10 +152,12 @@ class CommandRepository(
         command: String,
         descriptionFa: String,
         notesFa: String,
-        requiresAdmin: Boolean
+        requiresAdmin: Boolean,
+        shellType: String = "PowerShell"
     ): String {
         return withContext(Dispatchers.IO) {
             val existing = existingId?.let { dao.getCommandById(it) }
+            val normalizedShell = shellType.trim().ifBlank { "Terminal" }
             val entity = if (existing != null) {
                 existing.copy(
                     categoryId = categoryId,
@@ -97,6 +165,7 @@ class CommandRepository(
                     command = command.trim(),
                     descriptionFa = descriptionFa.trim(),
                     notesFa = notesFa.trim(),
+                    shellType = normalizedShell,
                     requiresAdmin = requiresAdmin,
                     updatedAt = System.currentTimeMillis()
                 )
@@ -109,6 +178,7 @@ class CommandRepository(
                     titleFa = titleFa.trim(),
                     descriptionFa = descriptionFa.trim(),
                     notesFa = notesFa.trim(),
+                    shellType = normalizedShell,
                     requiresAdmin = requiresAdmin,
                     isCustom = true,
                     sortOrder = 1000 + count,
@@ -116,6 +186,7 @@ class CommandRepository(
                 )
             }
             dao.upsertCommand(entity)
+            preferences.markLocalChangesPending(true)
             entity.id
         }
     }
@@ -126,6 +197,7 @@ class CommandRepository(
             attached.forEach { AttachmentStorage.deleteLocalFile(it.localPath) }
             dao.deleteAttachmentsForCommand(commandId)
             dao.deleteCommandById(commandId)
+            preferences.markLocalChangesPending(true)
         }
     }
 
@@ -192,6 +264,7 @@ class CommandRepository(
                 )
             }
             dao.upsertCategory(entity)
+            preferences.markLocalChangesPending(true)
             entity.id
         }
     }
@@ -199,6 +272,7 @@ class CommandRepository(
     suspend fun deleteCategory(categoryId: String) {
         withContext(Dispatchers.IO) {
             dao.deleteCustomCategoryWithCommands(categoryId)
+            preferences.markLocalChangesPending(true)
         }
     }
 
@@ -234,33 +308,78 @@ class CommandRepository(
         preferences.clearGitHubToken()
     }
 
-    suspend fun pushCatalogToGitHub(changelogFa: String? = null): GitHubPushResult {
-        return gitHubPushMutex.withLock {
+    fun hasPreSyncSnapshot(): Boolean = snapshotStorage?.hasSnapshot() == true
+
+    suspend fun createPreSyncSnapshot(reasonFa: String): Long? {
+        val storage = snapshotStorage ?: return null
+        return withContext(Dispatchers.IO) {
+            val categories = dao.getAllCategoriesOnce()
+            val commands = dao.getAllCommandsOnce()
+            val settings = preferences.settingsFlow.first()
+            val timestamp = storage.saveSnapshot(
+                categories = categories,
+                commands = commands,
+                catalogVersion = settings.catalogVersion,
+                lastGitHubFileSha = settings.lastGitHubFileSha,
+                hasPendingLocalChanges = settings.hasPendingLocalChanges,
+                reasonFa = reasonFa
+            )
+            preferences.recordSnapshot(timestamp, reasonFa)
+            timestamp
+        }
+    }
+
+    suspend fun restoreLastSnapshot(): Result<String> {
+        val storage = snapshotStorage
+            ?: return Result.failure(IllegalStateException("ذخیره‌ساز بکاپ در دسترس نیست."))
+        return withContext(Dispatchers.IO) {
+            try {
+                val restored = storage.loadSnapshot()
+                    ?: return@withContext Result.failure(IllegalStateException("هیچ بکاپ خودکاری برای بازیابی یافت نشد."))
+                if (restored.categories.isEmpty() && restored.commands.isEmpty()) {
+                    return@withContext Result.failure(IllegalStateException("فایل بکاپ معتبر نیست یا خالی است."))
+                }
+                dao.restoreFromSnapshot(restored.categories, restored.commands)
+                val msg = "آخرین بکاپ سالم بازیابی شد (${restored.commands.size} دستور در ${restored.categories.size} دسته)"
+                preferences.restoreSnapshotSyncState(
+                    catalogVersion = restored.catalogVersion,
+                    lastGitHubFileSha = restored.lastGitHubFileSha,
+                    hasPendingLocalChanges = restored.hasPendingLocalChanges,
+                    message = msg
+                )
+                Result.success(msg)
+            } catch (e: Exception) {
+                Result.failure(Exception("خطا در بازیابی بکاپ: ${sanitizeExceptionMessage(e, null)}"))
+            }
+        }
+    }
+
+    suspend fun pullFromGitHub(forceApply: Boolean = false): GitHubPullResult {
+        return gitHubSyncMutex.withLock {
+            pullFromGitHubInternal(forceApply = forceApply)
+        }
+    }
+
+    suspend fun twoWaySyncWithGitHub(): GitHubTwoWaySyncResult {
+        return gitHubSyncMutex.withLock {
             withContext(Dispatchers.IO) {
+                var tokenForSanitize: String? = null
                 try {
                     val settings = preferences.settingsFlow.first()
-                    val encryptedToken = preferences.encryptedGitHubTokenFlow.first()
-                    val token = TokenCrypto.decrypt(encryptedToken).trim()
-                    if (token.isEmpty()) {
-                        val msg = "توکن دسترسی GitHub (PAT) تنظیم نشده است."
-                        preferences.recordGitHubPush(message = msg)
-                        return@withContext GitHubPushResult.Error(msg)
-                    }
-
-                    val parts = settings.githubRepo.trim('/').split('/')
-                    if (parts.size != 2 || parts[0].isBlank() || parts[1].isBlank()) {
-                        val msg = "نام مخزن GitHub نامعتبر است (فرمت صحیح: owner/repo)."
-                        preferences.recordGitHubPush(message = msg)
-                        return@withContext GitHubPushResult.Error(msg)
-                    }
-
-                    val owner = parts[0]
-                    val repo = parts[1]
+                    val repoParts = parseRepoParts(settings.githubRepo)
+                        ?: return@withContext GitHubTwoWaySyncResult.Error(
+                            "نام مخزن GitHub نامعتبر است (فرمت صحیح: owner/repo)."
+                        )
+                    val (owner, repo) = repoParts
                     val branch = settings.githubBranch.ifBlank { "main" }
                     val filePath = settings.githubFilePath.trimStart('/').ifBlank { "update.json" }
-                    val authHeader = "Bearer $token"
 
-                    val existingResp = gitHubSyncApi.getFileContent(
+                    val encryptedToken = preferences.encryptedGitHubTokenFlow.first()
+                    val token = tokenDecryptor(encryptedToken).trim()
+                    tokenForSanitize = token
+                    val authHeader = token.takeIf { it.isNotEmpty() }?.let { "Bearer $it" }
+
+                    val remoteResp = gitHubSyncApi.getFileContent(
                         authHeader = authHeader,
                         owner = owner,
                         repo = repo,
@@ -268,111 +387,545 @@ class CommandRepository(
                         branch = branch
                     )
 
-                    var existingSha: String? = null
-                    var remoteManifest: RemoteManifestDto? = null
-                    if (existingResp.isSuccessful) {
-                        val body = existingResp.body()
-                        existingSha = body?.sha?.takeIf { it.isNotBlank() }
-                        val encoded = body?.content.orEmpty().replace("\n", "").replace("\r", "")
-                        if (encoded.isNotBlank()) {
-                            runCatching {
-                                val decodedJson = String(Base64.decode(encoded, Base64.DEFAULT), Charsets.UTF_8)
-                                moshi.adapter(RemoteManifestDto::class.java).fromJson(decodedJson)
-                            }.onSuccess { parsed ->
-                                remoteManifest = parsed
+                    if (remoteResp.code() == 404) {
+                        if (token.isEmpty()) {
+                            val msg = "فایل «$filePath» در مخزن یافت نشد و توکن برای ایجاد آن تنظیم نشده است."
+                            preferences.recordGitHubPull(message = msg)
+                            return@withContext GitHubTwoWaySyncResult.Error(msg)
+                        }
+                        return@withContext when (val pushRes = pushCatalogToGitHubInternal(changelogFa = null, forceOverwriteSha = null)) {
+                            is GitHubPushResult.Success -> GitHubTwoWaySyncResult.Synced(
+                                directionFa = "ارسال اولیه به گیت‌هاب",
+                                sha = pushRes.fileSha,
+                                catalogVersion = pushRes.catalogVersion,
+                                messageFa = pushRes.messageFa
+                            )
+                            is GitHubPushResult.Conflict -> GitHubTwoWaySyncResult.Conflict(
+                                remoteSha = pushRes.remoteSha,
+                                messageFa = pushRes.messageFa
+                            )
+                            is GitHubPushResult.Error -> GitHubTwoWaySyncResult.Error(pushRes.messageFa)
+                        }
+                    }
+
+                    if (!remoteResp.isSuccessful) {
+                        val errMsg = mapHttpError(remoteResp.code(), owner, repo, branch, filePath, forWrite = false)
+                        preferences.recordGitHubPull(message = errMsg)
+                        return@withContext GitHubTwoWaySyncResult.Error(errMsg)
+                    }
+
+                    val remoteBody = remoteResp.body()
+                        ?: return@withContext GitHubTwoWaySyncResult.Error("پاسخ مخزن GitHub خالی است.")
+                    val remoteSha = remoteBody.sha.trim()
+
+                    // Case 1: Remote SHA matches local SHA AND no pending local changes -> Skip completely
+                    if (remoteSha.isNotBlank() && remoteSha == settings.lastGitHubFileSha && !settings.hasPendingLocalChanges) {
+                        val msg = "مخزن و برنامه کاملاً همگام هستند (SHA بدون تغییر)"
+                        preferences.recordGitHubPull(
+                            newFileSha = remoteSha,
+                            keepPendingLocalChanges = false,
+                            message = msg
+                        )
+                        return@withContext GitHubTwoWaySyncResult.AlreadySynced(
+                            sha = remoteSha,
+                            catalogVersion = settings.catalogVersion,
+                            messageFa = msg
+                        )
+                    }
+
+                    // Case 2: Remote SHA matches local SHA AND local changes are pending -> Push directly
+                    if (remoteSha.isNotBlank() && remoteSha == settings.lastGitHubFileSha && settings.hasPendingLocalChanges) {
+                        if (token.isEmpty()) {
+                            val msg = "تغییرات محلی آماده ارسال هستند، اما توکن GitHub تنظیم نشده است."
+                            return@withContext GitHubTwoWaySyncResult.Error(msg)
+                        }
+                        return@withContext when (val pushRes = pushCatalogToGitHubInternal(changelogFa = null, forceOverwriteSha = remoteSha)) {
+                            is GitHubPushResult.Success -> GitHubTwoWaySyncResult.Synced(
+                                directionFa = "ارسال به گیت‌هاب",
+                                sha = pushRes.fileSha,
+                                catalogVersion = pushRes.catalogVersion,
+                                messageFa = pushRes.messageFa
+                            )
+                            is GitHubPushResult.Conflict -> GitHubTwoWaySyncResult.Conflict(
+                                remoteSha = pushRes.remoteSha,
+                                messageFa = pushRes.messageFa
+                            )
+                            is GitHubPushResult.Error -> GitHubTwoWaySyncResult.Error(pushRes.messageFa)
+                        }
+                    }
+
+                    // Case 3: Remote SHA changed -> Pull & Merge safely with Pre-Sync Snapshot first
+                    val pullRes = applyRemoteGitHubContent(
+                        encodedContent = remoteBody.content.orEmpty(),
+                        remoteSha = remoteSha,
+                        settings = settings,
+                        preservePendingEdits = settings.hasPendingLocalChanges
+                    )
+
+                    when (pullRes) {
+                        is GitHubPullResult.Error -> {
+                            return@withContext GitHubTwoWaySyncResult.Error(
+                                messageFa = pullRes.messageFa,
+                                rolledBack = pullRes.rolledBack
+                            )
+                        }
+                        is GitHubPullResult.AlreadyUpToDate -> {
+                            return@withContext GitHubTwoWaySyncResult.AlreadySynced(
+                                sha = remoteSha,
+                                catalogVersion = settings.catalogVersion,
+                                messageFa = "مخزن و برنامه همگام هستند."
+                            )
+                        }
+                        is GitHubPullResult.Updated -> {
+                            // If local edits were also pending AND we have a token, push the merged catalog back
+                            if (settings.hasPendingLocalChanges && token.isNotEmpty()) {
+                                return@withContext when (
+                                    val pushRes = pushCatalogToGitHubInternal(
+                                        changelogFa = "ادغام دوطرفه از IT Toolkit",
+                                        forceOverwriteSha = remoteSha
+                                    )
+                                ) {
+                                    is GitHubPushResult.Success -> GitHubTwoWaySyncResult.Synced(
+                                        directionFa = "همگام‌سازی دوطرفه (دریافت + ارسال)",
+                                        sha = pushRes.fileSha,
+                                        catalogVersion = pushRes.catalogVersion,
+                                        messageFa = "دریافت نسخه مخزن، ادغام ایمن با تغییرات محلی و ارسال مجدد با موفقیت انجام شد (نسخه ${pushRes.catalogVersion})."
+                                    )
+                                    is GitHubPushResult.Conflict -> GitHubTwoWaySyncResult.Conflict(
+                                        remoteSha = pushRes.remoteSha,
+                                        messageFa = pushRes.messageFa
+                                    )
+                                    is GitHubPushResult.Error -> GitHubTwoWaySyncResult.Error(pushRes.messageFa)
+                                }
+                            } else {
+                                val msg = "تغییرات جدید از GitHub دریافت و ادغام شد (نسخه ${pullRes.catalogVersion})"
+                                return@withContext GitHubTwoWaySyncResult.Synced(
+                                    directionFa = "دریافت از گیت‌هاب",
+                                    sha = pullRes.sha,
+                                    catalogVersion = pullRes.catalogVersion,
+                                    messageFa = msg
+                                )
                             }
                         }
-                    } else if (existingResp.code() == 401 || existingResp.code() == 403) {
-                        val msg = "توکن GitHub نامعتبر است یا مجوز نوشتن (Contents: Read & Write) ندارد."
-                        preferences.recordGitHubPush(message = msg)
-                        return@withContext GitHubPushResult.Error(msg)
-                    } else if (existingResp.code() != 404) {
-                        val msg = "خطا در دریافت وضعیت فایل از GitHub (کد ${existingResp.code()})"
-                        preferences.recordGitHubPush(message = msg)
-                        return@withContext GitHubPushResult.Error(msg)
-                    }
-
-                    val categories = dao.getAllCategoriesOnce()
-                    val commands = dao.getAllCommandsOnce()
-                    val nextCatalogVersion = computeNextCatalogVersion(
-                        localVersion = settings.catalogVersion,
-                        remoteVersion = remoteManifest?.catalogVersion
-                    )
-                    val summaryChangelog = changelogFa?.takeIf { it.isNotBlank() }
-                        ?: "به‌روزرسانی خودکار از It ToolKit (${commands.size} دستور در ${categories.size} دسته)"
-
-                    val manifest = RemoteManifestDto(
-                        catalogVersion = nextCatalogVersion,
-                        minAppVersionCode = remoteManifest?.minAppVersionCode ?: 1,
-                        latestAppVersionCode = remoteManifest?.latestAppVersionCode ?: BuildConfig.VERSION_CODE,
-                        latestAppVersionName = remoteManifest?.latestAppVersionName ?: BuildConfig.VERSION_NAME,
-                        apkDownloadUrl = remoteManifest?.apkDownloadUrl,
-                        changelogFa = summaryChangelog,
-                        categories = categories.map { cat ->
-                            RemoteCategoryDto(
-                                id = cat.id,
-                                titleFa = cat.titleFa,
-                                subtitleFa = cat.subtitleFa,
-                                iconKey = cat.iconKey,
-                                accentHex = cat.accentHex,
-                                sortOrder = cat.sortOrder
-                            )
-                        },
-                        commands = commands.map { cmd ->
-                            RemoteCommandDto(
-                                id = cmd.id,
-                                categoryId = cmd.categoryId,
-                                command = cmd.command,
-                                titleFa = cmd.titleFa,
-                                descriptionFa = cmd.descriptionFa,
-                                notesFa = cmd.notesFa,
-                                requiresAdmin = cmd.requiresAdmin,
-                                sortOrder = cmd.sortOrder
-                            )
-                        }
-                    )
-
-                    val jsonText = moshi.adapter(RemoteManifestDto::class.java).indent("  ").toJson(manifest)
-                    val base64Content = Base64.encodeToString(jsonText.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
-
-                    val putResp = gitHubSyncApi.putFileContent(
-                        authHeader = authHeader,
-                        owner = owner,
-                        repo = repo,
-                        path = filePath,
-                        body = GitHubPutContentRequestDto(
-                            message = "Sync $filePath v$nextCatalogVersion from It ToolKit",
-                            content = base64Content,
-                            branch = branch,
-                            sha = existingSha
-                        )
-                    )
-
-                    if (putResp.isSuccessful) {
-                        val successMsg = "با موفقیت به گیت‌هاب پوش شد (نسخه $nextCatalogVersion • ${commands.size} دستور)"
-                        preferences.recordGitHubPush(
-                            newCatalogVersion = nextCatalogVersion,
-                            message = successMsg
-                        )
-                        GitHubPushResult.Success(nextCatalogVersion, successMsg)
-                    } else {
-                        val errMsg = when (putResp.code()) {
-                            401, 403 -> "دسترسی نوشتن در مخزن رد شد (کد ${putResp.code()}). توکن را بررسی کنید."
-                            404 -> "مخزن «$owner/$repo» یا شاخه «$branch» یافت نشد."
-                            409 -> "تداخل نسخه در GitHub رخ داد؛ لطفاً دوباره Push بزنید."
-                            422 -> "خطای اعتبارسنجی GitHub (شاخه یا مسیر فایل را بررسی کنید)."
-                            else -> "خطا در ارسال به GitHub (کد ${putResp.code()})"
-                        }
-                        preferences.recordGitHubPush(message = errMsg)
-                        GitHubPushResult.Error(errMsg)
                     }
                 } catch (e: Exception) {
-                    val errMsg = "خطا در اتصال به GitHub: ${e.localizedMessage ?: "بررسی اینترنت"}"
-                    preferences.recordGitHubPush(message = errMsg)
-                    GitHubPushResult.Error(errMsg)
+                    val msg = mapNetworkOrGeneralError(e, tokenForSanitize)
+                    preferences.recordGitHubPull(message = msg)
+                    GitHubTwoWaySyncResult.Error(msg)
                 }
             }
         }
+    }
+
+    suspend fun pushCatalogToGitHub(
+        changelogFa: String? = null,
+        forceOverwriteSha: String? = null
+    ): GitHubPushResult {
+        return gitHubSyncMutex.withLock {
+            pushCatalogToGitHubInternal(changelogFa = changelogFa, forceOverwriteSha = forceOverwriteSha)
+        }
+    }
+
+    private suspend fun pullFromGitHubInternal(forceApply: Boolean): GitHubPullResult {
+        return withContext(Dispatchers.IO) {
+            var tokenForSanitize: String? = null
+            try {
+                val settings = preferences.settingsFlow.first()
+                val repoParts = parseRepoParts(settings.githubRepo)
+                    ?: return@withContext GitHubPullResult.Error(
+                        "نام مخزن GitHub نامعتبر است (فرمت صحیح: owner/repo)."
+                    )
+                val (owner, repo) = repoParts
+                val branch = settings.githubBranch.ifBlank { "main" }
+                val filePath = settings.githubFilePath.trimStart('/').ifBlank { "update.json" }
+
+                val encryptedToken = preferences.encryptedGitHubTokenFlow.first()
+                val token = tokenDecryptor(encryptedToken).trim()
+                tokenForSanitize = token
+                val authHeader = token.takeIf { it.isNotEmpty() }?.let { "Bearer $it" }
+
+                val resp = gitHubSyncApi.getFileContent(
+                    authHeader = authHeader,
+                    owner = owner,
+                    repo = repo,
+                    path = filePath,
+                    branch = branch
+                )
+
+                if (!resp.isSuccessful) {
+                    val errMsg = mapHttpError(resp.code(), owner, repo, branch, filePath, forWrite = false)
+                    preferences.recordGitHubPull(message = errMsg)
+                    return@withContext GitHubPullResult.Error(errMsg)
+                }
+
+                val body = resp.body()
+                    ?: return@withContext GitHubPullResult.Error("فایل پاسخ مخزن خالی است.")
+                val remoteSha = body.sha.trim()
+
+                if (!forceApply && remoteSha.isNotBlank() && remoteSha == settings.lastGitHubFileSha) {
+                    val msg = if (settings.hasPendingLocalChanges) {
+                        "فایل گیت‌هاب تغییر نکرده است (تغییرات محلی در انتظار Push)"
+                    } else {
+                        "تغییر جدیدی در گیت‌هاب وجود ندارد (SHA برابر است)"
+                    }
+                    preferences.recordGitHubPull(
+                        newFileSha = remoteSha,
+                        keepPendingLocalChanges = settings.hasPendingLocalChanges,
+                        message = msg
+                    )
+                    return@withContext GitHubPullResult.AlreadyUpToDate(
+                        sha = remoteSha,
+                        catalogVersion = settings.catalogVersion,
+                        hasPendingLocalChanges = settings.hasPendingLocalChanges
+                    )
+                }
+
+                applyRemoteGitHubContent(
+                    encodedContent = body.content.orEmpty(),
+                    remoteSha = remoteSha,
+                    settings = settings,
+                    preservePendingEdits = settings.hasPendingLocalChanges
+                )
+            } catch (e: Exception) {
+                val msg = mapNetworkOrGeneralError(e, tokenForSanitize)
+                preferences.recordGitHubPull(message = msg)
+                GitHubPullResult.Error(msg)
+            }
+        }
+    }
+
+    private suspend fun applyRemoteGitHubContent(
+        encodedContent: String,
+        remoteSha: String,
+        settings: AppSettings,
+        preservePendingEdits: Boolean
+    ): GitHubPullResult {
+        // Save Pre-Sync Snapshot before decoding, validating, or touching Room DB
+        createPreSyncSnapshot("بکاپ خودکار پیش از همگام‌سازی با GitHub")
+
+        val cleanBase64 = encodedContent.replace("\n", "").replace("\r", "").trim()
+        if (cleanBase64.isEmpty()) {
+            val rollbackRes = restoreLastSnapshot()
+            return GitHubPullResult.Error(
+                messageFa = "محتوای فایل مخزن در GitHub خالی است.",
+                rolledBack = rollbackRes.isSuccess
+            )
+        }
+
+        val manifest = runCatching {
+            val decodedJson = String(Base64.decode(cleanBase64, Base64.DEFAULT), Charsets.UTF_8)
+            moshi.adapter(RemoteManifestDto::class.java).fromJson(decodedJson)
+        }.getOrElse { parseErr ->
+            val rollbackRes = restoreLastSnapshot()
+            return GitHubPullResult.Error(
+                messageFa = "خطا در خواندن یا پارس JSON مخزن GitHub و بازگشت به آخرین بکاپ سالم: ${sanitizeExceptionMessage(parseErr, null)}",
+                rolledBack = rollbackRes.isSuccess
+            )
+        } ?: run {
+            val rollbackRes = restoreLastSnapshot()
+            return GitHubPullResult.Error(
+                messageFa = "ساختار JSON دریافت‌شده از GitHub معتبر نیست.",
+                rolledBack = rollbackRes.isSuccess
+            )
+        }
+
+        if (manifest.catalogVersion.isBlank()) {
+            val rollbackRes = restoreLastSnapshot()
+            return GitHubPullResult.Error(
+                messageFa = "فایل مخزن فاقد شماره نسخه کاتالوگ (catalogVersion) معتبر است.",
+                rolledBack = rollbackRes.isSuccess
+            )
+        }
+
+        val hasInvalidCommand = manifest.commands.any { it.id.isBlank() || it.categoryId.isBlank() || it.command.isBlank() }
+        val hasInvalidCategory = manifest.categories.any { it.id.isBlank() || it.titleFa.isBlank() }
+        if (hasInvalidCommand || hasInvalidCategory) {
+            val rollbackRes = restoreLastSnapshot()
+            return GitHubPullResult.Error(
+                messageFa = "برخی از آیتم‌های فایل مخزن فاقد شناسه یا متن دستور معتبر هستند؛ وضعیت قبلی حفظ شد.",
+                rolledBack = rollbackRes.isSuccess
+            )
+        }
+
+        return try {
+            val categories = manifest.categories.map { dto ->
+                CommandCategoryEntity(
+                    id = dto.id,
+                    titleFa = dto.titleFa,
+                    subtitleFa = dto.subtitleFa,
+                    iconKey = dto.iconKey,
+                    accentHex = dto.accentHex,
+                    sortOrder = dto.sortOrder,
+                    isCustom = false,
+                    updatedAt = System.currentTimeMillis()
+                )
+            }
+            val commands = manifest.commands.map { dto ->
+                CommandItemEntity(
+                    id = dto.id,
+                    categoryId = dto.categoryId,
+                    command = dto.command,
+                    titleFa = dto.titleFa,
+                    descriptionFa = dto.descriptionFa,
+                    notesFa = dto.notesFa,
+                    shellType = dto.shellType.trim().ifBlank { "Terminal" },
+                    requiresAdmin = dto.requiresAdmin,
+                    isCustom = false,
+                    sortOrder = dto.sortOrder,
+                    updatedAt = System.currentTimeMillis()
+                )
+            }
+
+            val (mergedCats, mergedCmds) = if (categories.isNotEmpty() || commands.isNotEmpty()) {
+                dao.mergeRemoteCatalog(
+                    newCategories = categories,
+                    newCommands = commands,
+                    preserveNewerLocalEdits = preservePendingEdits
+                )
+            } else {
+                0 to 0
+            }
+
+            val msg = if (mergedCmds > 0 || mergedCats > 0) {
+                "از گیت‌هاب همگام‌سازی شد (نسخه ${manifest.catalogVersion} • $mergedCmds دستور)"
+            } else {
+                "متادیتا و SHA فایل از گیت‌هاب همگام‌سازی شد (نسخه ${manifest.catalogVersion})"
+            }
+            preferences.recordGitHubPull(
+                newCatalogVersion = manifest.catalogVersion,
+                newFileSha = remoteSha,
+                keepPendingLocalChanges = preservePendingEdits,
+                message = msg
+            )
+
+            GitHubPullResult.Updated(
+                sha = remoteSha,
+                catalogVersion = manifest.catalogVersion,
+                categoriesCount = mergedCats,
+                commandsCount = mergedCmds,
+                hasNewAppBinary = manifest.latestAppVersionCode > BuildConfig.VERSION_CODE,
+                manifest = manifest
+            )
+        } catch (e: Exception) {
+            val rollbackRes = restoreLastSnapshot()
+            GitHubPullResult.Error(
+                messageFa = "خطا در ادغام داده‌های مخزن و بازگشت خودکار به آخرین بکاپ سالم: ${sanitizeExceptionMessage(e, null)}",
+                rolledBack = rollbackRes.isSuccess
+            )
+        }
+    }
+
+    private suspend fun pushCatalogToGitHubInternal(
+        changelogFa: String?,
+        forceOverwriteSha: String?
+    ): GitHubPushResult {
+        return withContext(Dispatchers.IO) {
+            var tokenForSanitize: String? = null
+            try {
+                val settings = preferences.settingsFlow.first()
+                val encryptedToken = preferences.encryptedGitHubTokenFlow.first()
+                val token = tokenDecryptor(encryptedToken).trim()
+                tokenForSanitize = token
+                if (token.isEmpty()) {
+                    val msg = "توکن دسترسی GitHub (PAT) تنظیم نشده است."
+                    preferences.recordGitHubPush(message = msg)
+                    return@withContext GitHubPushResult.Error(msg)
+                }
+
+                val repoParts = parseRepoParts(settings.githubRepo)
+                if (repoParts == null) {
+                    val msg = "نام مخزن GitHub نامعتبر است (فرمت صحیح: owner/repo)."
+                    preferences.recordGitHubPush(message = msg)
+                    return@withContext GitHubPushResult.Error(msg)
+                }
+
+                val (owner, repo) = repoParts
+                val branch = settings.githubBranch.ifBlank { "main" }
+                val filePath = settings.githubFilePath.trimStart('/').ifBlank { "update.json" }
+                val authHeader = "Bearer $token"
+
+                val existingResp = gitHubSyncApi.getFileContent(
+                    authHeader = authHeader,
+                    owner = owner,
+                    repo = repo,
+                    path = filePath,
+                    branch = branch
+                )
+
+                var remoteSha: String? = null
+                var remoteManifest: RemoteManifestDto? = null
+                if (existingResp.isSuccessful) {
+                    val body = existingResp.body()
+                    remoteSha = body?.sha?.takeIf { it.isNotBlank() }
+                    val encoded = body?.content.orEmpty().replace("\n", "").replace("\r", "")
+                    if (encoded.isNotBlank()) {
+                        runCatching {
+                            val decodedJson = String(Base64.decode(encoded, Base64.DEFAULT), Charsets.UTF_8)
+                            moshi.adapter(RemoteManifestDto::class.java).fromJson(decodedJson)
+                        }.onSuccess { parsed ->
+                            remoteManifest = parsed
+                        }
+                    }
+
+                    // Conflict protection: if remote SHA differs from last known local SHA (unless explicitly resolved/forced)
+                    if (
+                        remoteSha != null &&
+                        settings.lastGitHubFileSha.isNotBlank() &&
+                        remoteSha != settings.lastGitHubFileSha &&
+                        forceOverwriteSha != remoteSha
+                    ) {
+                        val conflictMsg = "تغییر جدیدی در گیت‌هاب ثبت شده است (عدم تطابق SHA). برای جلوگیری از بازنویسی ناخواسته، ابتدا «همگام‌سازی دوطرفه» یا «دریافت و ادغام» را بزنید."
+                        preferences.recordGitHubPush(message = conflictMsg)
+                        return@withContext GitHubPushResult.Conflict(
+                            remoteSha = remoteSha,
+                            messageFa = conflictMsg
+                        )
+                    }
+                } else if (existingResp.code() != 404) {
+                    val msg = mapHttpError(existingResp.code(), owner, repo, branch, filePath, forWrite = true)
+                    preferences.recordGitHubPush(message = msg)
+                    return@withContext GitHubPushResult.Error(msg)
+                }
+
+                // Create Pre-Sync Snapshot before advancing local catalog version
+                createPreSyncSnapshot("بکاپ پیش از ارسال به GitHub")
+
+                val categories = dao.getAllCategoriesOnce()
+                val commands = dao.getAllCommandsOnce()
+                val nextCatalogVersion = computeNextCatalogVersion(
+                    localVersion = settings.catalogVersion,
+                    remoteVersion = remoteManifest?.catalogVersion
+                )
+                val summaryChangelog = changelogFa?.takeIf { it.isNotBlank() }
+                    ?: "به‌روزرسانی خودکار از IT Toolkit (${commands.size} دستور در ${categories.size} دسته)"
+
+                val manifest = RemoteManifestDto(
+                    catalogVersion = nextCatalogVersion,
+                    minAppVersionCode = remoteManifest?.minAppVersionCode ?: 1,
+                    latestAppVersionCode = remoteManifest?.latestAppVersionCode ?: BuildConfig.VERSION_CODE,
+                    latestAppVersionName = remoteManifest?.latestAppVersionName ?: BuildConfig.VERSION_NAME,
+                    apkDownloadUrl = remoteManifest?.apkDownloadUrl,
+                    changelogFa = summaryChangelog,
+                    categories = categories.map { cat ->
+                        RemoteCategoryDto(
+                            id = cat.id,
+                            titleFa = cat.titleFa,
+                            subtitleFa = cat.subtitleFa,
+                            iconKey = cat.iconKey,
+                            accentHex = cat.accentHex,
+                            sortOrder = cat.sortOrder
+                        )
+                    },
+                    commands = commands.map { cmd ->
+                        RemoteCommandDto(
+                            id = cmd.id,
+                            categoryId = cmd.categoryId,
+                            command = cmd.command,
+                            titleFa = cmd.titleFa,
+                            descriptionFa = cmd.descriptionFa,
+                            notesFa = cmd.notesFa,
+                            shellType = cmd.shellType,
+                            requiresAdmin = cmd.requiresAdmin,
+                            sortOrder = cmd.sortOrder
+                        )
+                    }
+                )
+
+                val jsonText = moshi.adapter(RemoteManifestDto::class.java).indent("  ").toJson(manifest)
+                val base64Content = Base64.encodeToString(jsonText.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+
+                val putResp = gitHubSyncApi.putFileContent(
+                    authHeader = authHeader,
+                    owner = owner,
+                    repo = repo,
+                    path = filePath,
+                    body = GitHubPutContentRequestDto(
+                        message = "Sync $filePath v$nextCatalogVersion from IT Toolkit",
+                        content = base64Content,
+                        branch = branch,
+                        sha = remoteSha
+                    )
+                )
+
+                if (putResp.isSuccessful) {
+                    val newSha = putResp.body()?.content?.sha?.takeIf { it.isNotBlank() } ?: remoteSha.orEmpty()
+                    val successMsg = "با موفقیت به گیت‌هاب پوش شد (نسخه $nextCatalogVersion • ${commands.size} دستور)"
+                    preferences.recordGitHubPush(
+                        newCatalogVersion = nextCatalogVersion,
+                        newFileSha = newSha,
+                        clearPendingLocalChanges = true,
+                        message = successMsg
+                    )
+                    GitHubPushResult.Success(nextCatalogVersion, newSha, successMsg)
+                } else if (putResp.code() == 409) {
+                    val conflictMsg = "تداخل نسخه (HTTP 409) در گیت‌هاب رخ داد؛ فایل هم‌زمان تغییر کرده است. ابتدا دریافت و ادغام کنید."
+                    preferences.recordGitHubPush(message = conflictMsg)
+                    GitHubPushResult.Conflict(remoteSha = remoteSha.orEmpty(), messageFa = conflictMsg)
+                } else {
+                    val errMsg = mapHttpError(putResp.code(), owner, repo, branch, filePath, forWrite = true)
+                    preferences.recordGitHubPush(message = errMsg)
+                    GitHubPushResult.Error(errMsg)
+                }
+            } catch (e: Exception) {
+                val errMsg = mapNetworkOrGeneralError(e, tokenForSanitize)
+                preferences.recordGitHubPush(message = errMsg)
+                GitHubPushResult.Error(errMsg)
+            }
+        }
+    }
+
+    private fun parseRepoParts(githubRepo: String): Pair<String, String>? {
+        val parts = githubRepo.trim('/').split('/')
+        if (parts.size != 2 || parts[0].isBlank() || parts[1].isBlank()) return null
+        return parts[0] to parts[1]
+    }
+
+    private fun mapHttpError(
+        code: Int,
+        owner: String,
+        repo: String,
+        branch: String,
+        filePath: String,
+        forWrite: Boolean
+    ): String {
+        return when (code) {
+            401 -> "احراز هویت GitHub ناموفق بود (401). توکن نامعتبر یا منقضی است."
+            403 -> if (forWrite) {
+                "دسترسی نوشتن در مخزن «$owner/$repo» رد شد (403). مجوز Contents: Read & Write را بررسی کنید."
+            } else {
+                "دسترسی به مخزن «$owner/$repo» مسدود یا محدود شده است (403)."
+            }
+            404 -> "مخزن «$owner/$repo»، شاخه «$branch» یا فایل «$filePath» در GitHub یافت نشد (404)."
+            409 -> "تداخل نسخه (409) در مخزن GitHub رخ داد؛ لطفاً ابتدا دریافت و ادغام انجام دهید."
+            422 -> "اطلاعات ارسال‌شده به GitHub معتبر نیست (422)؛ نام شاخه یا مسیر فایل را بررسی کنید."
+            else -> "خطای سرور GitHub (کد $code). در حال حاضر می‌توانید به صورت آفلاین از دستورات استفاده کنید."
+        }
+    }
+
+    private fun mapNetworkOrGeneralError(e: Exception, token: String?): String {
+        return when (e) {
+            is UnknownHostException, is ConnectException ->
+                "اتصال به اینترنت یا سرور GitHub برقرار نیست. دسترسی آفلاین به دستورات محلی فعال است."
+            is SocketTimeoutException ->
+                "پاسخ سرور GitHub با تاخیر مواجه شد (Timeout). لطفاً دوباره تلاش کنید."
+            is SSLException ->
+                "خطا در برقراری ارتباط امن (SSL) با GitHub."
+            is IOException ->
+                "خطای شبکه هنگام ارتباط با GitHub. لطفاً اتصال اینترنت را بررسی کنید."
+            else ->
+                "خطا در همگام‌سازی با GitHub: ${sanitizeExceptionMessage(e, token)}"
+        }
+    }
+
+    private fun sanitizeExceptionMessage(t: Throwable, secretToken: String?): String {
+        var msg = t.localizedMessage ?: t.message ?: "خطای نامشخص"
+        if (!secretToken.isNullOrBlank()) {
+            msg = msg.replace(secretToken, "***")
+        }
+        msg = msg.replace(Regex("Bearer\\s+\\S+", RegexOption.IGNORE_CASE), "Bearer ***")
+        msg = msg.replace(Regex("github_pat_[A-Za-z0-9_]+"), "github_pat_***")
+        msg = msg.replace(Regex("gh[pousr]_[A-Za-z0-9_]+"), "gh_***")
+        return msg.take(180)
     }
 
     private fun computeNextCatalogVersion(localVersion: String, remoteVersion: String?): String {
@@ -434,15 +987,19 @@ class CommandRepository(
                     )
                 }
             } catch (e: Exception) {
-                val msg = e.localizedMessage ?: "خطا در برقراری ارتباط با سرور"
+                val msg = mapNetworkOrGeneralError(e, null)
                 preferences.recordUpdateCheck(message = "خطا در بررسی آپدیت")
-                OnlineUpdateResult.Error("دریافت آپدیت ناموفق بود: $msg")
+                OnlineUpdateResult.Error(msg)
             }
         }
     }
 
     suspend fun applyRemoteManifest(manifest: RemoteManifestDto): Result<Int> {
         return withContext(Dispatchers.IO) {
+            if (manifest.catalogVersion.isBlank()) {
+                return@withContext Result.failure(IllegalArgumentException("نسخه کاتالوگ نامعتبر است"))
+            }
+            createPreSyncSnapshot("بکاپ خودکار پیش از اعمال آپدیت کاتالوگ")
             try {
                 val categories = manifest.categories.map { dto ->
                     CommandCategoryEntity(
@@ -464,20 +1021,29 @@ class CommandRepository(
                         titleFa = dto.titleFa,
                         descriptionFa = dto.descriptionFa,
                         notesFa = dto.notesFa,
+                        shellType = dto.shellType.trim().ifBlank { "Terminal" },
                         requiresAdmin = dto.requiresAdmin,
                         isCustom = false,
                         sortOrder = dto.sortOrder,
                         updatedAt = System.currentTimeMillis()
                     )
                 }
-                dao.replaceNonCustomCatalog(categories, commands)
+                val currentSettings = preferences.settingsFlow.first()
+                dao.mergeRemoteCatalog(
+                    newCategories = categories,
+                    newCommands = commands,
+                    preserveNewerLocalEdits = currentSettings.hasPendingLocalChanges
+                )
                 preferences.recordUpdateCheck(
                     newCatalogVersion = manifest.catalogVersion,
                     message = "آپدیت کاتالوگ به نسخه ${manifest.catalogVersion} با موفقیت اعمال شد"
                 )
                 Result.success(commands.size)
             } catch (e: Exception) {
-                Result.failure(e)
+                restoreLastSnapshot()
+                Result.failure(
+                    Exception("خطا در اعمال آپدیت؛ وضعیت قبلی بازیابی شد: ${sanitizeExceptionMessage(e, null)}")
+                )
             }
         }
     }
@@ -515,6 +1081,7 @@ class CommandRepository(
                         titleFa = it.titleFa,
                         descriptionFa = it.descriptionFa,
                         notesFa = it.notesFa,
+                        shellType = it.shellType,
                         requiresAdmin = it.requiresAdmin,
                         sortOrder = it.sortOrder
                     )
@@ -546,6 +1113,8 @@ class CommandRepository(
                     return@withContext Result.failure(IllegalArgumentException("هیچ دسته یا دستوری در فایل یافت نشد"))
                 }
 
+                createPreSyncSnapshot("بکاپ خودکار پیش از ورود فایل JSON")
+
                 val existingCats = dao.getAllCategoriesOnce().associateBy { it.id }
                 val existingCmds = dao.getAllCommandsOnce().associateBy { it.id }
 
@@ -572,6 +1141,7 @@ class CommandRepository(
                         titleFa = dto.titleFa,
                         descriptionFa = dto.descriptionFa,
                         notesFa = dto.notesFa,
+                        shellType = dto.shellType.trim().ifBlank { "Terminal" },
                         requiresAdmin = dto.requiresAdmin,
                         isFavorite = old?.isFavorite ?: false,
                         isCustom = old?.isCustom ?: true,
@@ -582,17 +1152,26 @@ class CommandRepository(
                     )
                 }
 
-                dao.upsertCategories(catEntities)
-                dao.upsertCommands(cmdEntities)
-                Result.success(catEntities.size to cmdEntities.size)
+                try {
+                    dao.upsertCategories(catEntities)
+                    dao.upsertCommands(cmdEntities)
+                    preferences.markLocalChangesPending(true)
+                    Result.success(catEntities.size to cmdEntities.size)
+                } catch (dbErr: Exception) {
+                    restoreLastSnapshot()
+                    Result.failure(
+                        Exception("خطا در ذخیره فایل JSON و بازگشت به بکاپ قبلی: ${sanitizeExceptionMessage(dbErr, null)}")
+                    )
+                }
             } catch (e: Exception) {
-                Result.failure(e)
+                Result.failure(Exception("خطا در خواندن JSON: ${sanitizeExceptionMessage(e, null)}"))
             }
         }
     }
 
     suspend fun resetToDefaults() {
         withContext(Dispatchers.IO) {
+            createPreSyncSnapshot("بکاپ خودکار پیش از بازنشانی به نسخه پایه")
             dao.resetToBundledDefaults(SeedCatalog.categories, SeedCatalog.commands)
             preferences.resetCatalogVersion()
         }
@@ -620,10 +1199,11 @@ class CommandRepository(
                 RemoteCommandDto(
                     id = "cmd_12_1",
                     categoryId = "cat_12",
-                    command = "Clear-DnsClientCache",
+                    command = "ipconfig /flushdns",
                     titleFa = "پاک‌سازی کش DNS ویندوز",
                     descriptionFa = "خالی کردن حافظه موقت DNS برای دریافت رکوردهای جدید از سرور",
-                    notesFa = "معادل ipconfig /flushdns در پاورشل",
+                    notesFa = "قابل اجرا در CMD یا PowerShell (با دستور معادل Clear-DnsClientCache)",
+                    shellType = "CMD",
                     requiresAdmin = false,
                     sortOrder = 1
                 )

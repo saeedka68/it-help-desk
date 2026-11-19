@@ -1,6 +1,6 @@
 {
-  "name": "It ToolKit",
-  "description": "مرجع تعاملی و فارسی دستورات PowerShell و مدیریت سیستم ویندوز با دکمه‌های ابری، قابلیت افزودن دستورات جدید و به‌روزرسانی آنلاین",
+  "name": "IT Toolkit",
+  "description": "جعبه ابزار جامع و تعاملی دستورات خط فرمان (CMD، PowerShell، Bash و ابزارهای مدیریتی) ویژه کارشناسان IT و شبکه با قابلیت افزودن دستورات سفارشی و همگام‌سازی GitHub",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
