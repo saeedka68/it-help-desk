@@ -1,9 +1,9 @@
 {
   "catalogVersion": "1.0.0",
   "minAppVersionCode": 1,
-  "latestAppVersionCode": 2,
-  "latestAppVersionName": "1.0",
-  "apkDownloadUrl": "https://github.com/saeedka68/it-help-desk/releases/latest",
+  "latestAppVersionCode": 115,
+  "latestAppVersionName": "1.0.15",
+  "apkDownloadUrl": "https://github.com/saeedka68/it-help-desk/releases/download/v1.0.15/IT-Toolkit-v1.0.15.apk",
   "changelogFa": "نسخه اولیه IT Toolkit با پشتیبانی از همگام‌سازی GitHub و انتخاب محیط اجرای دستورات.",
   "categories": [],
   "commands": []
