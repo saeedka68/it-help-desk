@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.CommandRepository
+import com.example.data.GitHubPushResult
 import com.example.data.OnlineUpdateResult
 import com.example.data.local.AppDatabase
 import com.example.data.local.AppPreferences
@@ -16,6 +17,8 @@ import com.example.data.local.CommandItemEntity
 import com.example.data.local.SavedAttachmentFile
 import com.example.data.remote.RemoteManifestDto
 import com.example.ui.theme.ThemeMode
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -43,6 +46,13 @@ sealed interface UpdateUiState {
     data class UpToDate(val version: String) : UpdateUiState
     data class Applied(val messageFa: String) : UpdateUiState
     data class Error(val messageFa: String) : UpdateUiState
+}
+
+sealed interface GitHubPushUiState {
+    data object Idle : GitHubPushUiState
+    data object Pushing : GitHubPushUiState
+    data class Success(val messageFa: String) : GitHubPushUiState
+    data class Error(val messageFa: String) : GitHubPushUiState
 }
 
 data class CategoryWithCount(
@@ -111,9 +121,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _updateUiState = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
     val updateUiState: StateFlow<UpdateUiState> = _updateUiState.asStateFlow()
 
-    // Update found by the automatic check at app launch (null = nothing to show).
-    private val _autoUpdatePrompt = MutableStateFlow<UpdateUiState.UpdateAvailable?>(null)
-    val autoUpdatePrompt: StateFlow<UpdateUiState.UpdateAvailable?> = _autoUpdatePrompt.asStateFlow()
+    private val _gitHubPushUiState = MutableStateFlow<GitHubPushUiState>(GitHubPushUiState.Idle)
+    val gitHubPushUiState: StateFlow<GitHubPushUiState> = _gitHubPushUiState.asStateFlow()
+
+    private val _launchUpdatePrompt = MutableStateFlow<OnlineUpdateResult.UpdateAvailable?>(null)
+    val launchUpdatePrompt: StateFlow<OnlineUpdateResult.UpdateAvailable?> = _launchUpdatePrompt.asStateFlow()
+
+    private var launchCheckAttempted = false
+    private var launchUpdateDismissed = false
+    private var autoPushJob: Job? = null
 
     init {
         val db = AppDatabase.getInstance(application)
@@ -123,37 +139,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.ensureSeeded()
             _isSeeded.value = true
-            autoCheckForUpdates()
+            runSilentLaunchUpdateCheck()
         }
     }
 
-    /**
-     * Runs once per app launch. If a manifest URL was saved earlier, checks it silently
-     * (no loading UI, errors ignored) and exposes the result through [autoUpdatePrompt].
-     */
-    private suspend fun autoCheckForUpdates() {
-        val settings = repository.settingsFlow.first()
-        val url = settings.remoteManifestUrl
-        if (url.isBlank()) return
-        val result = runCatching {
-            repository.checkOnlineUpdate(url, settings.catalogVersion)
-        }.getOrNull()
-        if (result is OnlineUpdateResult.UpdateAvailable) {
-            _autoUpdatePrompt.value = UpdateUiState.UpdateAvailable(
-                manifest = result.manifest,
-                hasNewCatalog = result.hasNewCatalog,
-                hasNewAppBinary = result.hasNewAppBinary
-            )
+    private suspend fun runSilentLaunchUpdateCheck() {
+        if (launchCheckAttempted || launchUpdateDismissed) return
+        launchCheckAttempted = true
+        val currentSettings = repository.settingsFlow.first()
+        val savedUrl = currentSettings.remoteManifestUrl.trim()
+        if (savedUrl.isBlank()) return
+
+        when (val res = repository.checkOnlineUpdate(savedUrl, currentSettings.catalogVersion)) {
+            is OnlineUpdateResult.UpdateAvailable -> {
+                if (!launchUpdateDismissed) {
+                    _launchUpdatePrompt.value = res
+                }
+            }
+            is OnlineUpdateResult.UpToDate,
+            is OnlineUpdateResult.Error -> Unit
         }
-    }
-
-    fun dismissAutoUpdatePrompt() {
-        _autoUpdatePrompt.value = null
-    }
-
-    fun applyAutoUpdatePrompt(manifest: RemoteManifestDto) {
-        _autoUpdatePrompt.value = null
-        applyManifestUpdate(manifest)
     }
 
     val uiState: StateFlow<MainUiState> = combine(
@@ -244,6 +249,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             pendingAttachments.forEach { file ->
                 repository.saveAttachment(savedId, file)
             }
+            scheduleAutoPushIfEnabled("افزودن/ویرایش دستور «$titleFa»")
             onDone()
         }
     }
@@ -277,6 +283,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteCommand(commandId: String) {
         viewModelScope.launch {
             repository.deleteCommand(commandId)
+            scheduleAutoPushIfEnabled("حذف یک دستور از کاتالوگ")
         }
     }
 
@@ -296,6 +303,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 iconKey = iconKey,
                 accentHex = accentHex
             )
+            scheduleAutoPushIfEnabled("افزودن/ویرایش دسته‌بندی «$titleFa»")
             onCreated(id)
         }
     }
@@ -303,6 +311,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteCategory(categoryId: String) {
         viewModelScope.launch {
             repository.deleteCategory(categoryId)
+            scheduleAutoPushIfEnabled("حذف دسته‌بندی سفارشی")
         }
     }
 
@@ -315,6 +324,75 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun saveManifestUrl(url: String) {
         viewModelScope.launch {
             repository.saveManifestUrl(url)
+        }
+    }
+
+    fun saveGitHubSyncConfig(
+        repo: String,
+        branch: String,
+        filePath: String,
+        plainToken: String?,
+        autoPushEnabled: Boolean,
+        pushImmediately: Boolean = false
+    ) {
+        viewModelScope.launch {
+            repository.saveGitHubSyncConfig(
+                repo = repo,
+                branch = branch,
+                filePath = filePath,
+                plainToken = plainToken,
+                autoPushEnabled = autoPushEnabled
+            )
+            if (pushImmediately) {
+                executeGitHubPush(changelogFa = null)
+            }
+        }
+    }
+
+    fun toggleGitHubAutoPush(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setGitHubAutoPushEnabled(enabled)
+        }
+    }
+
+    fun clearGitHubToken() {
+        viewModelScope.launch {
+            repository.clearGitHubToken()
+            _gitHubPushUiState.value = GitHubPushUiState.Idle
+        }
+    }
+
+    fun pushToGitHubNow() {
+        autoPushJob?.cancel()
+        viewModelScope.launch {
+            executeGitHubPush(changelogFa = null)
+        }
+    }
+
+    fun clearGitHubPushState() {
+        _gitHubPushUiState.value = GitHubPushUiState.Idle
+    }
+
+    private fun scheduleAutoPushIfEnabled(reasonFa: String) {
+        autoPushJob?.cancel()
+        autoPushJob = viewModelScope.launch {
+            delay(900L)
+            val currentSettings = repository.settingsFlow.first()
+            if (currentSettings.githubAutoPushEnabled && currentSettings.hasGitHubToken) {
+                executeGitHubPush(changelogFa = reasonFa)
+            }
+        }
+    }
+
+    private suspend fun executeGitHubPush(changelogFa: String?) {
+        _gitHubPushUiState.value = GitHubPushUiState.Pushing
+        when (val result = repository.pushCatalogToGitHub(changelogFa)) {
+            is GitHubPushResult.Success -> {
+                _gitHubPushUiState.value = GitHubPushUiState.Success(result.messageFa)
+            }
+            is GitHubPushResult.Error -> {
+                _gitHubPushUiState.value = GitHubPushUiState.Error(result.messageFa)
+            }
         }
     }
 
@@ -345,6 +423,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val result = repository.applyRemoteManifest(manifest)
             result.onSuccess { count ->
+                launchUpdateDismissed = true
+                _launchUpdatePrompt.value = null
                 _updateUiState.value = UpdateUiState.Applied(
                     "به‌روزرسانی به نسخه ${manifest.catalogVersion} با موفقیت انجام شد ($count دستور همگام‌سازی شد)."
                 )
@@ -354,6 +434,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
+    }
+
+    fun applyLaunchCatalogUpdate(
+        manifest: RemoteManifestDto,
+        onSuccess: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val result = repository.applyRemoteManifest(manifest)
+            result.onSuccess { count ->
+                launchUpdateDismissed = true
+                _launchUpdatePrompt.value = null
+                onSuccess("دستورات به نسخه ${manifest.catalogVersion} به‌روزرسانی شد ($count دستور).")
+            }.onFailure { err ->
+                onError(err.localizedMessage ?: "خطا در به‌روزرسانی دستورات")
+            }
+        }
+    }
+
+    fun dismissLaunchUpdateDialog() {
+        launchUpdateDismissed = true
+        _launchUpdatePrompt.value = null
     }
 
     fun clearUpdateState() {
@@ -373,6 +475,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun importCatalogJson(rawJson: String, onResult: (Result<Pair<Int, Int>>) -> Unit) {
         viewModelScope.launch {
             val res = repository.importCatalogJson(rawJson)
+            if (res.isSuccess) {
+                scheduleAutoPushIfEnabled("ورود دستورات جدید از فایل JSON")
+            }
             onResult(res)
         }
     }

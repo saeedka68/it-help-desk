@@ -44,3 +44,25 @@ data class CatalogExportBundleDto(
     val categories: List<RemoteCategoryDto>,
     val commands: List<RemoteCommandDto>
 )
+
+@JsonClass(generateAdapter = true)
+data class GitHubContentFileDto(
+    val name: String = "",
+    val path: String = "",
+    val sha: String = "",
+    val content: String? = null,
+    val encoding: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubPutContentRequestDto(
+    val message: String,
+    val content: String,
+    val branch: String,
+    val sha: String? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class GitHubPutContentResponseDto(
+    val content: GitHubContentFileDto? = null
+)

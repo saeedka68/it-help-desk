@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -11,12 +12,17 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,6 +46,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,10 +70,12 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.data.OnlineUpdateResult
 import com.example.data.local.AttachmentEntity
 import com.example.data.local.AttachmentStorage
 import com.example.data.local.CommandCategoryEntity
 import com.example.data.local.CommandItemEntity
+import com.example.ui.GitHubPushUiState
 import com.example.ui.MainViewModel
 import com.example.ui.components.AddAttachmentChoiceDialog
 import com.example.ui.components.ImageViewerDialog
@@ -102,12 +111,16 @@ class MainActivity : ComponentActivity() {
             val viewModel: MainViewModel = viewModel()
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val updateState by viewModel.updateUiState.collectAsStateWithLifecycle()
+            val gitHubPushState by viewModel.gitHubPushUiState.collectAsStateWithLifecycle()
+            val launchUpdatePrompt by viewModel.launchUpdatePrompt.collectAsStateWithLifecycle()
 
             ITCommandsTheme(themeMode = uiState.settings.themeMode) {
                 ITCommandsApp(
                     viewModel = viewModel,
                     uiState = uiState,
-                    updateState = updateState
+                    updateState = updateState,
+                    gitHubPushState = gitHubPushState,
+                    launchUpdatePrompt = launchUpdatePrompt
                 )
             }
         }
@@ -118,7 +131,9 @@ class MainActivity : ComponentActivity() {
 fun ITCommandsApp(
     viewModel: MainViewModel,
     uiState: com.example.ui.MainUiState,
-    updateState: com.example.ui.UpdateUiState
+    updateState: com.example.ui.UpdateUiState,
+    gitHubPushState: GitHubPushUiState,
+    launchUpdatePrompt: OnlineUpdateResult.UpdateAvailable?
 ) {
     val context = LocalContext.current
     val navController = rememberNavController()
@@ -143,6 +158,18 @@ fun ITCommandsApp(
         scope.launch {
             snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    LaunchedEffect(gitHubPushState) {
+        when (gitHubPushState) {
+            is GitHubPushUiState.Success -> {
+                showToastMessage(gitHubPushState.messageFa)
+            }
+            is GitHubPushUiState.Error -> {
+                showToastMessage(gitHubPushState.messageFa)
+            }
+            else -> Unit
         }
     }
 
@@ -440,10 +467,25 @@ fun ITCommandsApp(
                                     UpdateAndManageScreen(
                                         uiState = uiState,
                                         updateState = updateState,
+                                        gitHubPushState = gitHubPushState,
                                         sampleManifestJson = remember { viewModel.getSampleManifestTemplate() },
                                         onCheckOnlineUpdate = viewModel::checkOnlineUpdates,
                                         onApplyUpdate = viewModel::applyManifestUpdate,
                                         onClearUpdateState = viewModel::clearUpdateState,
+                                        onSaveGitHubSyncConfig = { repo, branch, filePath, token, autoPush, pushNow ->
+                                            viewModel.saveGitHubSyncConfig(
+                                                repo = repo,
+                                                branch = branch,
+                                                filePath = filePath,
+                                                plainToken = token,
+                                                autoPushEnabled = autoPush,
+                                                pushImmediately = pushNow
+                                            )
+                                        },
+                                        onToggleGitHubAutoPush = viewModel::toggleGitHubAutoPush,
+                                        onPushToGitHubNow = viewModel::pushToGitHubNow,
+                                        onClearGitHubToken = viewModel::clearGitHubToken,
+                                        onClearGitHubPushState = viewModel::clearGitHubPushState,
                                         onOpenAddCommand = {
                                             editingCommand = null
                                             editorInitialCategoryId = ""
@@ -664,5 +706,97 @@ fun ITCommandsApp(
                 }
             }
         )
+    }
+
+    if (currentRoute == ROUTE_MENU) {
+        launchUpdatePrompt?.let { update ->
+            val manifest = update.manifest
+            val apkUrl = manifest.apkDownloadUrl?.trim().orEmpty()
+            val canDownloadApp = update.hasNewAppBinary && apkUrl.isNotBlank()
+
+            AlertDialog(
+                onDismissRequest = { viewModel.dismissLaunchUpdateDialog() },
+                icon = {
+                    Icon(
+                        imageVector = Icons.Rounded.CloudSync,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                },
+                title = {
+                    Text(
+                        text = "به‌روزرسانی جدید موجود است",
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                },
+                text = {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (update.hasNewCatalog) {
+                            Text(
+                                text = "نسخه جدید دستورات: ${manifest.catalogVersion} (فعلی: ${uiState.settings.catalogVersion})",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        if (update.hasNewAppBinary) {
+                            Text(
+                                text = "نسخه جدید برنامه: ${manifest.latestAppVersionName} (کد ${manifest.latestAppVersionCode})",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                        }
+                        if (manifest.changelogFa.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = manifest.changelogFa,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (update.hasNewCatalog) {
+                            TextButton(
+                                onClick = {
+                                    viewModel.applyLaunchCatalogUpdate(
+                                        manifest = manifest,
+                                        onSuccess = { msg -> showToastMessage(msg) },
+                                        onError = { err -> showToastMessage(err) }
+                                    )
+                                },
+                                modifier = Modifier.testTag("launch_update_catalog_btn")
+                            ) {
+                                Text("بهروزرسانی دستورات")
+                            }
+                        }
+                        if (canDownloadApp) {
+                            TextButton(
+                                onClick = {
+                                    viewModel.dismissLaunchUpdateDialog()
+                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl))
+                                    context.startActivity(intent)
+                                },
+                                modifier = Modifier.testTag("launch_download_app_btn")
+                            ) {
+                                Text("دانلود برنامه")
+                            }
+                        }
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { viewModel.dismissLaunchUpdateDialog() },
+                        modifier = Modifier.testTag("launch_update_later_btn")
+                    ) {
+                        Text("بعداً")
+                    }
+                }
+            )
+        }
     }
 }

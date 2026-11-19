@@ -6,6 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
@@ -28,25 +29,34 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
-import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FileOpen
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.SettingsBrightness
 import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -58,13 +68,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
+import com.example.R
+import com.example.ui.GitHubPushUiState
 import com.example.ui.MainUiState
 import com.example.ui.UpdateUiState
 import com.example.ui.components.CloudPillButton
@@ -82,10 +102,16 @@ import java.util.Locale
 fun UpdateAndManageScreen(
     uiState: MainUiState,
     updateState: UpdateUiState,
+    gitHubPushState: GitHubPushUiState,
     sampleManifestJson: String,
     onCheckOnlineUpdate: (String) -> Unit,
     onApplyUpdate: (com.example.data.remote.RemoteManifestDto) -> Unit,
     onClearUpdateState: () -> Unit,
+    onSaveGitHubSyncConfig: (repo: String, branch: String, filePath: String, plainToken: String?, autoPushEnabled: Boolean, pushNow: Boolean) -> Unit,
+    onToggleGitHubAutoPush: (Boolean) -> Unit,
+    onPushToGitHubNow: () -> Unit,
+    onClearGitHubToken: () -> Unit,
+    onClearGitHubPushState: () -> Unit,
     onOpenAddCommand: () -> Unit,
     onOpenAddCategory: () -> Unit,
     onExportJson: (onlyCustom: Boolean, (String) -> Unit) -> Unit,
@@ -100,6 +126,18 @@ fun UpdateAndManageScreen(
     var manifestUrlInput by remember(uiState.settings.remoteManifestUrl) {
         mutableStateOf(uiState.settings.remoteManifestUrl)
     }
+    var githubRepoInput by remember(uiState.settings.githubRepo) {
+        mutableStateOf(uiState.settings.githubRepo)
+    }
+    var githubBranchInput by remember(uiState.settings.githubBranch) {
+        mutableStateOf(uiState.settings.githubBranch)
+    }
+    var githubFilePathInput by remember(uiState.settings.githubFilePath) {
+        mutableStateOf(uiState.settings.githubFilePath)
+    }
+    var githubTokenInput by remember { mutableStateOf("") }
+    var showTokenPlain by remember { mutableStateOf(false) }
+
     var showSchemaGuide by remember { mutableStateOf(false) }
     var showPasteImportDialog by remember { mutableStateOf(false) }
     var pastedJson by remember { mutableStateOf("") }
@@ -235,15 +273,18 @@ fun UpdateAndManageScreen(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CloudSync,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(28.dp)
+                        Image(
+                            painter = painterResource(id = R.drawable.logo_it_toolkit_icon),
+                            contentDescription = stringResource(R.string.cd_app_logo),
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(52.dp)
+                                .shadow(6.dp, RoundedCornerShape(16.dp))
+                                .clip(RoundedCornerShape(16.dp))
                         )
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "به‌روزرسانی آنلاین برنامه و دستورات",
                                 style = MaterialTheme.typography.titleLarge
@@ -448,6 +489,311 @@ fun UpdateAndManageScreen(
             }
         }
 
+        // 1.5 Automatic GitHub Push Section
+        item {
+            CloudSurfaceCard(
+                cornerRadius = 28.dp,
+                elevation = 8.dp
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CloudUpload,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(28.dp)
+                            )
+                            Column {
+                                Text(
+                                    text = "ارسال خودکار به GitHub (Auto-Push)",
+                                    style = MaterialTheme.typography.titleLarge
+                                )
+                                Text(
+                                    text = "با فعال‌سازی، هر افزودن یا ویرایش دستور به‌طور خودکار در فایل update.json گیت‌هاب پوش می‌شود.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    // Auto-push toggle row
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Push خودکار هنگام تغییر دستورات",
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Text(
+                                    text = if (uiState.settings.hasGitHubToken) {
+                                        if (uiState.settings.githubAutoPushEnabled) "فعال • تغییرات به‌طور خودکار ارسال می‌شوند"
+                                        else "غیرفعال • فقط با دکمه ارسال دستی انجام می‌شود"
+                                    } else {
+                                        "ابتدا توکن دسترسی GitHub (PAT) را در زیر ثبت کنید"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = uiState.settings.githubAutoPushEnabled,
+                                onCheckedChange = { checked ->
+                                    if (checked && !uiState.settings.hasGitHubToken && githubTokenInput.isBlank()) {
+                                        onShowMessage("لطفاً ابتدا توکن GitHub (PAT) را وارد و ذخیره کنید.")
+                                    } else if (githubTokenInput.isNotBlank()) {
+                                        onSaveGitHubSyncConfig(
+                                            githubRepoInput,
+                                            githubBranchInput,
+                                            githubFilePathInput,
+                                            githubTokenInput,
+                                            checked,
+                                            false
+                                        )
+                                        githubTokenInput = ""
+                                    } else {
+                                        onToggleGitHubAutoPush(checked)
+                                    }
+                                },
+                                modifier = Modifier.testTag("github_auto_push_switch")
+                            )
+                        }
+                    }
+
+                    if (uiState.settings.lastGitHubPushAt > 0L) {
+                        val formatter = remember {
+                            SimpleDateFormat("yyyy/MM/dd - HH:mm", Locale.getDefault())
+                        }
+                        Text(
+                            text = "آخرین همگام‌سازی: ${formatter.format(Date(uiState.settings.lastGitHubPushAt))} • ${uiState.settings.lastGitHubPushMessage}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = githubRepoInput,
+                                onValueChange = { githubRepoInput = it },
+                                label = { Text("GitHub Repository (owner/repo)") },
+                                placeholder = { Text("saeedka68/it-help-desk") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("github_repo_input")
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = githubBranchInput,
+                                    onValueChange = { githubBranchInput = it },
+                                    label = { Text("Branch") },
+                                    placeholder = { Text("main") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("github_branch_input")
+                                )
+                                OutlinedTextField(
+                                    value = githubFilePathInput,
+                                    onValueChange = { githubFilePathInput = it },
+                                    label = { Text("Manifest Path") },
+                                    placeholder = { Text("update.json") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier
+                                        .weight(1.3f)
+                                        .testTag("github_path_input")
+                                )
+                            }
+
+                            OutlinedTextField(
+                                value = githubTokenInput,
+                                onValueChange = {
+                                    githubTokenInput = it
+                                    if (gitHubPushState !is GitHubPushUiState.Idle) onClearGitHubPushState()
+                                },
+                                label = {
+                                    Text(
+                                        if (uiState.settings.hasGitHubToken) {
+                                            "GitHub Token (Saved securely — enter to replace)"
+                                        } else {
+                                            "GitHub Personal Access Token (PAT)"
+                                        }
+                                    )
+                                },
+                                placeholder = { Text("github_pat_... یا ghp_...") },
+                                leadingIcon = {
+                                    Icon(imageVector = Icons.Rounded.Key, contentDescription = null)
+                                },
+                                trailingIcon = {
+                                    Row {
+                                        IconButton(onClick = { showTokenPlain = !showTokenPlain }) {
+                                            Icon(
+                                                imageVector = if (showTokenPlain) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                                contentDescription = null
+                                            )
+                                        }
+                                        if (uiState.settings.hasGitHubToken) {
+                                            IconButton(
+                                                onClick = {
+                                                    githubTokenInput = ""
+                                                    onClearGitHubToken()
+                                                    onShowMessage("توکن GitHub حذف شد و Auto-Push غیرفعال گردید.")
+                                                }
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.DeleteOutline,
+                                                    contentDescription = stringResource(R.string.cd_delete),
+                                                    tint = MaterialTheme.colorScheme.error
+                                                )
+                                            }
+                                        }
+                                    }
+                                },
+                                visualTransformation = if (showTokenPlain) VisualTransformation.None else PasswordVisualTransformation(),
+                                singleLine = true,
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("github_token_input")
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "نکته امنیتی: توکن GitHub (با دسترسی Contents: Read and write) به‌صورت رمزنگاری‌شده با Android Keystore فقط روی دستگاه خودتان ذخیره می‌شود.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CloudPillButton(
+                            text = "ذخیره تنظیمات",
+                            icon = Icons.Rounded.CheckCircle,
+                            isCompact = true,
+                            containerColor = MaterialTheme.colorScheme.secondary,
+                            onClick = {
+                                val tokenToSave = githubTokenInput.takeIf { it.isNotBlank() }
+                                val willHaveToken = tokenToSave != null || uiState.settings.hasGitHubToken
+                                val enableAuto = if (willHaveToken) true else uiState.settings.githubAutoPushEnabled
+                                onSaveGitHubSyncConfig(
+                                    githubRepoInput,
+                                    githubBranchInput,
+                                    githubFilePathInput,
+                                    tokenToSave,
+                                    enableAuto,
+                                    false
+                                )
+                                githubTokenInput = ""
+                                onShowMessage(
+                                    if (willHaveToken) "تنظیمات گیت‌هاب ذخیره و Auto-Push فعال شد."
+                                    else "تنظیمات مخزن ذخیره شد. برای Auto-Push توکن را وارد کنید."
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("save_github_sync_btn")
+                        )
+
+                        CloudPillButton(
+                            text = if (gitHubPushState is GitHubPushUiState.Pushing) "در حال Push..." else "Push فوری به گیت‌هاب",
+                            icon = Icons.Rounded.CloudUpload,
+                            isCompact = true,
+                            enabled = gitHubPushState !is GitHubPushUiState.Pushing,
+                            onClick = {
+                                if (githubTokenInput.isNotBlank()) {
+                                    onSaveGitHubSyncConfig(
+                                        githubRepoInput,
+                                        githubBranchInput,
+                                        githubFilePathInput,
+                                        githubTokenInput,
+                                        uiState.settings.githubAutoPushEnabled,
+                                        true
+                                    )
+                                    githubTokenInput = ""
+                                } else {
+                                    onSaveGitHubSyncConfig(
+                                        githubRepoInput,
+                                        githubBranchInput,
+                                        githubFilePathInput,
+                                        null,
+                                        uiState.settings.githubAutoPushEnabled,
+                                        true
+                                    )
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1.15f)
+                                .testTag("push_github_now_btn")
+                        )
+                    }
+
+                    if (gitHubPushState is GitHubPushUiState.Pushing) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.5.dp)
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text("در حال ارسال کاتالوگ به مخزن GitHub...", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+
+                    if (gitHubPushState is GitHubPushUiState.Success) {
+                        StatusBannerCard(
+                            icon = Icons.Rounded.CheckCircle,
+                            tint = Color(0xFF2E7D32),
+                            title = "همگام‌سازی موفق با GitHub",
+                            body = gitHubPushState.messageFa
+                        )
+                    }
+
+                    if (gitHubPushState is GitHubPushUiState.Error) {
+                        StatusBannerCard(
+                            icon = Icons.Rounded.ErrorOutline,
+                            tint = MaterialTheme.colorScheme.error,
+                            title = "خطا در ارسال به GitHub",
+                            body = gitHubPushState.messageFa
+                        )
+                    }
+                }
+            }
+        }
+
         // 2. Extensibility & Backup (Import/Export)
         item {
             CloudSurfaceCard(
@@ -592,6 +938,161 @@ fun UpdateAndManageScreen(
                 }
             }
         }
+
+        // 4. About Software Section (درباره نرم افزار)
+        item {
+            CloudSurfaceCard(
+                cornerRadius = 28.dp,
+                elevation = 8.dp
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp)
+                        .testTag("about_section_card"),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Info,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = "درباره نرم افزار",
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                    }
+
+                    // Brand Logo Showcase (uses both uploaded logo assets)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.logo_it_toolkit_brand),
+                            contentDescription = stringResource(R.string.cd_app_logo),
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(96.dp)
+                                .shadow(8.dp, RoundedCornerShape(22.dp))
+                                .clip(RoundedCornerShape(22.dp))
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "It ToolKit",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "جعبه ابزار جامع و تعاملی دستورات PowerShell ویژه کارشناسان IT و شبکه",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+                    // Software details rows
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AboutInfoRow(
+                            label = "نام نرم‌افزار",
+                            value = "It ToolKit"
+                        )
+                        AboutInfoRow(
+                            label = "نسخه برنامه",
+                            value = "${BuildConfig.VERSION_NAME} (کد ${BuildConfig.VERSION_CODE})"
+                        )
+                        AboutInfoRow(
+                            label = "نسخه کاتالوگ دستورات",
+                            value = uiState.settings.catalogVersion
+                        )
+                        AboutInfoRow(
+                            label = "مجموعه دستورات",
+                            value = "${uiState.categories.size} دسته‌بندی • ${uiState.allCommands.size} دستور فعال"
+                        )
+                        AboutInfoRow(
+                            label = "امکانات کلیدی",
+                            value = "جستجوی بلادرنگ، سفارشی‌سازی پارامترها، پیوست عکس و فایل، پشتیبان JSON و آپدیت آنلاین"
+                        )
+                    }
+
+                    // Creator highlight card
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Person,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = "سازنده و توسعه‌دهنده:",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                            Text(
+                                text = "saeed karimi",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                textAlign = TextAlign.End
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AboutInfoRow(
+    label: String,
+    value: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top
+    ) {
+        Text(
+            text = "$label:",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(end = 12.dp)
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f)
+        )
     }
 }
 
