@@ -588,6 +588,60 @@ fun ITCommandsApp(
         )
     }
 
+    // Automatic update notice shown once when the app opens (if the manifest URL is saved).
+    val autoUpdate by viewModel.autoUpdatePrompt.collectAsStateWithLifecycle()
+    autoUpdate?.let { found ->
+        val manifest = found.manifest
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissAutoUpdatePrompt() },
+            title = { Text("به‌روزرسانی جدید موجود است") },
+            text = {
+                Text(
+                    buildString {
+                        if (found.hasNewCatalog) {
+                            append("کاتالوگ دستورات: نسخه ${manifest.catalogVersion}\n")
+                        }
+                        if (found.hasNewAppBinary) {
+                            append("برنامه: نسخه ${manifest.latestAppVersionName}\n")
+                        }
+                        if (manifest.changelogFa.isNotBlank()) {
+                            append("\n")
+                            append(manifest.changelogFa)
+                        }
+                    }
+                )
+            },
+            confirmButton = {
+                Row {
+                    if (found.hasNewAppBinary && !manifest.apkDownloadUrl.isNullOrBlank()) {
+                        TextButton(
+                            onClick = {
+                                val intent = Intent(
+                                    Intent.ACTION_VIEW,
+                                    android.net.Uri.parse(manifest.apkDownloadUrl)
+                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                context.startActivity(intent)
+                                viewModel.dismissAutoUpdatePrompt()
+                            }
+                        ) {
+                            Text("دانلود برنامه")
+                        }
+                    }
+                    if (found.hasNewCatalog) {
+                        TextButton(onClick = { viewModel.applyAutoUpdatePrompt(manifest) }) {
+                            Text("به‌روزرسانی دستورات")
+                        }
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.dismissAutoUpdatePrompt() }) {
+                    Text("بعداً")
+                }
+            }
+        )
+    }
+
     deleteCommandTarget?.let { cmd ->
         AlertDialog(
             onDismissRequest = { deleteCommandTarget = null },
