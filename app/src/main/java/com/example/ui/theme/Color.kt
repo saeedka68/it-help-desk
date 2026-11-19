@@ -1,0 +1,65 @@
+package com.example.ui.theme
+
+import androidx.compose.ui.graphics.Color
+
+// Sky & Cloud Daylight Palette
+val SkyPrimary = Color(0xFF1565C0)
+val SkyOnPrimary = Color(0xFFFFFFFF)
+val SkyPrimaryContainer = Color(0xFFD6E9FF)
+val SkyOnPrimaryContainer = Color(0xFF001D3D)
+
+val SkySecondary = Color(0xFF0288D1)
+val SkyOnSecondary = Color(0xFFFFFFFF)
+val SkySecondaryContainer = Color(0xFFCDEEFF)
+val SkyOnSecondaryContainer = Color(0xFF002438)
+
+val SkyTertiary = Color(0xFF00897B)
+val SkyOnTertiary = Color(0xFFFFFFFF)
+val SkyTertiaryContainer = Color(0xFFCCF2EC)
+val SkyOnTertiaryContainer = Color(0xFF002520)
+
+val SkyBackgroundTop = Color(0xFFE5F1FF)
+val SkyBackgroundBottom = Color(0xFFF7FAFF)
+val CloudSurface = Color(0xFFFFFFFF)
+val CloudSurfaceVariant = Color(0xFFEEF5FD)
+val CloudOnSurface = Color(0xFF102033)
+val CloudOnSurfaceVariant = Color(0xFF4B6078)
+val CloudOutline = Color(0xFFCFE0F5)
+val CloudShadowLight = Color(0x33164B8A)
+val CloudHighlightLight = Color(0xE6FFFFFF)
+
+// Night Sky & Cloud Slate Palette
+val NightPrimary = Color(0xFF64B5F6)
+val NightOnPrimary = Color(0xFF002B4D)
+val NightPrimaryContainer = Color(0xFF0D3D6B)
+val NightOnPrimaryContainer = Color(0xFFD6E9FF)
+
+val NightSecondary = Color(0xFF4FC3F7)
+val NightOnSecondary = Color(0xFF002F42)
+val NightSecondaryContainer = Color(0xFF0B4661)
+val NightOnSecondaryContainer = Color(0xFFCDEEFF)
+
+val NightTertiary = Color(0xFF4DB6AC)
+val NightOnTertiary = Color(0xFF00332D)
+val NightTertiaryContainer = Color(0xFF004D45)
+val NightOnTertiaryContainer = Color(0xFFCCF2EC)
+
+val NightBackgroundTop = Color(0xFF0B1320)
+val NightBackgroundBottom = Color(0xFF121E32)
+val NightCloudSurface = Color(0xFF18273D)
+val NightCloudSurfaceVariant = Color(0xFF21344F)
+val NightCloudOnSurface = Color(0xFFE8F1FC)
+val NightCloudOnSurfaceVariant = Color(0xFFA7BBD4)
+val NightCloudOutline = Color(0xFF2E4668)
+val CloudShadowDark = Color(0x80030812)
+val CloudHighlightDark = Color(0x26FFFFFF)
+
+// Terminal Code Surface Colors
+val TerminalBg = Color(0xFF0D1726)
+val TerminalBorder = Color(0xFF243956)
+val TerminalText = Color(0xFF7DD3FC)
+val TerminalAccent = Color(0xFF34D399)
+val AdminBadgeBg = Color(0xFFFFF3E0)
+val AdminBadgeText = Color(0xFFB45309)
+val AdminBadgeBgDark = Color(0xFF3B2608)
+val AdminBadgeTextDark = Color(0xFFFBBF24)

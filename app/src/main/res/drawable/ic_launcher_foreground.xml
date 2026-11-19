@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Soft shadow beneath cloud -->
+    <path
+        android:fillColor="#26001E4D"
+        android:pathData="M34,74 C26,74 21,68 21,61 C21,55 25,50 31,49 C33,39 42,33 52,35 C58,36 62,39 65,43 C70,41 77,44 79,50 C84,52 87,57 87,62 C87,69 81,74 74,74 Z" />
+    <!-- Crisp puffy white cloud -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M34,71 C26,71 21,65 21,58 C21,52 25,47 31,46 C33,36 42,30 52,32 C58,33 62,36 65,40 C70,38 77,41 79,47 C84,49 87,54 87,59 C87,66 81,71 74,71 Z" />
+    <!-- Bold PowerShell terminal prompt >_ inside cloud -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M41,49 L50,55.5 L41,62"
+        android:strokeWidth="4.6"
+        android:strokeColor="#0D47A1"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,62 L67,62"
+        android:strokeWidth="4.6"
+        android:strokeColor="#1976D2"
+        android:strokeLineCap="round" />
+</vector>

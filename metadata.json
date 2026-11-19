@@ -1,0 +1,6 @@
+{
+  "name": "دستورهای IT",
+  "description": "مرجع تعاملی و فارسی دستورات PowerShell و مدیریت سیستم ویندوز با دکمه‌های ابری، قابلیت افزودن دستورات جدید و به‌روزرسانی آنلاین",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

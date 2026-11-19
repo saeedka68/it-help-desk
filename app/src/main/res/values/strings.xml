@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">دستورهای IT</string>
+    <string name="cd_search">جستجو</string>
+    <string name="cd_clear_search">پاک کردن جستجو</string>
+    <string name="cd_back">بازگشت</string>
+    <string name="cd_copy_command">کپی دستور</string>
+    <string name="cd_share_command">اشتراک‌گذاری دستور</string>
+    <string name="cd_favorite">افزودن به علاقه‌مندی‌ها</string>
+    <string name="cd_add_command">افزودن دستور جدید</string>
+    <string name="cd_online_update">به‌روزرسانی آنلاین</string>
+    <string name="cd_settings">تنظیمات و پشتیبان‌گیری</string>
+    <string name="cd_delete">حذف</string>
+    <string name="cd_edit">ویرایش</string>
+</resources>

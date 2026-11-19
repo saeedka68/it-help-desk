@@ -1,0 +1,798 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SearchOff
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.data.local.AttachmentEntity
+import com.example.data.local.CommandCategoryEntity
+import com.example.data.local.CommandItemEntity
+import com.example.ui.HomeFilter
+import com.example.ui.MainUiState
+import com.example.ui.components.CloudCategoryButton
+import com.example.ui.components.CloudPillButton
+import com.example.ui.components.CloudSurfaceCard
+import com.example.ui.components.CommandCard
+import com.example.ui.components.iconForCategoryKey
+import com.example.ui.theme.LocalCloudTokens
+
+@Composable
+fun HomeScreen(
+    uiState: MainUiState,
+    onSearchQueryChange: (String) -> Unit,
+    onSelectFilter: (HomeFilter) -> Unit,
+    onCategoryClick: (String) -> Unit,
+    onOpenOnlineUpdate: () -> Unit,
+    onOpenAddCommand: () -> Unit,
+    onOpenAddCategory: () -> Unit,
+    onCopyCommand: (CommandItemEntity) -> Unit,
+    onShareCommand: (CommandItemEntity) -> Unit,
+    onToggleFavorite: (CommandItemEntity) -> Unit,
+    onEditCommand: (CommandItemEntity) -> Unit,
+    onDeleteCommand: (CommandItemEntity) -> Unit,
+    onCustomizeParams: (CommandItemEntity, List<String>) -> Unit,
+    onAttachMedia: (CommandItemEntity) -> Unit = {},
+    onViewAttachment: (AttachmentEntity) -> Unit = {},
+    onDeleteAttachment: (AttachmentEntity) -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val categoryTitleById = remember(uiState.allCategoriesRaw) {
+        uiState.allCategoriesRaw.associate { it.id to it.titleFa }
+    }
+    val focusManager = LocalFocusManager.current
+
+    val isSearching = uiState.searchQuery.isNotBlank()
+    val showingFilteredCommands = isSearching || uiState.selectedFilter != HomeFilter.ALL_CATEGORIES
+    val displayedCommands = when {
+        isSearching -> uiState.searchResults
+        uiState.selectedFilter == HomeFilter.FAVORITES -> uiState.favoriteCommands
+        uiState.selectedFilter == HomeFilter.RECENT -> uiState.recentCommands
+        uiState.selectedFilter == HomeFilter.CUSTOM -> uiState.customCommands
+        else -> emptyList()
+    }
+
+    BackHandler(enabled = showingFilteredCommands) {
+        if (isSearching) {
+            onSearchQueryChange("")
+            focusManager.clearFocus()
+        } else {
+            onSelectFilter(HomeFilter.ALL_CATEGORIES)
+        }
+    }
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val columns = when {
+            maxWidth >= 900.dp -> 3
+            maxWidth >= 520.dp -> 2
+            else -> 1
+        }
+
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Search + Cloud Filter Header
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Top Persian Title + Quick Update Cloud Badge
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .shadow(6.dp, CircleShape)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(
+                                            MaterialTheme.colorScheme.primary,
+                                            MaterialTheme.colorScheme.secondary
+                                        )
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Terminal,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = "مرجع دستورات IT ویندوز",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Text(
+                                text = "منوی تعاملی PowerShell • نسخه کاتالوگ ${uiState.settings.catalogVersion}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    CloudPillButton(
+                        text = "آپدیت",
+                        icon = Icons.Rounded.CloudSync,
+                        isCompact = true,
+                        onClick = onOpenOnlineUpdate,
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        shadowTint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.testTag("top_online_update_btn")
+                    )
+                }
+
+                // Cloud Search Field
+                CloudSurfaceCard(
+                    cornerRadius = 24.dp,
+                    elevation = 8.dp
+                ) {
+                    OutlinedTextField(
+                        value = uiState.searchQuery,
+                        onValueChange = onSearchQueryChange,
+                        placeholder = {
+                            Text(
+                                text = "جستجوی بلادرنگ بر اساس نام دستور، کاربرد یا کد...",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = stringResource(R.string.cd_search),
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        },
+                        trailingIcon = {
+                            AnimatedVisibility(
+                                visible = uiState.searchQuery.isNotEmpty(),
+                                enter = fadeIn(),
+                                exit = fadeOut()
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        onSearchQueryChange("")
+                                        focusManager.clearFocus()
+                                    },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("clear_search_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = stringResource(R.string.cd_clear_search)
+                                    )
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(
+                            onSearch = { focusManager.clearFocus() }
+                        ),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = Color.Transparent,
+                            unfocusedBorderColor = Color.Transparent,
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("search_commands_input")
+                    )
+                }
+
+                // Interactive Cloud Filter Pills (also keeps scope active during search)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CloudFilterChip(
+                        label = "همه دسته‌ها (${uiState.categories.size})",
+                        icon = Icons.Rounded.Cloud,
+                        selected = uiState.selectedFilter == HomeFilter.ALL_CATEGORIES,
+                        onClick = {
+                            onSearchQueryChange("")
+                            onSelectFilter(HomeFilter.ALL_CATEGORIES)
+                        },
+                        testTag = "filter_all_categories"
+                    )
+                    CloudFilterChip(
+                        label = "علاقه‌مندی‌ها (${uiState.favoriteCommands.size})",
+                        icon = Icons.Rounded.Star,
+                        selected = uiState.selectedFilter == HomeFilter.FAVORITES,
+                        onClick = { onSelectFilter(HomeFilter.FAVORITES) },
+                        testTag = "filter_favorites"
+                    )
+                    CloudFilterChip(
+                        label = "اخیراً کپی‌شده (${uiState.recentCommands.size})",
+                        icon = Icons.Rounded.History,
+                        selected = uiState.selectedFilter == HomeFilter.RECENT,
+                        onClick = { onSelectFilter(HomeFilter.RECENT) },
+                        testTag = "filter_recent"
+                    )
+                    CloudFilterChip(
+                        label = "سفارشی‌ها (${uiState.customCommands.size})",
+                        icon = Icons.Rounded.Tune,
+                        selected = uiState.selectedFilter == HomeFilter.CUSTOM,
+                        onClick = { onSelectFilter(HomeFilter.CUSTOM) },
+                        testTag = "filter_custom"
+                    )
+                }
+
+                // Live Search Results Status Bar
+                AnimatedVisibility(visible = isSearching) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "نتیجه جستجو: ${displayedCommands.size} دستور یافت شد",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("search_results_count")
+                        )
+                        TextButton(
+                            onClick = {
+                                onSearchQueryChange("")
+                                focusManager.clearFocus()
+                            },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Text("نمایش منوی دسته‌ها")
+                        }
+                    }
+                }
+            }
+
+            if (!showingFilteredCommands) {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(columns),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    // Hero Info & Quick Actions Banner
+                    item(span = { GridItemSpan(columns) }) {
+                        HeroMenuBanner(
+                            totalCategories = uiState.categories.size,
+                            totalCommands = uiState.allCommands.size,
+                            onAddCommand = onOpenAddCommand,
+                            onAddCategory = onOpenAddCategory
+                        )
+                    }
+
+                    // Cloud Category Buttons
+                    itemsIndexed(
+                        items = uiState.categories,
+                        key = { _, item -> item.category.id }
+                    ) { index, item ->
+                        CloudCategoryButton(
+                            category = item.category,
+                            commandCount = item.commandCount,
+                            orderBadge = index + 1,
+                            onClick = { onCategoryClick(item.category.id) },
+                            modifier = Modifier.testTag("category_cloud_btn_${item.category.id}")
+                        )
+                    }
+                }
+            } else {
+                if (displayedCommands.isEmpty()) {
+                    EmptyCommandsPlaceholder(
+                        isSearch = isSearching,
+                        onAddCommand = onOpenAddCommand
+                    )
+                } else {
+                    LazyColumn(
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(
+                            items = displayedCommands,
+                            key = { it.id }
+                        ) { cmd ->
+                            CommandCard(
+                                item = cmd,
+                                categoryTitle = categoryTitleById[cmd.categoryId],
+                                attachments = uiState.attachmentsByCommandId[cmd.id].orEmpty(),
+                                onCopy = onCopyCommand,
+                                onShare = onShareCommand,
+                                onToggleFavorite = onToggleFavorite,
+                                onEdit = onEditCommand,
+                                onCustomizeParams = onCustomizeParams,
+                                onAttachMedia = onAttachMedia,
+                                onViewAttachment = onViewAttachment,
+                                onDeleteAttachment = onDeleteAttachment,
+                                onDelete = onDeleteCommand
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeroMenuBanner(
+    totalCategories: Int,
+    totalCommands: Int,
+    onAddCommand: () -> Unit,
+    onAddCategory: () -> Unit
+) {
+    val cloudTokens = LocalCloudTokens.current
+    CloudSurfaceCard(
+        cornerRadius = 28.dp,
+        elevation = 10.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "منوی ابری دستورات PowerShell",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "$totalCategories دسته‌بندی فعال • $totalCommands دستور آماده کپی و سفارشی‌سازی",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Rounded.CloudDone,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(32.dp)
+                )
+            }
+
+            // Admin note pill
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = cloudTokens.adminBadgeBg,
+                border = BorderStroke(0.8.dp, cloudTokens.adminBadgeText.copy(alpha = 0.25f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AdminPanelSettings,
+                        contentDescription = null,
+                        tint = cloudTokens.adminBadgeText,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "نکته: برای اجرای اغلب دستورات در ویندوز، PowerShell را با گزینه Run as Administrator باز کنید.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cloudTokens.adminBadgeText
+                    )
+                }
+            }
+
+            // Quick Expandability Cloud Buttons
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CloudPillButton(
+                    text = "افزودن دستور جدید",
+                    icon = Icons.Rounded.Add,
+                    isCompact = true,
+                    onClick = onAddCommand,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("hero_add_command_btn")
+                )
+                CloudPillButton(
+                    text = "دسته‌بندی جدید",
+                    icon = Icons.Rounded.CreateNewFolder,
+                    isCompact = true,
+                    onClick = onAddCategory,
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    shadowTint = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("hero_add_category_btn")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CloudFilterChip(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    val bg = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface
+    val fg = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+    val borderColor = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = bg,
+        shadowElevation = if (selected) 6.dp else 2.dp,
+        border = BorderStroke(1.dp, borderColor.copy(alpha = 0.6f)),
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = fg,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = fg
+            )
+        }
+    }
+}
+
+@Composable
+fun CategoryDetailScreen(
+    category: CommandCategoryEntity?,
+    commands: List<CommandItemEntity>,
+    attachmentsByCommandId: Map<String, List<AttachmentEntity>> = emptyMap(),
+    onBack: () -> Unit,
+    onAddCommandInCategory: (String) -> Unit,
+    onDeleteCategory: (CommandCategoryEntity) -> Unit,
+    onCopyCommand: (CommandItemEntity) -> Unit,
+    onShareCommand: (CommandItemEntity) -> Unit,
+    onToggleFavorite: (CommandItemEntity) -> Unit,
+    onEditCommand: (CommandItemEntity) -> Unit,
+    onDeleteCommand: (CommandItemEntity) -> Unit,
+    onCustomizeParams: (CommandItemEntity, List<String>) -> Unit,
+    onAttachMedia: (CommandItemEntity) -> Unit = {},
+    onViewAttachment: (AttachmentEntity) -> Unit = {},
+    onDeleteAttachment: (AttachmentEntity) -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    BackHandler(onBack = onBack)
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+
+    if (category == null) {
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text("دسته‌بندی مورد نظر یافت نشد.")
+            Spacer(modifier = Modifier.height(12.dp))
+            CloudPillButton(text = "بازگشت به منو", onClick = onBack)
+        }
+        return
+    }
+
+    val accent = Color(category.accentHex)
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("حذف دسته‌بندی سفارشی") },
+            text = { Text("آیا مطمئن هستید که می‌خواهید دسته‌بندی «${category.titleFa}» و تمام دستورات داخل آن را حذف کنید؟") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDeleteCategory(category)
+                        onBack()
+                    }
+                ) {
+                    Text("حذف", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("انصراف")
+                }
+            }
+        )
+    }
+
+    Column(modifier = modifier.fillMaxSize()) {
+        // Cloud Category Header
+        CloudSurfaceCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            cornerRadius = 28.dp,
+            elevation = 10.dp,
+            accentBorderColor = accent.copy(alpha = 0.35f)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .testTag("category_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = stringResource(R.string.cd_back)
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(accent.copy(alpha = 0.16f))
+                                .border(1.dp, accent.copy(alpha = 0.35f), CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = iconForCategoryKey(category.iconKey),
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+
+                        Column {
+                            Text(
+                                text = category.titleFa,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "${commands.size} دستور در این بخش",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = accent
+                            )
+                        }
+                    }
+
+                    if (category.isCustom) {
+                        IconButton(
+                            onClick = { showDeleteConfirm = true },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = stringResource(R.string.cd_delete),
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+
+                if (category.subtitleFa.isNotBlank()) {
+                    Text(
+                        text = category.subtitleFa,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                CloudPillButton(
+                    text = "افزودن دستور جدید به این بخش",
+                    icon = Icons.Rounded.Add,
+                    isCompact = true,
+                    containerColor = accent,
+                    onClick = { onAddCommandInCategory(category.id) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("add_command_in_category_btn")
+                )
+            }
+        }
+
+        if (commands.isEmpty()) {
+            EmptyCommandsPlaceholder(
+                isSearch = false,
+                onAddCommand = { onAddCommandInCategory(category.id) }
+            )
+        } else {
+            LazyColumn(
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                items(
+                    items = commands,
+                    key = { it.id }
+                ) { cmd ->
+                    CommandCard(
+                        item = cmd,
+                        categoryTitle = null,
+                        attachments = attachmentsByCommandId[cmd.id].orEmpty(),
+                        onCopy = onCopyCommand,
+                        onShare = onShareCommand,
+                        onToggleFavorite = onToggleFavorite,
+                        onEdit = onEditCommand,
+                        onCustomizeParams = onCustomizeParams,
+                        onAttachMedia = onAttachMedia,
+                        onViewAttachment = onViewAttachment,
+                        onDeleteAttachment = onDeleteAttachment,
+                        onDelete = onDeleteCommand
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun EmptyCommandsPlaceholder(
+    isSearch: Boolean,
+    onAddCommand: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(32.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(
+            imageVector = if (isSearch) Icons.Rounded.SearchOff else Icons.Rounded.Cloud,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
+            modifier = Modifier.size(64.dp)
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = if (isSearch) "دستوری با این عبارت یافت نشد" else "هنوز دستوری در این بخش ثبت نشده است",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = if (isSearch) {
+                "عبارت دیگری امتحان کنید یا دستور دلخواه خود را به برنامه اضافه نمایید."
+            } else {
+                "می‌توانید با دکمه زیر دستورات PowerShell جدیدی به این بخش اضافه کنید."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(18.dp))
+        CloudPillButton(
+            text = "افزودن دستور جدید",
+            icon = Icons.Rounded.Add,
+            onClick = onAddCommand
+        )
+    }
+}

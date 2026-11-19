@@ -1,0 +1,614 @@
+package com.example
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.example.data.local.AttachmentEntity
+import com.example.data.local.AttachmentStorage
+import com.example.data.local.CommandCategoryEntity
+import com.example.data.local.CommandItemEntity
+import com.example.ui.MainViewModel
+import com.example.ui.components.AddAttachmentChoiceDialog
+import com.example.ui.components.ImageViewerDialog
+import com.example.ui.components.SkyCloudBackdrop
+import com.example.ui.components.TextFileViewerDialog
+import com.example.ui.screens.CategoryDetailScreen
+import com.example.ui.screens.CategoryEditorSheet
+import com.example.ui.screens.CommandEditorSheet
+import com.example.ui.screens.FavoritesAndRecentScreen
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.ParameterBuilderSheet
+import com.example.ui.screens.UpdateAndManageScreen
+import com.example.ui.theme.ITCommandsTheme
+import kotlinx.coroutines.launch
+
+const val ROUTE_MENU = "menu"
+const val ROUTE_FAVORITES = "favorites"
+const val ROUTE_MANAGE = "manage"
+const val ROUTE_CATEGORY_DETAIL = "category_detail/{categoryId}"
+
+private data class TopNavItem(
+    val route: String,
+    val labelFa: String,
+    val icon: ImageVector,
+    val testTag: String
+)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            val viewModel: MainViewModel = viewModel()
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val updateState by viewModel.updateUiState.collectAsStateWithLifecycle()
+
+            ITCommandsTheme(themeMode = uiState.settings.themeMode) {
+                ITCommandsApp(
+                    viewModel = viewModel,
+                    uiState = uiState,
+                    updateState = updateState
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun ITCommandsApp(
+    viewModel: MainViewModel,
+    uiState: com.example.ui.MainUiState,
+    updateState: com.example.ui.UpdateUiState
+) {
+    val context = LocalContext.current
+    val navController = rememberNavController()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    // Modal sheet states
+    var showCommandEditor by remember { mutableStateOf(false) }
+    var editingCommand by remember { mutableStateOf<CommandItemEntity?>(null) }
+    var editorInitialCategoryId by remember { mutableStateOf("") }
+
+    var showCategoryEditor by remember { mutableStateOf(false) }
+    var editingCategory by remember { mutableStateOf<CommandCategoryEntity?>(null) }
+
+    var parameterTarget by remember { mutableStateOf<Pair<CommandItemEntity, List<String>>?>(null) }
+    var deleteCommandTarget by remember { mutableStateOf<CommandItemEntity?>(null) }
+    var attachChoiceTarget by remember { mutableStateOf<CommandItemEntity?>(null) }
+    var pendingAttachCommandId by remember { mutableStateOf(AttachmentEntity.GENERAL_LIBRARY_ID) }
+    var viewingAttachment by remember { mutableStateOf<AttachmentEntity?>(null) }
+
+    fun showToastMessage(msg: String) {
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    fun copyToClipboard(text: String, toastMessage: String) {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("PowerShell Command", text))
+        showToastMessage(toastMessage)
+    }
+
+    fun shareCommandText(text: String) {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
+        context.startActivity(Intent.createChooser(intent, "اشتراک‌گذاری دستور PowerShell"))
+    }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.attachUriToCommand(
+                commandId = pendingAttachCommandId,
+                uri = uri,
+                forceIsImage = true
+            ) { res ->
+                res.onSuccess { showToastMessage("تصویر «${it.fileName}» با موفقیت آپلود و ذخیره شد") }
+                    .onFailure { showToastMessage("خطا در آپلود تصویر: ${it.localizedMessage}") }
+            }
+        }
+    }
+
+    val filePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.attachUriToCommand(
+                commandId = pendingAttachCommandId,
+                uri = uri,
+                forceIsImage = false
+            ) { res ->
+                res.onSuccess { showToastMessage("فایل «${it.fileName}» با موفقیت آپلود و ذخیره شد") }
+                    .onFailure { showToastMessage("خطا در آپلود فایل: ${it.localizedMessage}") }
+            }
+        }
+    }
+
+    fun handleViewAttachment(attachment: AttachmentEntity) {
+        if (attachment.isImage || AttachmentStorage.isTextPreviewable(attachment.fileName, attachment.mimeType)) {
+            viewingAttachment = attachment
+        } else {
+            AttachmentStorage.openExternalFile(context, attachment).onFailure {
+                showToastMessage("برنامه‌ای برای باز کردن این فایل یافت نشد. می‌توانید از گزینه اشتراک‌گذاری استفاده کنید.")
+            }
+        }
+    }
+
+    fun handleDeleteAttachment(attachment: AttachmentEntity) {
+        viewModel.deleteAttachment(attachment.id)
+        showToastMessage("فایل پیوست «${attachment.fileName}» حذف شد")
+    }
+
+    val navItems = remember {
+        listOf(
+            TopNavItem(ROUTE_MENU, "منوی دستورات", Icons.Rounded.Cloud, "nav_menu"),
+            TopNavItem(ROUTE_FAVORITES, "علاقه‌مندی‌ها", Icons.Rounded.Star, "nav_favorites"),
+            TopNavItem(ROUTE_MANAGE, "آپدیت و توسعه", Icons.Rounded.CloudSync, "nav_manage")
+        )
+    }
+
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry?.destination?.route
+    val showAddFab = currentRoute == ROUTE_MENU || currentRoute?.startsWith("category_detail") == true
+
+    fun navigateTopLevel(route: String) {
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    SkyCloudBackdrop {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val useRail = maxWidth >= 600.dp
+
+            Scaffold(
+                containerColor = Color.Transparent,
+                contentWindowInsets = WindowInsets.safeDrawing,
+                snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                floatingActionButton = {
+                    if (showAddFab) {
+                        ExtendedFloatingActionButton(
+                            onClick = {
+                                val currentCatId = navBackStackEntry?.arguments?.getString("categoryId").orEmpty()
+                                editingCommand = null
+                                editorInitialCategoryId = currentCatId
+                                showCommandEditor = true
+                            },
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = stringResource(R.string.cd_add_command)
+                                )
+                            },
+                            text = { Text("افزودن دستور") },
+                            shape = RoundedCornerShape(50),
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier
+                                .shadow(10.dp, RoundedCornerShape(50))
+                                .testTag("fab_add_command")
+                        )
+                    }
+                },
+                bottomBar = {
+                    if (!useRail) {
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                            tonalElevation = 8.dp
+                        ) {
+                            navItems.forEach { item ->
+                                val selected = currentRoute == item.route ||
+                                    (item.route == ROUTE_MENU && currentRoute?.startsWith("category_detail") == true)
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { navigateTopLevel(item.route) },
+                                    icon = { Icon(item.icon, contentDescription = item.labelFa) },
+                                    label = { Text(item.labelFa, style = MaterialTheme.typography.labelSmall) },
+                                    modifier = Modifier.testTag(item.testTag)
+                                )
+                            }
+                        }
+                    }
+                }
+            ) { innerPadding ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    if (useRail) {
+                        NavigationRail(
+                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                            modifier = Modifier.fillMaxHeight()
+                        ) {
+                            navItems.forEach { item ->
+                                val selected = currentRoute == item.route ||
+                                    (item.route == ROUTE_MENU && currentRoute?.startsWith("category_detail") == true)
+                                NavigationRailItem(
+                                    selected = selected,
+                                    onClick = { navigateTopLevel(item.route) },
+                                    icon = { Icon(item.icon, contentDescription = item.labelFa) },
+                                    label = { Text(item.labelFa) },
+                                    modifier = Modifier.testTag(item.testTag)
+                                )
+                            }
+                        }
+                    }
+
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        if (uiState.isLoading) {
+                            CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                        } else {
+                            NavHost(
+                                navController = navController,
+                                startDestination = ROUTE_MENU,
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                composable(ROUTE_MENU) {
+                                    HomeScreen(
+                                        uiState = uiState,
+                                        onSearchQueryChange = viewModel::updateSearchQuery,
+                                        onSelectFilter = viewModel::selectFilter,
+                                        onCategoryClick = { catId ->
+                                            navController.navigate("category_detail/$catId")
+                                        },
+                                        onOpenOnlineUpdate = { navigateTopLevel(ROUTE_MANAGE) },
+                                        onOpenAddCommand = {
+                                            editingCommand = null
+                                            editorInitialCategoryId = ""
+                                            showCommandEditor = true
+                                        },
+                                        onOpenAddCategory = {
+                                            editingCategory = null
+                                            showCategoryEditor = true
+                                        },
+                                        onCopyCommand = { cmd ->
+                                            viewModel.markCopied(cmd.id)
+                                            copyToClipboard(cmd.command, "دستور «${cmd.titleFa}» کپی شد")
+                                        },
+                                        onShareCommand = { cmd ->
+                                            shareCommandText("${cmd.titleFa}\n${cmd.command}")
+                                        },
+                                        onToggleFavorite = viewModel::toggleFavorite,
+                                        onEditCommand = { cmd ->
+                                            editingCommand = cmd
+                                            editorInitialCategoryId = cmd.categoryId
+                                            showCommandEditor = true
+                                        },
+                                        onDeleteCommand = { cmd -> deleteCommandTarget = cmd },
+                                        onCustomizeParams = { cmd, params ->
+                                            parameterTarget = cmd to params
+                                        },
+                                        onAttachMedia = { cmd -> attachChoiceTarget = cmd },
+                                        onViewAttachment = ::handleViewAttachment,
+                                        onDeleteAttachment = ::handleDeleteAttachment
+                                    )
+                                }
+
+                                composable(
+                                    route = ROUTE_CATEGORY_DETAIL,
+                                    arguments = listOf(navArgument("categoryId") { type = NavType.StringType })
+                                ) { backStackEntry ->
+                                    val categoryId = backStackEntry.arguments?.getString("categoryId").orEmpty()
+                                    val category = uiState.allCategoriesRaw.find { it.id == categoryId }
+                                    val commands = uiState.allCommands.filter { it.categoryId == categoryId }
+
+                                    CategoryDetailScreen(
+                                        category = category,
+                                        commands = commands,
+                                        attachmentsByCommandId = uiState.attachmentsByCommandId,
+                                        onBack = { navController.popBackStack() },
+                                        onAddCommandInCategory = { catId ->
+                                            editingCommand = null
+                                            editorInitialCategoryId = catId
+                                            showCommandEditor = true
+                                        },
+                                        onDeleteCategory = { cat ->
+                                            viewModel.deleteCategory(cat.id)
+                                            showToastMessage("دسته‌بندی «${cat.titleFa}» حذف شد")
+                                        },
+                                        onCopyCommand = { cmd ->
+                                            viewModel.markCopied(cmd.id)
+                                            copyToClipboard(cmd.command, "دستور «${cmd.titleFa}» کپی شد")
+                                        },
+                                        onShareCommand = { cmd ->
+                                            shareCommandText("${cmd.titleFa}\n${cmd.command}")
+                                        },
+                                        onToggleFavorite = viewModel::toggleFavorite,
+                                        onEditCommand = { cmd ->
+                                            editingCommand = cmd
+                                            editorInitialCategoryId = cmd.categoryId
+                                            showCommandEditor = true
+                                        },
+                                        onDeleteCommand = { cmd -> deleteCommandTarget = cmd },
+                                        onCustomizeParams = { cmd, params ->
+                                            parameterTarget = cmd to params
+                                        },
+                                        onAttachMedia = { cmd -> attachChoiceTarget = cmd },
+                                        onViewAttachment = ::handleViewAttachment,
+                                        onDeleteAttachment = ::handleDeleteAttachment
+                                    )
+                                }
+
+                                composable(ROUTE_FAVORITES) {
+                                    FavoritesAndRecentScreen(
+                                        uiState = uiState,
+                                        onCopyCommand = { cmd ->
+                                            viewModel.markCopied(cmd.id)
+                                            copyToClipboard(cmd.command, "دستور «${cmd.titleFa}» کپی شد")
+                                        },
+                                        onShareCommand = { cmd ->
+                                            shareCommandText("${cmd.titleFa}\n${cmd.command}")
+                                        },
+                                        onToggleFavorite = viewModel::toggleFavorite,
+                                        onEditCommand = { cmd ->
+                                            editingCommand = cmd
+                                            editorInitialCategoryId = cmd.categoryId
+                                            showCommandEditor = true
+                                        },
+                                        onDeleteCommand = { cmd -> deleteCommandTarget = cmd },
+                                        onCustomizeParams = { cmd, params ->
+                                            parameterTarget = cmd to params
+                                        },
+                                        onAttachMedia = { cmd -> attachChoiceTarget = cmd },
+                                        onUploadGeneralPhoto = {
+                                            pendingAttachCommandId = AttachmentEntity.GENERAL_LIBRARY_ID
+                                            photoPickerLauncher.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        },
+                                        onUploadGeneralFile = {
+                                            pendingAttachCommandId = AttachmentEntity.GENERAL_LIBRARY_ID
+                                            filePickerLauncher.launch(arrayOf("*/*"))
+                                        },
+                                        onViewAttachment = ::handleViewAttachment,
+                                        onDeleteAttachment = ::handleDeleteAttachment
+                                    )
+                                }
+
+                                composable(ROUTE_MANAGE) {
+                                    UpdateAndManageScreen(
+                                        uiState = uiState,
+                                        updateState = updateState,
+                                        sampleManifestJson = remember { viewModel.getSampleManifestTemplate() },
+                                        onCheckOnlineUpdate = viewModel::checkOnlineUpdates,
+                                        onApplyUpdate = viewModel::applyManifestUpdate,
+                                        onClearUpdateState = viewModel::clearUpdateState,
+                                        onOpenAddCommand = {
+                                            editingCommand = null
+                                            editorInitialCategoryId = ""
+                                            showCommandEditor = true
+                                        },
+                                        onOpenAddCategory = {
+                                            editingCategory = null
+                                            showCategoryEditor = true
+                                        },
+                                        onExportJson = viewModel::exportCatalogJson,
+                                        onImportJson = viewModel::importCatalogJson,
+                                        onChangeTheme = viewModel::setThemeMode,
+                                        onResetDefaults = {
+                                            viewModel.resetToDefaults {
+                                                showToastMessage("دستورات به مجموعه پیش‌فرض بازنشانی شدند")
+                                            }
+                                        },
+                                        onCopyText = ::copyToClipboard,
+                                        onShowMessage = ::showToastMessage
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Bottom Sheets & Dialogs
+    if (showCommandEditor) {
+        val currentEditing = editingCommand
+        CommandEditorSheet(
+            categories = uiState.allCategoriesRaw,
+            initialCategoryId = editorInitialCategoryId,
+            editingCommand = currentEditing,
+            existingAttachments = currentEditing?.let { uiState.attachmentsByCommandId[it.id].orEmpty() }.orEmpty(),
+            onViewAttachment = ::handleViewAttachment,
+            onDeleteExistingAttachment = ::handleDeleteAttachment,
+            onDismiss = { showCommandEditor = false },
+            onSave = { existingId, catId, titleFa, cmd, descFa, notesFa, reqAdmin, pendingFiles ->
+                viewModel.saveCommand(
+                    existingId = existingId,
+                    categoryId = catId,
+                    titleFa = titleFa,
+                    command = cmd,
+                    descriptionFa = descFa,
+                    notesFa = notesFa,
+                    requiresAdmin = reqAdmin,
+                    pendingAttachments = pendingFiles
+                ) {
+                    showCommandEditor = false
+                    showToastMessage(if (existingId == null) "دستور جدید اضافه شد" else "تغییرات دستور ذخیره شد")
+                }
+            }
+        )
+    }
+
+    attachChoiceTarget?.let { targetCmd ->
+        AddAttachmentChoiceDialog(
+            targetTitle = targetCmd.titleFa,
+            onDismiss = { attachChoiceTarget = null },
+            onPickPhoto = {
+                pendingAttachCommandId = targetCmd.id
+                photoPickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            },
+            onPickFile = {
+                pendingAttachCommandId = targetCmd.id
+                filePickerLauncher.launch(arrayOf("*/*"))
+            }
+        )
+    }
+
+    viewingAttachment?.let { att ->
+        if (att.isImage) {
+            ImageViewerDialog(
+                attachment = att,
+                onDismiss = { viewingAttachment = null },
+                onShare = { item ->
+                    AttachmentStorage.shareAttachmentFile(context, item).onFailure {
+                        showToastMessage("خطا در اشتراک‌گذاری فایل")
+                    }
+                },
+                onDelete = ::handleDeleteAttachment
+            )
+        } else {
+            TextFileViewerDialog(
+                attachment = att,
+                onDismiss = { viewingAttachment = null },
+                onCopyContent = { text -> copyToClipboard(text, "محتوای فایل کپی شد") },
+                onOpenExternal = { item ->
+                    AttachmentStorage.openExternalFile(context, item).onFailure {
+                        showToastMessage("برنامه‌ای برای باز کردن این فایل یافت نشد")
+                    }
+                },
+                onShare = { item ->
+                    AttachmentStorage.shareAttachmentFile(context, item).onFailure {
+                        showToastMessage("خطا در اشتراک‌گذاری فایل")
+                    }
+                },
+                onDelete = ::handleDeleteAttachment
+            )
+        }
+    }
+
+    if (showCategoryEditor) {
+        CategoryEditorSheet(
+            editingCategory = editingCategory,
+            onDismiss = { showCategoryEditor = false },
+            onSave = { existingId, titleFa, subtitleFa, iconKey, accentHex ->
+                viewModel.saveCategory(
+                    existingId = existingId,
+                    titleFa = titleFa,
+                    subtitleFa = subtitleFa,
+                    iconKey = iconKey,
+                    accentHex = accentHex
+                ) { newId ->
+                    showCategoryEditor = false
+                    showToastMessage("دسته‌بندی «$titleFa» ایجاد شد")
+                    if (existingId == null) {
+                        navController.navigate("category_detail/$newId")
+                    }
+                }
+            }
+        )
+    }
+
+    parameterTarget?.let { (cmd, placeholders) ->
+        ParameterBuilderSheet(
+            item = cmd,
+            placeholders = placeholders,
+            onDismiss = { parameterTarget = null },
+            onCopyReady = { id, readyCmd ->
+                viewModel.markCopied(id)
+                copyToClipboard(readyCmd, "دستور آماده کپی شد")
+            },
+            onShareReady = { readyCmd ->
+                shareCommandText("${cmd.titleFa}\n$readyCmd")
+            }
+        )
+    }
+
+    deleteCommandTarget?.let { cmd ->
+        AlertDialog(
+            onDismissRequest = { deleteCommandTarget = null },
+            title = { Text("حذف دستور سفارشی") },
+            text = { Text("آیا می‌خواهید دستور «${cmd.titleFa}» را حذف کنید؟") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.deleteCommand(cmd.id)
+                        deleteCommandTarget = null
+                        showToastMessage("دستور حذف شد")
+                    }
+                ) {
+                    Text("حذف", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteCommandTarget = null }) {
+                    Text("انصراف")
+                }
+            }
+        )
+    }
+}

@@ -1,0 +1,142 @@
+package com.example.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface CommandDao {
+    @Query("SELECT * FROM categories ORDER BY sortOrder ASC, titleFa ASC")
+    fun observeCategories(): Flow<List<CommandCategoryEntity>>
+
+    @Query("SELECT * FROM commands ORDER BY sortOrder ASC, titleFa ASC")
+    fun observeAllCommands(): Flow<List<CommandItemEntity>>
+
+    @Query("SELECT * FROM commands WHERE categoryId = :categoryId ORDER BY sortOrder ASC, titleFa ASC")
+    fun observeCommandsForCategory(categoryId: String): Flow<List<CommandItemEntity>>
+
+    @Query("SELECT COUNT(*) FROM categories")
+    suspend fun getCategoryCount(): Int
+
+    @Query("SELECT COUNT(*) FROM commands")
+    suspend fun getCommandCount(): Int
+
+    @Query("SELECT * FROM categories")
+    suspend fun getAllCategoriesOnce(): List<CommandCategoryEntity>
+
+    @Query("SELECT * FROM commands")
+    suspend fun getAllCommandsOnce(): List<CommandItemEntity>
+
+    @Query("SELECT * FROM commands WHERE id = :id LIMIT 1")
+    suspend fun getCommandById(id: String): CommandItemEntity?
+
+    @Query("SELECT * FROM categories WHERE id = :id LIMIT 1")
+    suspend fun getCategoryById(id: String): CommandCategoryEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCategories(categories: List<CommandCategoryEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCommands(commands: List<CommandItemEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCategory(category: CommandCategoryEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCommand(command: CommandItemEntity)
+
+    @Update
+    suspend fun updateCommand(command: CommandItemEntity)
+
+    @Query("UPDATE commands SET isFavorite = :isFavorite WHERE id = :commandId")
+    suspend fun setFavorite(commandId: String, isFavorite: Boolean)
+
+    @Query("UPDATE commands SET lastCopiedAt = :timestamp, copyCount = copyCount + 1 WHERE id = :commandId")
+    suspend fun markCopied(commandId: String, timestamp: Long)
+
+    @Query("DELETE FROM commands WHERE id = :commandId")
+    suspend fun deleteCommandById(commandId: String)
+
+    @Query("DELETE FROM categories WHERE id = :categoryId")
+    suspend fun deleteCategoryById(categoryId: String)
+
+    @Query("DELETE FROM commands WHERE categoryId = :categoryId")
+    suspend fun deleteCommandsInCategory(categoryId: String)
+
+    @Transaction
+    suspend fun deleteCustomCategoryWithCommands(categoryId: String) {
+        deleteCommandsInCategory(categoryId)
+        deleteCategoryById(categoryId)
+    }
+
+    @Transaction
+    suspend fun replaceNonCustomCatalog(
+        newCategories: List<CommandCategoryEntity>,
+        newCommands: List<CommandItemEntity>
+    ) {
+        val existingCommands = getAllCommandsOnce().associateBy { it.id }
+        val existingCategories = getAllCategoriesOnce().associateBy { it.id }
+
+        val mergedCategories = newCategories.map { incoming ->
+            val old = existingCategories[incoming.id]
+            if (old != null && old.isCustom) old else incoming
+        }
+
+        val mergedCommands = newCommands.map { incoming ->
+            val old = existingCommands[incoming.id]
+            if (old != null) {
+                incoming.copy(
+                    isFavorite = old.isFavorite,
+                    lastCopiedAt = old.lastCopiedAt,
+                    copyCount = old.copyCount,
+                    isCustom = old.isCustom
+                )
+            } else {
+                incoming
+            }
+        }
+
+        upsertCategories(mergedCategories)
+        upsertCommands(mergedCommands)
+    }
+
+    @Transaction
+    suspend fun resetToBundledDefaults(
+        seedCategories: List<CommandCategoryEntity>,
+        seedCommands: List<CommandItemEntity>
+    ) {
+        deleteAllCommands()
+        deleteAllCategories()
+        upsertCategories(seedCategories)
+        upsertCommands(seedCommands)
+    }
+
+    @Query("DELETE FROM commands")
+    suspend fun deleteAllCommands()
+
+    @Query("DELETE FROM categories")
+    suspend fun deleteAllCategories()
+
+    // Attachments
+    @Query("SELECT * FROM attachments ORDER BY createdAt DESC")
+    fun observeAllAttachments(): Flow<List<AttachmentEntity>>
+
+    @Query("SELECT * FROM attachments WHERE commandId = :commandId ORDER BY createdAt DESC")
+    suspend fun getAttachmentsForCommandOnce(commandId: String): List<AttachmentEntity>
+
+    @Query("SELECT * FROM attachments WHERE id = :id LIMIT 1")
+    suspend fun getAttachmentById(id: String): AttachmentEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAttachment(attachment: AttachmentEntity)
+
+    @Query("DELETE FROM attachments WHERE id = :id")
+    suspend fun deleteAttachmentById(id: String)
+
+    @Query("DELETE FROM attachments WHERE commandId = :commandId")
+    suspend fun deleteAttachmentsForCommand(commandId: String)
+}
