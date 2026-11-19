@@ -442,14 +442,23 @@ fun UpdateAndManageScreen(
                                     )
                                 }
                                 if (updateState.hasNewAppBinary && !manifest.apkDownloadUrl.isNullOrBlank()) {
+                                    val apkUrl = manifest.apkDownloadUrl.trim()
                                     CloudPillButton(
                                         text = "دانلود نسخه جدید برنامه (${manifest.latestAppVersionName})",
                                         icon = Icons.Rounded.CloudDownload,
                                         isCompact = true,
                                         containerColor = MaterialTheme.colorScheme.tertiary,
                                         onClick = {
-                                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(manifest.apkDownloadUrl))
-                                            context.startActivity(intent)
+                                            if (apkUrl.startsWith("https://") || apkUrl.startsWith("http://")) {
+                                                runCatching {
+                                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl))
+                                                    context.startActivity(intent)
+                                                }.onFailure {
+                                                    onShowMessage("مرورگری برای باز کردن لینک دانلود یافت نشد.")
+                                                }
+                                            } else {
+                                                onShowMessage("آدرس دانلود نسخه جدید معتبر نیست.")
+                                            }
                                         },
                                         modifier = Modifier.fillMaxWidth()
                                     )

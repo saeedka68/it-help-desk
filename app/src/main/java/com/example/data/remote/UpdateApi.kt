@@ -30,8 +30,16 @@ interface UpdateApi {
                 level = HttpLoggingInterceptor.Level.NONE
             }
             val client = OkHttpClient.Builder()
+                .cache(null)
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .readTimeout(20, TimeUnit.SECONDS)
+                .addInterceptor { chain ->
+                    val request = chain.request().newBuilder()
+                        .header("Cache-Control", "no-cache, no-store, must-revalidate")
+                        .header("Pragma", "no-cache")
+                        .build()
+                    chain.proceed(request)
+                }
                 .addInterceptor(logging)
                 .build()
 

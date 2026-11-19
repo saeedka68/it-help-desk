@@ -2,9 +2,9 @@
   "catalogVersion": "1.0.0",
   "minAppVersionCode": 1,
   "latestAppVersionCode": 2,
-  "latestAppVersionName": "1.1",
-  "apkDownloadUrl": "https://github.com/YOUR_USERNAME/YOUR_PUBLIC_REPO/releases/download/v1.1/app-debug.apk",
-  "changelogFa": "نسخه جدید برنامه با بهبود عملکرد و رفع اشکال.",
+  "latestAppVersionName": "1.0",
+  "apkDownloadUrl": "https://github.com/saeedka68/it-help-desk/releases/latest",
+  "changelogFa": "نسخه اولیه IT Toolkit با پشتیبانی از همگام‌سازی GitHub و انتخاب محیط اجرای دستورات.",
   "categories": [],
   "commands": []
 }

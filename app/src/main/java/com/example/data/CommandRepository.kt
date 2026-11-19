@@ -21,6 +21,8 @@ import com.example.data.remote.RemoteCommandDto
 import com.example.data.remote.RemoteManifestDto
 import com.example.data.remote.UpdateApi
 import com.example.ui.theme.ThemeMode
+import com.squareup.moshi.JsonDataException
+import com.squareup.moshi.JsonEncodingException
 import com.squareup.moshi.Moshi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -28,6 +30,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import retrofit2.HttpException
 import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
@@ -904,6 +907,13 @@ class CommandRepository(
 
     private fun mapNetworkOrGeneralError(e: Exception, token: String?): String {
         return when (e) {
+            is HttpException -> when (e.code()) {
+                404 -> "فایل مانیفست یا مخزن مورد نظر در سرور یافت نشد (404)."
+                401, 403 -> "دسترسی به فایل مانیفست محدود یا غیرمجاز است (${e.code()})."
+                else -> "خطای سرور هنگام دریافت اطلاعات (کد ${e.code()}). دسترسی آفلاین فعال است."
+            }
+            is JsonDataException, is JsonEncodingException ->
+                "ساختار فایل JSON دریافتی معتبر نیست یا ناقص است."
             is UnknownHostException, is ConnectException ->
                 "اتصال به اینترنت یا سرور GitHub برقرار نیست. دسترسی آفلاین به دستورات محلی فعال است."
             is SocketTimeoutException ->
@@ -963,9 +973,10 @@ class CommandRepository(
             return OnlineUpdateResult.Error("آدرس باید با https:// یا http:// شروع شود.")
         }
 
+        val requestUrl = appendCacheBusterIfGitHubRaw(cleanUrl)
         return withContext(Dispatchers.IO) {
             try {
-                val manifest = updateApi.fetchManifest(cleanUrl)
+                val manifest = updateApi.fetchManifest(requestUrl)
                 val hasNewCatalog = manifest.catalogVersion.isNotBlank() &&
                     manifest.catalogVersion != currentCatalogVersion &&
                     (manifest.categories.isNotEmpty() || manifest.commands.isNotEmpty())
@@ -992,6 +1003,12 @@ class CommandRepository(
                 OnlineUpdateResult.Error(msg)
             }
         }
+    }
+
+    private fun appendCacheBusterIfGitHubRaw(url: String): String {
+        if (!url.contains("raw.githubusercontent.com", ignoreCase = true)) return url
+        val separator = if ('?' in url) '&' else '?'
+        return "${url}${separator}cb=${System.currentTimeMillis()}"
     }
 
     suspend fun applyRemoteManifest(manifest: RemoteManifestDto): Result<Int> {

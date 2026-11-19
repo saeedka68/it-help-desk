@@ -16,8 +16,10 @@ android {
     applicationId = "com.aistudio.itcommands.psmenu"
     minSdk = 24
     targetSdk = 36
-    versionCode = 2
-    versionName = "1.0"
+    val propVersionCode = providers.gradleProperty("versionCode").orNull?.trim()?.toIntOrNull()
+    val propVersionName = providers.gradleProperty("versionName").orNull?.trim()?.takeIf { it.isNotEmpty() }
+    versionCode = propVersionCode ?: 2
+    versionName = propVersionName ?: "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

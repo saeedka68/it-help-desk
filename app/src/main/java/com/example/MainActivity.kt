@@ -736,8 +736,16 @@ fun ITCommandsApp(
                             TextButton(
                                 onClick = {
                                     viewModel.dismissLaunchUpdateDialog()
-                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl))
-                                    context.startActivity(intent)
+                                    if (apkUrl.startsWith("https://") || apkUrl.startsWith("http://")) {
+                                        runCatching {
+                                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl))
+                                            context.startActivity(intent)
+                                        }.onFailure {
+                                            showToastMessage("مرورگری برای باز کردن لینک دانلود یافت نشد.")
+                                        }
+                                    } else {
+                                        showToastMessage("آدرس دانلود نسخه جدید معتبر نیست.")
+                                    }
                                 },
                                 modifier = Modifier.testTag("launch_download_app_btn")
                             ) {

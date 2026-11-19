@@ -515,4 +515,85 @@ class CommandRepositorySyncTest {
         assertEquals(">", shellPromptPrefix("Terminal"))
         assertEquals("Docker>", shellPromptPrefix("Docker"))
     }
+
+    @Test
+    fun `checkOnlineUpdate compares numeric versionCode, busts raw GitHub cache, and handles errors cleanly`() = runBlocking {
+        var requestedUrl = ""
+        val dynamicUpdateApi = object : UpdateApi {
+            override suspend fun fetchManifest(manifestUrl: String): RemoteManifestDto {
+                requestedUrl = manifestUrl
+                return RemoteManifestDto(
+                    catalogVersion = "1.0.0",
+                    minAppVersionCode = 1,
+                    latestAppVersionCode = BuildConfig.VERSION_CODE + 100,
+                    latestAppVersionName = "1.0.102",
+                    apkDownloadUrl = "https://github.com/saeedka68/it-help-desk/releases/download/v1.0.102/IT-Toolkit-v1.0.102.apk",
+                    changelogFa = "نسخه جدید"
+                )
+            }
+        }
+        val repo = CommandRepository(
+            dao = db.commandDao(),
+            preferences = prefs,
+            updateApi = dynamicUpdateApi,
+            moshi = moshi,
+            gitHubSyncApi = FakeGitHubSyncApi({ _, _, _, _, _ -> error("unused") }),
+            snapshotStorage = snapshotStorage,
+            tokenDecryptor = { "" }
+        )
+
+        val rawUrl = "https://raw.githubusercontent.com/saeedka68/it-help-desk/main/update.json"
+        val availableRes = repo.checkOnlineUpdate(rawUrl, "1.0.0")
+        assertTrue(availableRes is com.example.data.OnlineUpdateResult.UpdateAvailable)
+        val avail = availableRes as com.example.data.OnlineUpdateResult.UpdateAvailable
+        assertTrue(avail.hasNewAppBinary)
+        assertFalse(avail.hasNewCatalog)
+        assertTrue(requestedUrl.startsWith("$rawUrl?cb="))
+
+        // When remote versionCode <= BuildConfig.VERSION_CODE and catalog is unchanged -> UpToDate
+        val upToDateApi = object : UpdateApi {
+            override suspend fun fetchManifest(manifestUrl: String): RemoteManifestDto {
+                return RemoteManifestDto(
+                    catalogVersion = "1.0.0",
+                    latestAppVersionCode = BuildConfig.VERSION_CODE,
+                    latestAppVersionName = BuildConfig.VERSION_NAME
+                )
+            }
+        }
+        val repoUpToDate = CommandRepository(
+            dao = db.commandDao(),
+            preferences = prefs,
+            updateApi = upToDateApi,
+            moshi = moshi,
+            gitHubSyncApi = FakeGitHubSyncApi({ _, _, _, _, _ -> error("unused") }),
+            snapshotStorage = snapshotStorage,
+            tokenDecryptor = { "" }
+        )
+        val upToDateRes = repoUpToDate.checkOnlineUpdate(rawUrl, "1.0.0")
+        assertTrue(upToDateRes is com.example.data.OnlineUpdateResult.UpToDate)
+
+        // When server returns HTTP 404 -> friendly Persian Error without crash
+        val notFoundApi = object : UpdateApi {
+            override suspend fun fetchManifest(manifestUrl: String): RemoteManifestDto {
+                throw retrofit2.HttpException(
+                    Response.error<RemoteManifestDto>(
+                        404,
+                        """{"message":"Not Found"}""".toResponseBody("application/json".toMediaTypeOrNull())
+                    )
+                )
+            }
+        }
+        val repo404 = CommandRepository(
+            dao = db.commandDao(),
+            preferences = prefs,
+            updateApi = notFoundApi,
+            moshi = moshi,
+            gitHubSyncApi = FakeGitHubSyncApi({ _, _, _, _, _ -> error("unused") }),
+            snapshotStorage = snapshotStorage,
+            tokenDecryptor = { "" }
+        )
+        val errRes = repo404.checkOnlineUpdate(rawUrl, "1.0.0")
+        assertTrue(errRes is com.example.data.OnlineUpdateResult.Error)
+        assertTrue((errRes as com.example.data.OnlineUpdateResult.Error).messageFa.contains("404"))
+    }
 }

@@ -4,7 +4,7 @@ import com.squareup.moshi.JsonClass
 
 @JsonClass(generateAdapter = true)
 data class RemoteManifestDto(
-    val catalogVersion: String,
+    val catalogVersion: String = "1.0.0",
     val minAppVersionCode: Int = 1,
     val latestAppVersionCode: Int = 1,
     val latestAppVersionName: String = "1.0",

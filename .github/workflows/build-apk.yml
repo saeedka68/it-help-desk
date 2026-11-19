@@ -5,12 +5,49 @@ on:
   push:
     branches: [main, master]
 
+permissions:
+  contents: write
+
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
+    if: >-
+      (github.event.head_commit == null || !contains(github.event.head_commit.message, '[skip ci]')) &&
+      github.actor != 'github-actions[bot]'
     runs-on: ubuntu-latest
+
     steps:
-      - name: Checkout
+      - name: Checkout full git history
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Calculate dynamic version from main commit count
+        id: version
+        run: |
+          set -euo pipefail
+          BASE_CODE=100
+          git fetch origin main --depth=2147483647 2>/dev/null || true
+          if git rev-parse --verify origin/main >/dev/null 2>&1; then
+            COMMIT_COUNT=$(git rev-list --count origin/main)
+          else
+            COMMIT_COUNT=$(git rev-list --count HEAD)
+          fi
+          VERSION_CODE=$((BASE_CODE + COMMIT_COUNT))
+          VERSION_NAME="1.0.${COMMIT_COUNT}"
+          TAG="v${VERSION_NAME}"
+          APK_NAME="IT-Toolkit-${TAG}.apk"
+
+          echo "commit_count=${COMMIT_COUNT}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "Computed versionCode=${VERSION_CODE}, versionName=${VERSION_NAME} (commits=${COMMIT_COUNT})"
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -44,7 +81,7 @@ jobs:
       # The project's gradle.properties forces Kotlin in-process + parallel mode
       # (for the AI Studio sandbox), which breaks KSP on GitHub runners.
       # Override those settings from the command line only for this build.
-      - name: Build debug APK
+      - name: Build APK with computed version
         run: |
           if [ -f ./gradlew ]; then
             chmod +x ./gradlew
@@ -56,10 +93,120 @@ jobs:
             --no-parallel \
             --no-configuration-cache \
             -Pkotlin.compiler.execution.strategy=daemon \
-            -Dorg.gradle.parallel=false
+            -Dorg.gradle.parallel=false \
+            -PversionCode=${{ steps.version.outputs.version_code }} \
+            -PversionName=${{ steps.version.outputs.version_name }}
 
-      - name: Upload APK
+      - name: Prepare versioned APK file
+        id: apk
+        run: |
+          set -euo pipefail
+          mkdir -p release-output
+          BUILT_APK=$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' | head -n 1)
+          if [ -z "$BUILT_APK" ]; then
+            echo "No built APK found!" >&2
+            exit 1
+          fi
+          TARGET_APK="release-output/${{ steps.version.outputs.apk_name }}"
+          cp "$BUILT_APK" "$TARGET_APK"
+          echo "apk_path=${TARGET_APK}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: app-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          path: ${{ steps.apk.outputs.apk_path }}
+
+      - name: Publish GitHub Release
+        if: github.ref == 'refs/heads/main'
+        id: release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.version.outputs.tag }}"
+          APK_PATH="${{ steps.apk.outputs.apk_path }}"
+          APK_NAME="${{ steps.version.outputs.apk_name }}"
+          VERSION_CODE="${{ steps.version.outputs.version_code }}"
+          VERSION_NAME="${{ steps.version.outputs.version_name }}"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_PATH" --clobber
+          else
+            gh release create "$TAG" "$APK_PATH" \
+              --target main \
+              --title "IT Toolkit ${TAG}" \
+              --notes "انتشار خودکار نسخه ${VERSION_NAME} (کد نسخه: ${VERSION_CODE})"
+          fi
+
+          DOWNLOAD_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/${APK_NAME}"
+          echo "download_url=${DOWNLOAD_URL}" >> "$GITHUB_OUTPUT"
+
+      - name: Update update.json and push to main
+        if: github.ref == 'refs/heads/main'
+        env:
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
+          DOWNLOAD_URL: ${{ steps.release.outputs.download_url }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          update_manifest_file() {
+            python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          path = Path("update.json")
+          data = {}
+          if path.exists():
+              try:
+                  data = json.loads(path.read_text(encoding="utf-8"))
+              except Exception:
+                  data = {}
+
+          if not isinstance(data, dict):
+              data = {}
+
+          data.setdefault("catalogVersion", "1.0.0")
+          data.setdefault("minAppVersionCode", 1)
+          data["latestAppVersionCode"] = int(os.environ["VERSION_CODE"])
+          data["latestAppVersionName"] = os.environ["VERSION_NAME"]
+          data["apkDownloadUrl"] = os.environ["DOWNLOAD_URL"]
+          if not data.get("changelogFa"):
+              data["changelogFa"] = f"نسخه {os.environ['VERSION_NAME']} آماده دریافت است."
+          data.setdefault("categories", [])
+          data.setdefault("commands", [])
+
+          path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          PY
+          }
+
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git checkout main
+            git reset --hard origin/main
+
+            update_manifest_file
+
+            if git diff --quiet update.json; then
+              echo "update.json is already up to date."
+              exit 0
+            fi
+
+            git add update.json
+            git commit -m "chore: update update.json to v${VERSION_NAME} (${VERSION_CODE}) [skip ci]"
+
+            if git push origin HEAD:main; then
+              echo "Successfully pushed update.json to main."
+              exit 0
+            fi
+
+            echo "Push failed on attempt ${attempt}, retrying with latest origin/main..."
+            sleep 2
+          done
+
+          echo "Failed to push update.json after retries." >&2
+          exit 1
