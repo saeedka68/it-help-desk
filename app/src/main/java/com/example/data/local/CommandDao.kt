@@ -252,5 +252,37 @@ interface CommandDao {
             upsertVaultEntries(entries)
         }
     }
+
+    // Remote Desktop & SSH Profiles
+    @Query("SELECT * FROM remote_profiles ORDER BY lastConnectedAt DESC, updatedAt DESC, title ASC")
+    fun observeAllRemoteProfiles(): Flow<List<RemoteProfileEntity>>
+
+    @Query("SELECT * FROM remote_profiles WHERE id = :id LIMIT 1")
+    suspend fun getRemoteProfileById(id: String): RemoteProfileEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertRemoteProfile(profile: RemoteProfileEntity)
+
+    @Query("DELETE FROM remote_profiles WHERE id = :id")
+    suspend fun deleteRemoteProfileById(id: String)
+
+    @Query("UPDATE remote_profiles SET lastConnectedAt = :timestamp, updatedAt = :timestamp WHERE id = :id")
+    suspend fun markRemoteProfileConnected(id: String, timestamp: Long)
+
+    // SSH Known Hosts (TOFU / Host Key Verification)
+    @Query("SELECT * FROM ssh_known_hosts ORDER BY lastVerifiedAt DESC")
+    fun observeAllKnownHosts(): Flow<List<SshKnownHostEntity>>
+
+    @Query("SELECT * FROM ssh_known_hosts WHERE hostPortKey = :hostPortKey LIMIT 1")
+    suspend fun getKnownHost(hostPortKey: String): SshKnownHostEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertKnownHost(host: SshKnownHostEntity)
+
+    @Query("DELETE FROM ssh_known_hosts WHERE hostPortKey = :hostPortKey")
+    suspend fun deleteKnownHost(hostPortKey: String)
+
+    @Query("DELETE FROM ssh_known_hosts")
+    suspend fun deleteAllKnownHosts()
 }
 

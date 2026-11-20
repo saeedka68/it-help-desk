@@ -14,6 +14,12 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
+data class Soft3DSectionStyle(
+    val accent: Color,
+    val gradientStart: Color,
+    val gradientEnd: Color
+)
+
 data class CloudThemeTokens(
     val isDark: Boolean,
     val backgroundTop: Color,
@@ -28,33 +34,77 @@ data class CloudThemeTokens(
     val navFavoritesAccent: Color,
     val navNotesAccent: Color,
     val navIpToolsAccent: Color,
+    val navRemoteAccent: Color,
     val navVaultAccent: Color,
     val navManageAccent: Color,
+    val menuStyle: Soft3DSectionStyle,
+    val favoritesStyle: Soft3DSectionStyle,
+    val notesStyle: Soft3DSectionStyle,
+    val ipToolsStyle: Soft3DSectionStyle,
+    val remoteStyle: Soft3DSectionStyle,
+    val vaultStyle: Soft3DSectionStyle,
+    val manageStyle: Soft3DSectionStyle,
     val notePinBg: Color,
     val notePinText: Color
 )
 
-val LocalCloudTokens = staticCompositionLocalOf {
-    CloudThemeTokens(
-        isDark = false,
-        backgroundTop = SkyBackgroundTop,
-        backgroundBottom = SkyBackgroundBottom,
-        cloudSurface = CloudSurface,
-        cloudSurfaceElevated = CloudSurfaceVariant,
-        cloudShadow = CloudShadowLight,
-        cloudHighlightRim = CloudHighlightLight,
-        adminBadgeBg = AdminBadgeBg,
-        adminBadgeText = AdminBadgeText,
-        navMenuAccent = NavMenuLight,
-        navFavoritesAccent = NavFavoritesLight,
-        navNotesAccent = NavNotesLight,
-        navIpToolsAccent = NavIpToolsLight,
-        navVaultAccent = NavVaultLight,
-        navManageAccent = NavManageLight,
-        notePinBg = NotesPinBgLight,
-        notePinText = NotesPinLight
-    )
-}
+private val LightCloudTokens = CloudThemeTokens(
+    isDark = false,
+    backgroundTop = SkyBackgroundTop,
+    backgroundBottom = SkyBackgroundBottom,
+    cloudSurface = CloudSurface,
+    cloudSurfaceElevated = CloudSurfaceVariant,
+    cloudShadow = CloudShadowLight,
+    cloudHighlightRim = CloudHighlightLight,
+    adminBadgeBg = AdminBadgeBg,
+    adminBadgeText = AdminBadgeText,
+    navMenuAccent = NavMenuLight,
+    navFavoritesAccent = NavFavoritesLight,
+    navNotesAccent = NavNotesLight,
+    navIpToolsAccent = NavIpToolsLight,
+    navRemoteAccent = NavRemoteLight,
+    navVaultAccent = NavVaultLight,
+    navManageAccent = NavManageLight,
+    menuStyle = Soft3DSectionStyle(NavMenuLight, NavMenuGradientStartLight, NavMenuGradientEndLight),
+    favoritesStyle = Soft3DSectionStyle(NavFavoritesLight, NavFavoritesGradientStartLight, NavFavoritesGradientEndLight),
+    notesStyle = Soft3DSectionStyle(NavNotesLight, NavNotesGradientStartLight, NavNotesGradientEndLight),
+    ipToolsStyle = Soft3DSectionStyle(NavIpToolsLight, NavIpToolsGradientStartLight, NavIpToolsGradientEndLight),
+    remoteStyle = Soft3DSectionStyle(NavRemoteLight, NavRemoteGradientStartLight, NavRemoteGradientEndLight),
+    vaultStyle = Soft3DSectionStyle(NavVaultLight, NavVaultGradientStartLight, NavVaultGradientEndLight),
+    manageStyle = Soft3DSectionStyle(NavManageLight, NavManageGradientStartLight, NavManageGradientEndLight),
+    notePinBg = NotesPinBgLight,
+    notePinText = NotesPinLight
+)
+
+private val DarkCloudTokens = CloudThemeTokens(
+    isDark = true,
+    backgroundTop = NightBackgroundTop,
+    backgroundBottom = NightBackgroundBottom,
+    cloudSurface = NightCloudSurface,
+    cloudSurfaceElevated = NightCloudSurfaceVariant,
+    cloudShadow = CloudShadowDark,
+    cloudHighlightRim = CloudHighlightDark,
+    adminBadgeBg = AdminBadgeBgDark,
+    adminBadgeText = AdminBadgeTextDark,
+    navMenuAccent = NavMenuDark,
+    navFavoritesAccent = NavFavoritesDark,
+    navNotesAccent = NavNotesDark,
+    navIpToolsAccent = NavIpToolsDark,
+    navRemoteAccent = NavRemoteDark,
+    navVaultAccent = NavVaultDark,
+    navManageAccent = NavManageDark,
+    menuStyle = Soft3DSectionStyle(NavMenuDark, NavMenuGradientStartDark, NavMenuGradientEndDark),
+    favoritesStyle = Soft3DSectionStyle(NavFavoritesDark, NavFavoritesGradientStartDark, NavFavoritesGradientEndDark),
+    notesStyle = Soft3DSectionStyle(NavNotesDark, NavNotesGradientStartDark, NavNotesGradientEndDark),
+    ipToolsStyle = Soft3DSectionStyle(NavIpToolsDark, NavIpToolsGradientStartDark, NavIpToolsGradientEndDark),
+    remoteStyle = Soft3DSectionStyle(NavRemoteDark, NavRemoteGradientStartDark, NavRemoteGradientEndDark),
+    vaultStyle = Soft3DSectionStyle(NavVaultDark, NavVaultGradientStartDark, NavVaultGradientEndDark),
+    manageStyle = Soft3DSectionStyle(NavManageDark, NavManageGradientStartDark, NavManageGradientEndDark),
+    notePinBg = NotesPinBgDark,
+    notePinText = NotesPinDark
+)
+
+val LocalCloudTokens = staticCompositionLocalOf { LightCloudTokens }
 
 private val LightColorScheme = lightColorScheme(
     primary = SkyPrimary,
@@ -129,47 +179,7 @@ fun ITCommandsTheme(
     }
 
     val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
-    val cloudTokens = if (darkTheme) {
-        CloudThemeTokens(
-            isDark = true,
-            backgroundTop = NightBackgroundTop,
-            backgroundBottom = NightBackgroundBottom,
-            cloudSurface = NightCloudSurface,
-            cloudSurfaceElevated = NightCloudSurfaceVariant,
-            cloudShadow = CloudShadowDark,
-            cloudHighlightRim = CloudHighlightDark,
-            adminBadgeBg = AdminBadgeBgDark,
-            adminBadgeText = AdminBadgeTextDark,
-            navMenuAccent = NavMenuDark,
-            navFavoritesAccent = NavFavoritesDark,
-            navNotesAccent = NavNotesDark,
-            navIpToolsAccent = NavIpToolsDark,
-            navVaultAccent = NavVaultDark,
-            navManageAccent = NavManageDark,
-            notePinBg = NotesPinBgDark,
-            notePinText = NotesPinDark
-        )
-    } else {
-        CloudThemeTokens(
-            isDark = false,
-            backgroundTop = SkyBackgroundTop,
-            backgroundBottom = SkyBackgroundBottom,
-            cloudSurface = CloudSurface,
-            cloudSurfaceElevated = CloudSurfaceVariant,
-            cloudShadow = CloudShadowLight,
-            cloudHighlightRim = CloudHighlightLight,
-            adminBadgeBg = AdminBadgeBg,
-            adminBadgeText = AdminBadgeText,
-            navMenuAccent = NavMenuLight,
-            navFavoritesAccent = NavFavoritesLight,
-            navNotesAccent = NavNotesLight,
-            navIpToolsAccent = NavIpToolsLight,
-            navVaultAccent = NavVaultLight,
-            navManageAccent = NavManageLight,
-            notePinBg = NotesPinBgLight,
-            notePinText = NotesPinLight
-        )
-    }
+    val cloudTokens = if (darkTheme) DarkCloudTokens else LightCloudTokens
 
     CompositionLocalProvider(
         LocalLayoutDirection provides LayoutDirection.Rtl,

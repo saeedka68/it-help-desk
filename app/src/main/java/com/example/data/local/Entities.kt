@@ -97,3 +97,47 @@ data class VaultEntryEntity(
     val updatedAt: Long = System.currentTimeMillis()
 )
 
+@Entity(
+    tableName = "remote_profiles",
+    indices = [
+        Index(value = ["protocol"]),
+        Index(value = ["updatedAt"])
+    ]
+)
+data class RemoteProfileEntity(
+    @PrimaryKey val id: String,
+    val protocol: String, // "SSH" or "RDP"
+    val title: String,
+    val host: String,
+    val port: Int,
+    val username: String = "",
+    val domain: String = "",
+    val authType: String = "PASSWORD", // "PASSWORD" or "PRIVATE_KEY" or "NONE"
+    val saveSecret: Boolean = false,
+    val encryptedPassword: String = "",
+    val encryptedPrivateKey: String = "",
+    val encryptedKeyPassphrase: String = "",
+    val rdpFullscreen: Boolean = true,
+    val rdpWidth: Int = 1920,
+    val rdpHeight: Int = 1080,
+    val notes: String = "",
+    val lastConnectedAt: Long = 0L,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "ssh_known_hosts",
+    indices = [
+        Index(value = ["host"])
+    ]
+)
+data class SshKnownHostEntity(
+    @PrimaryKey val hostPortKey: String,
+    val host: String,
+    val port: Int,
+    val keyType: String,
+    val fingerprintSha256: String,
+    val publicKeyBase64: String,
+    val firstTrustedAt: Long = System.currentTimeMillis(),
+    val lastVerifiedAt: Long = System.currentTimeMillis()
+)

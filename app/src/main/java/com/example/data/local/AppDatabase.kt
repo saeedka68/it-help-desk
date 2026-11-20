@@ -13,9 +13,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CommandItemEntity::class,
         AttachmentEntity::class,
         NoteEntity::class,
-        VaultEntryEntity::class
+        VaultEntryEntity::class,
+        RemoteProfileEntity::class,
+        SshKnownHostEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -115,6 +117,60 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `remote_profiles` (
+                        `id` TEXT NOT NULL,
+                        `protocol` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `host` TEXT NOT NULL,
+                        `port` INTEGER NOT NULL,
+                        `username` TEXT NOT NULL DEFAULT '',
+                        `domain` TEXT NOT NULL DEFAULT '',
+                        `authType` TEXT NOT NULL DEFAULT 'PASSWORD',
+                        `saveSecret` INTEGER NOT NULL DEFAULT 0,
+                        `encryptedPassword` TEXT NOT NULL DEFAULT '',
+                        `encryptedPrivateKey` TEXT NOT NULL DEFAULT '',
+                        `encryptedKeyPassphrase` TEXT NOT NULL DEFAULT '',
+                        `rdpFullscreen` INTEGER NOT NULL DEFAULT 1,
+                        `rdpWidth` INTEGER NOT NULL DEFAULT 1920,
+                        `rdpHeight` INTEGER NOT NULL DEFAULT 1080,
+                        `notes` TEXT NOT NULL DEFAULT '',
+                        `lastConnectedAt` INTEGER NOT NULL DEFAULT 0,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_remote_profiles_protocol` ON `remote_profiles` (`protocol`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_remote_profiles_updatedAt` ON `remote_profiles` (`updatedAt`)"
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `ssh_known_hosts` (
+                        `hostPortKey` TEXT NOT NULL,
+                        `host` TEXT NOT NULL,
+                        `port` INTEGER NOT NULL,
+                        `keyType` TEXT NOT NULL,
+                        `fingerprintSha256` TEXT NOT NULL,
+                        `publicKeyBase64` TEXT NOT NULL,
+                        `firstTrustedAt` INTEGER NOT NULL,
+                        `lastVerifiedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`hostPortKey`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_ssh_known_hosts_host` ON `ssh_known_hosts` (`host`)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -122,7 +178,13 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "it_commands_db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_3_4,
+                        MIGRATION_4_5,
+                        MIGRATION_5_6
+                    )
                     .build()
                 INSTANCE = instance
                 instance

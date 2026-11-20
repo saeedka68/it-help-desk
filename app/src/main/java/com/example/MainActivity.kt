@@ -28,19 +28,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Cloud
-import androidx.compose.material.icons.outlined.CloudSync
-import androidx.compose.material.icons.outlined.Lan
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.StarOutline
-import androidx.compose.material.icons.outlined.StickyNote2
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.SettingsRemote
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StickyNote2
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -63,7 +58,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -74,7 +68,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -90,14 +83,14 @@ import com.example.data.local.NoteEntity
 import com.example.data.local.VaultEntryEntity
 import com.example.ui.GitHubPushUiState
 import com.example.ui.MainViewModel
+import com.example.ui.RemoteUiState
+import com.example.ui.RemoteViewModel
 import com.example.ui.VaultAuthAvailability
 import com.example.ui.VaultBiometricHelper
 import com.example.ui.VaultUiState
 import com.example.ui.VaultViewModel
 import com.example.ui.components.AddAttachmentChoiceDialog
-import com.example.ui.components.CloudBottomNavigationBar
-import com.example.ui.components.CloudNavDestination
-import com.example.ui.components.CloudNavigationRail
+import com.example.ui.components.HubReturnBar
 import com.example.ui.components.ImageViewerDialog
 import com.example.ui.components.SkyCloudBackdrop
 import com.example.ui.components.TextFileViewerDialog
@@ -107,23 +100,28 @@ import com.example.ui.screens.CommandEditorSheet
 import com.example.ui.screens.CsvImportMappingDialog
 import com.example.ui.screens.FavoritesAndRecentScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.HubDashboardScreen
 import com.example.ui.screens.IpToolsScreen
 import com.example.ui.screens.NoteEditorSheet
 import com.example.ui.screens.NotesScreen
 import com.example.ui.screens.ParameterBuilderSheet
+import com.example.ui.screens.SshRdpScreen
 import com.example.ui.screens.UpdateAndManageScreen
 import com.example.ui.screens.VaultEntryEditorSheet
 import com.example.ui.screens.VaultGitHubSyncSheet
 import com.example.ui.screens.VaultScreen
 import com.example.ui.theme.ITCommandsTheme
 import com.example.ui.theme.LocalCloudTokens
+import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.launch
 
+const val ROUTE_HUB = "hub"
 const val ROUTE_MENU = "menu"
 const val ROUTE_FAVORITES = "favorites"
 const val ROUTE_NOTES = "notes"
 const val ROUTE_VAULT = "vault"
 const val ROUTE_IP_TOOLS = "ip_tools"
+const val ROUTE_SSH_RDP = "ssh_rdp"
 const val ROUTE_MANAGE = "manage"
 const val ROUTE_CATEGORY_DETAIL = "category_detail/{categoryId}"
 
@@ -140,8 +138,10 @@ class MainActivity : FragmentActivity() {
         setContent {
             val viewModel: MainViewModel = viewModel()
             val vaultViewModel: VaultViewModel = viewModel()
+            val remoteViewModel: RemoteViewModel = viewModel()
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val vaultUiState by vaultViewModel.uiState.collectAsStateWithLifecycle()
+            val remoteUiState by remoteViewModel.uiState.collectAsStateWithLifecycle()
             val ipToolsState by viewModel.ipToolsState.collectAsStateWithLifecycle()
             val updateState by viewModel.updateUiState.collectAsStateWithLifecycle()
             val gitHubPushState by viewModel.gitHubPushUiState.collectAsStateWithLifecycle()
@@ -151,8 +151,10 @@ class MainActivity : FragmentActivity() {
                 ITCommandsApp(
                     viewModel = viewModel,
                     vaultViewModel = vaultViewModel,
+                    remoteViewModel = remoteViewModel,
                     uiState = uiState,
                     vaultUiState = vaultUiState,
+                    remoteUiState = remoteUiState,
                     ipToolsState = ipToolsState,
                     updateState = updateState,
                     gitHubPushState = gitHubPushState,
@@ -167,8 +169,10 @@ class MainActivity : FragmentActivity() {
 fun ITCommandsApp(
     viewModel: MainViewModel,
     vaultViewModel: VaultViewModel,
+    remoteViewModel: RemoteViewModel,
     uiState: com.example.ui.MainUiState,
     vaultUiState: VaultUiState,
+    remoteUiState: RemoteUiState,
     ipToolsState: com.example.ui.IpToolsUiState,
     updateState: com.example.ui.UpdateUiState,
     gitHubPushState: GitHubPushUiState,
@@ -290,6 +294,16 @@ fun ITCommandsApp(
         }
     }
 
+    val sshPrivateKeyPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            remoteViewModel.importPrivateKeyFromUri(uri) { msg ->
+                showToastMessage(msg)
+            }
+        }
+    }
+
     fun handleViewAttachment(attachment: AttachmentEntity) {
         if (attachment.isImage || AttachmentStorage.isTextPreviewable(attachment.fileName, attachment.mimeType)) {
             viewingAttachment = attachment
@@ -306,59 +320,6 @@ fun ITCommandsApp(
     }
 
     val cloudTokens = LocalCloudTokens.current
-    val navItems = remember(cloudTokens, uiState.allNotes.size) {
-        listOf(
-            CloudNavDestination(
-                route = ROUTE_MENU,
-                labelFa = "دستورات",
-                selectedIcon = Icons.Rounded.Cloud,
-                unselectedIcon = Icons.Outlined.Cloud,
-                accentColor = cloudTokens.navMenuAccent,
-                testTag = "nav_menu"
-            ),
-            CloudNavDestination(
-                route = ROUTE_FAVORITES,
-                labelFa = "علاقه‌مندی",
-                selectedIcon = Icons.Rounded.Star,
-                unselectedIcon = Icons.Outlined.StarOutline,
-                accentColor = cloudTokens.navFavoritesAccent,
-                testTag = "nav_favorites"
-            ),
-            CloudNavDestination(
-                route = ROUTE_NOTES,
-                labelFa = "یادداشت‌ها",
-                selectedIcon = Icons.Rounded.StickyNote2,
-                unselectedIcon = Icons.Outlined.StickyNote2,
-                accentColor = cloudTokens.navNotesAccent,
-                testTag = "nav_notes",
-                badgeCount = uiState.allNotes.size
-            ),
-            CloudNavDestination(
-                route = ROUTE_VAULT,
-                labelFa = "خزانه",
-                selectedIcon = Icons.Rounded.Lock,
-                unselectedIcon = Icons.Outlined.Lock,
-                accentColor = cloudTokens.navVaultAccent,
-                testTag = "nav_vault"
-            ),
-            CloudNavDestination(
-                route = ROUTE_IP_TOOLS,
-                labelFa = "IP Tools",
-                selectedIcon = Icons.Rounded.Lan,
-                unselectedIcon = Icons.Outlined.Lan,
-                accentColor = cloudTokens.navIpToolsAccent,
-                testTag = "nav_ip_tools"
-            ),
-            CloudNavDestination(
-                route = ROUTE_MANAGE,
-                labelFa = "تنظیمات",
-                selectedIcon = Icons.Rounded.CloudSync,
-                unselectedIcon = Icons.Outlined.CloudSync,
-                accentColor = cloudTokens.navManageAccent,
-                testTag = "nav_manage"
-            )
-        )
-    }
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
@@ -423,141 +384,158 @@ fun ITCommandsApp(
         }
     }
 
-    fun navigateTopLevel(route: String) {
+    fun navigateToSection(route: String) {
         viewModel.setHighlightedCommand(null)
         navController.navigate(route) {
-            popUpTo(navController.graph.findStartDestination().id) {
-                saveState = true
-            }
             launchSingleTop = true
-            restoreState = true
+        }
+    }
+
+    fun navigateBackToHub() {
+        viewModel.setHighlightedCommand(null)
+        val popped = navController.popBackStack(ROUTE_HUB, inclusive = false)
+        if (!popped) {
+            navController.navigate(ROUTE_HUB) {
+                popUpTo(ROUTE_HUB) { inclusive = false }
+                launchSingleTop = true
+            }
         }
     }
 
     SkyCloudBackdrop {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val useRail = maxWidth >= 600.dp
-
-            Scaffold(
-                containerColor = Color.Transparent,
-                contentWindowInsets = WindowInsets.safeDrawing,
-                snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-                floatingActionButton = {
-                    if (showAddCommandFab) {
-                        ExtendedFloatingActionButton(
-                            onClick = {
-                                val currentCatId = navBackStackEntry?.arguments?.getString("categoryId").orEmpty()
-                                editingCommand = null
-                                editorInitialCategoryId = currentCatId
-                                showCommandEditor = true
-                            },
-                            icon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.Add,
-                                    contentDescription = stringResource(R.string.cd_add_command)
-                                )
-                            },
-                            text = { Text("افزودن دستور") },
-                            shape = RoundedCornerShape(50),
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier
-                                .shadow(10.dp, RoundedCornerShape(50))
-                                .testTag("fab_add_command")
-                        )
-                    } else if (showAddNoteFab) {
-                        ExtendedFloatingActionButton(
-                            onClick = { openNewNote() },
-                            icon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.Add,
-                                    contentDescription = "افزودن یادداشت جدید"
-                                )
-                            },
-                            text = { Text("یادداشت جدید") },
-                            shape = RoundedCornerShape(50),
-                            containerColor = cloudTokens.navNotesAccent,
-                            contentColor = Color.White,
-                            modifier = Modifier
-                                .shadow(10.dp, RoundedCornerShape(50))
-                                .testTag("fab_add_note")
-                        )
-                    } else if (showAddVaultFab) {
-                        ExtendedFloatingActionButton(
-                            onClick = {
-                                editingVaultEntry = null
-                                editingVaultPlainPassword = ""
-                                showVaultEditor = true
-                            },
-                            icon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.Add,
-                                    contentDescription = "افزودن حساب به خزانه"
-                                )
-                            },
-                            text = { Text("حساب جدید") },
-                            shape = RoundedCornerShape(50),
-                            containerColor = cloudTokens.navVaultAccent,
-                            contentColor = Color.White,
-                            modifier = Modifier
-                                .shadow(10.dp, RoundedCornerShape(50))
-                                .testTag("fab_add_vault")
-                        )
-                    }
-                },
-                bottomBar = {
-                    if (!useRail) {
-                        CloudBottomNavigationBar(
-                            items = navItems,
-                            isSelected = { item ->
-                                currentRoute == item.route ||
-                                    (item.route == ROUTE_MENU && currentRoute?.startsWith("category_detail") == true)
-                            },
-                            onSelect = { item -> navigateTopLevel(item.route) }
-                        )
-                    }
+        Scaffold(
+            containerColor = Color.Transparent,
+            contentWindowInsets = WindowInsets.safeDrawing,
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            floatingActionButton = {
+                if (showAddCommandFab) {
+                    ExtendedFloatingActionButton(
+                        onClick = {
+                            val currentCatId = navBackStackEntry?.arguments?.getString("categoryId").orEmpty()
+                            editingCommand = null
+                            editorInitialCategoryId = currentCatId
+                            showCommandEditor = true
+                        },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = stringResource(R.string.cd_add_command)
+                            )
+                        },
+                        text = { Text("افزودن دستور") },
+                        shape = RoundedCornerShape(50),
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier
+                            .shadow(10.dp, RoundedCornerShape(50))
+                            .testTag("fab_add_command")
+                    )
+                } else if (showAddNoteFab) {
+                    ExtendedFloatingActionButton(
+                        onClick = { openNewNote() },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "افزودن یادداشت جدید"
+                            )
+                        },
+                        text = { Text("یادداشت جدید") },
+                        shape = RoundedCornerShape(50),
+                        containerColor = cloudTokens.navNotesAccent,
+                        contentColor = Color.White,
+                        modifier = Modifier
+                            .shadow(10.dp, RoundedCornerShape(50))
+                            .testTag("fab_add_note")
+                    )
+                } else if (showAddVaultFab) {
+                    ExtendedFloatingActionButton(
+                        onClick = {
+                            editingVaultEntry = null
+                            editingVaultPlainPassword = ""
+                            showVaultEditor = true
+                        },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "افزودن حساب به خزانه"
+                            )
+                        },
+                        text = { Text("حساب جدید") },
+                        shape = RoundedCornerShape(50),
+                        containerColor = cloudTokens.navVaultAccent,
+                        contentColor = Color.White,
+                        modifier = Modifier
+                            .shadow(10.dp, RoundedCornerShape(50))
+                            .testTag("fab_add_vault")
+                    )
                 }
-            ) { innerPadding ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                ) {
-                    if (useRail) {
-                        CloudNavigationRail(
-                            items = navItems,
-                            isSelected = { item ->
-                                currentRoute == item.route ||
-                                    (item.route == ROUTE_MENU && currentRoute?.startsWith("category_detail") == true)
-                            },
-                            onSelect = { item -> navigateTopLevel(item.route) }
-                        )
-                    }
+            }
+        ) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                val sectionHeaderMeta = when (currentRoute) {
+                    ROUTE_MENU -> Triple("کاتالوگ دستورات", Icons.Rounded.Terminal, cloudTokens.menuStyle)
+                    ROUTE_FAVORITES -> Triple("علاقه‌مندی و پیوست‌ها", Icons.Rounded.Star, cloudTokens.favoritesStyle)
+                    ROUTE_NOTES -> Triple("دفترچه یادداشت", Icons.Rounded.StickyNote2, cloudTokens.notesStyle)
+                    ROUTE_VAULT -> Triple("خزانه حساب‌ها", Icons.Rounded.Lock, cloudTokens.vaultStyle)
+                    ROUTE_IP_TOOLS -> Triple("IP Tools", Icons.Rounded.Lan, cloudTokens.ipToolsStyle)
+                    ROUTE_SSH_RDP -> Triple("SSH و Remote Desktop", Icons.Rounded.SettingsRemote, cloudTokens.remoteStyle)
+                    ROUTE_MANAGE -> Triple("تنظیمات و همگام‌سازی", Icons.Rounded.CloudSync, cloudTokens.manageStyle)
+                    else -> null
+                }
 
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        if (uiState.isLoading) {
-                            CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
-                        } else {
-                            NavHost(
-                                navController = navController,
-                                startDestination = ROUTE_MENU,
-                                modifier = Modifier.fillMaxSize()
-                            ) {
-                                composable(ROUTE_MENU) {
-                                    HomeScreen(
-                                        uiState = uiState,
-                                        onSearchQueryChange = viewModel::updateSearchQuery,
-                                        onSelectFilter = viewModel::selectFilter,
-                                        onCategoryClick = { catId ->
-                                            viewModel.setHighlightedCommand(null)
-                                            navController.navigate("category_detail/$catId")
-                                        },
-                                        onOpenOnlineUpdate = { navigateTopLevel(ROUTE_MANAGE) },
-                                        onOpenAddCommand = {
-                                            editingCommand = null
-                                            editorInitialCategoryId = ""
-                                            showCommandEditor = true
-                                        },
+                if (sectionHeaderMeta != null) {
+                    HubReturnBar(
+                        titleFa = sectionHeaderMeta.first,
+                        icon = sectionHeaderMeta.second,
+                        style = sectionHeaderMeta.third,
+                        onBackToHub = ::navigateBackToHub
+                    )
+                }
+
+                Box(modifier = Modifier.fillMaxSize()) {
+                    if (uiState.isLoading) {
+                        CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                    } else {
+                        NavHost(
+                            navController = navController,
+                            startDestination = ROUTE_HUB,
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            composable(ROUTE_HUB) {
+                                HubDashboardScreen(
+                                    catalogVersion = uiState.settings.catalogVersion,
+                                    themeMode = uiState.settings.themeMode,
+                                    onNavigateToSection = ::navigateToSection,
+                                    onCycleThemeMode = {
+                                        val next = when (uiState.settings.themeMode) {
+                                            ThemeMode.SYSTEM -> ThemeMode.LIGHT
+                                            ThemeMode.LIGHT -> ThemeMode.DARK
+                                            ThemeMode.DARK -> ThemeMode.SYSTEM
+                                        }
+                                        viewModel.setThemeMode(next)
+                                    }
+                                )
+                            }
+
+                            composable(ROUTE_MENU) {
+                                HomeScreen(
+                                    uiState = uiState,
+                                    onSearchQueryChange = viewModel::updateSearchQuery,
+                                    onSelectFilter = viewModel::selectFilter,
+                                    onCategoryClick = { catId ->
+                                        viewModel.setHighlightedCommand(null)
+                                        navController.navigate("category_detail/$catId")
+                                    },
+                                    onOpenOnlineUpdate = { navigateToSection(ROUTE_MANAGE) },
+                                    onOpenAddCommand = {
+                                        editingCommand = null
+                                        editorInitialCategoryId = ""
+                                        showCommandEditor = true
+                                    },
                                         onOpenAddCategory = {
                                             editingCategory = null
                                             showCategoryEditor = true
@@ -822,6 +800,73 @@ fun ITCommandsApp(
                                     )
                                 }
 
+                                composable(ROUTE_SSH_RDP) {
+                                    SshRdpScreen(
+                                        uiState = remoteUiState,
+                                        catalogCategories = uiState.allCategoriesRaw,
+                                        catalogCommands = uiState.allCommands,
+                                        onSelectTab = remoteViewModel::selectTab,
+                                        onNewSshProfile = remoteViewModel::newSshProfileForm,
+                                        onLoadSshProfile = remoteViewModel::loadSshProfile,
+                                        onSshTitleChange = remoteViewModel::updateSshTitle,
+                                        onSshHostChange = remoteViewModel::updateSshHost,
+                                        onSshPortChange = remoteViewModel::updateSshPort,
+                                        onSshUsernameChange = remoteViewModel::updateSshUsername,
+                                        onSelectSshAuthType = remoteViewModel::selectSshAuthType,
+                                        onSshPasswordChange = remoteViewModel::updateSshPassword,
+                                        onSshPrivateKeyChange = remoteViewModel::updateSshPrivateKey,
+                                        onSshKeyPassphraseChange = remoteViewModel::updateSshKeyPassphrase,
+                                        onToggleSshSaveSecret = remoteViewModel::toggleSshSaveSecret,
+                                        onSshNotesChange = remoteViewModel::updateSshNotes,
+                                        onPickPrivateKeyFile = {
+                                            sshPrivateKeyPickerLauncher.launch(arrayOf("*/*"))
+                                        },
+                                        onSaveSshProfile = {
+                                            remoteViewModel.saveCurrentSshProfile { msg ->
+                                                if (msg.isNotBlank()) showToastMessage(msg)
+                                            }
+                                        },
+                                        onConnectSsh = remoteViewModel::connectSsh,
+                                        onDisconnectSsh = { remoteViewModel.disconnectSsh(silent = false) },
+                                        onRespondHostKey = remoteViewModel::respondToHostKeyChallenge,
+                                        onSshCommandInputChange = remoteViewModel::updateSshCommandInput,
+                                        onExecuteSshCommand = remoteViewModel::executeSshCommand,
+                                        onCancelSshCommand = remoteViewModel::cancelRunningSshCommand,
+                                        onClearSshOutput = remoteViewModel::clearSshOutput,
+                                        onInjectCatalogCommand = remoteViewModel::injectCatalogCommand,
+                                        onRevokeKnownHost = remoteViewModel::revokeKnownHost,
+                                        onClearAllKnownHosts = remoteViewModel::clearAllKnownHosts,
+                                        onNewRdpProfile = remoteViewModel::newRdpProfileForm,
+                                        onLoadRdpProfile = remoteViewModel::loadRdpProfile,
+                                        onRdpTitleChange = remoteViewModel::updateRdpTitle,
+                                        onRdpHostChange = remoteViewModel::updateRdpHost,
+                                        onRdpPortChange = remoteViewModel::updateRdpPort,
+                                        onRdpUsernameChange = remoteViewModel::updateRdpUsername,
+                                        onRdpDomainChange = remoteViewModel::updateRdpDomain,
+                                        onRdpPasswordChange = remoteViewModel::updateRdpPassword,
+                                        onToggleRdpSaveSecret = remoteViewModel::toggleRdpSaveSecret,
+                                        onToggleRdpFullscreen = remoteViewModel::toggleRdpFullscreen,
+                                        onSelectRdpResolution = remoteViewModel::selectRdpResolution,
+                                        onRdpNotesChange = remoteViewModel::updateRdpNotes,
+                                        onSaveRdpProfile = {
+                                            remoteViewModel.saveCurrentRdpProfile { msg ->
+                                                if (msg.isNotBlank()) showToastMessage(msg)
+                                            }
+                                        },
+                                        onCheckRdpPort = remoteViewModel::checkRdpPortReachability,
+                                        onCancelRdpPortCheck = remoteViewModel::cancelRdpPortCheck,
+                                        onLaunchRdp = { remoteViewModel.launchRdpSession(::showToastMessage) },
+                                        onShareRdpFile = { remoteViewModel.exportAndShareRdpFile(::showToastMessage) },
+                                        onDismissRdpNoClient = remoteViewModel::dismissRdpNoClientDialog,
+                                        onDeleteProfile = { id ->
+                                            remoteViewModel.deleteProfile(id)
+                                            showToastMessage("پروفایل اتصال حذف شد.")
+                                        },
+                                        onCopyText = ::copyToClipboard,
+                                        onShowMessage = ::showToastMessage
+                                    )
+                                }
+
                                 composable(ROUTE_MANAGE) {
                                     UpdateAndManageScreen(
                                         uiState = uiState,
@@ -880,7 +925,6 @@ fun ITCommandsApp(
                 }
             }
         }
-    }
 
     // Bottom Sheets & Dialogs
     if (showCommandEditor) {
@@ -1112,7 +1156,7 @@ fun ITCommandsApp(
         )
     }
 
-    if (currentRoute == ROUTE_MENU) {
+    if (currentRoute == ROUTE_HUB || currentRoute == ROUTE_MENU) {
         launchUpdatePrompt?.let { update ->
             val manifest = update.manifest
             val apkUrl = manifest.apkDownloadUrl?.trim().orEmpty()

@@ -323,36 +323,46 @@ fun CloudCategoryButton(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Glowing Cloud Icon Bubble
+                    // Unified Soft 3D Icon Badge
+                    val iconShape = RoundedCornerShape(15.dp)
                     Box(
                         modifier = Modifier
                             .size(46.dp)
                             .shadow(
-                                elevation = 4.dp,
-                                shape = CircleShape,
+                                elevation = 7.dp,
+                                shape = iconShape,
                                 ambientColor = accentColor.copy(alpha = 0.35f),
                                 spotColor = accentColor.copy(alpha = 0.45f)
                             )
-                            .clip(CircleShape)
+                            .clip(iconShape)
                             .background(
                                 brush = Brush.linearGradient(
                                     colors = listOf(
-                                        accentColor.copy(alpha = 0.18f),
-                                        accentColor.copy(alpha = 0.08f)
+                                        accentColor.copy(
+                                            red = (accentColor.red * 1.15f).coerceIn(0f, 1f),
+                                            green = (accentColor.green * 1.15f).coerceIn(0f, 1f),
+                                            blue = (accentColor.blue * 1.15f).coerceIn(0f, 1f)
+                                        ),
+                                        accentColor
                                     )
                                 )
                             )
                             .border(
                                 width = 1.dp,
-                                color = accentColor.copy(alpha = 0.32f),
-                                shape = CircleShape
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.White.copy(alpha = if (cloudTokens.isDark) 0.45f else 0.70f),
+                                        Color.White.copy(alpha = 0.08f)
+                                    )
+                                ),
+                                shape = iconShape
                             ),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = iconForCategoryKey(category.iconKey),
                             contentDescription = category.titleFa,
-                            tint = accentColor,
+                            tint = Color.White,
                             modifier = Modifier.size(24.dp)
                         )
                     }

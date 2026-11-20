@@ -1,0 +1,359 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Brightness6
+import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Lan
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.SettingsRemote
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StickyNote2
+import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
+import com.example.R
+import com.example.ui.components.CloudSurfaceCard
+import com.example.ui.components.HubSectionCard
+import com.example.ui.theme.LocalCloudTokens
+import com.example.ui.theme.Soft3DSectionStyle
+import com.example.ui.theme.ThemeMode
+
+private data class HubTileItem(
+    val route: String,
+    val titleFa: String,
+    val subtitleFa: String,
+    val badgeFa: String,
+    val icon: ImageVector,
+    val style: Soft3DSectionStyle,
+    val testTag: String
+)
+
+private data class HubGroup(
+    val titleFa: String,
+    val items: List<HubTileItem>
+)
+
+@Composable
+fun HubDashboardScreen(
+    catalogVersion: String,
+    themeMode: ThemeMode,
+    onNavigateToSection: (String) -> Unit,
+    onCycleThemeMode: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val cloudTokens = LocalCloudTokens.current
+    var showAboutDialog by remember { mutableStateOf(false) }
+
+    if (showAboutDialog) {
+        AlertDialog(
+            onDismissRequest = { showAboutDialog = false },
+            icon = {
+                Image(
+                    painter = painterResource(id = R.drawable.logo_it_toolkit_brand),
+                    contentDescription = stringResource(R.string.cd_app_logo),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                )
+            },
+            title = {
+                Text(
+                    text = "درباره نرم افزار",
+                    style = MaterialTheme.typography.titleLarge
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "IT Toolkit",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "نسخه برنامه: ${BuildConfig.VERSION_NAME} • کاتالوگ: $catalogVersion",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "تهیه شده توسط",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "saeed karimi",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAboutDialog = false }) {
+                    Text("بستن")
+                }
+            }
+        )
+    }
+
+    val groups = remember(cloudTokens) {
+        listOf(
+            HubGroup(
+                titleFa = "دانش فنی و دستورات",
+                items = listOf(
+                    HubTileItem(
+                        route = "menu",
+                        titleFa = "کاتالوگ دستورات",
+                        subtitleFa = "مرجع دستورات شبکه، سرور و ویندوز با پارامتردار کردن سریع",
+                        badgeFa = "کاتالوگ",
+                        icon = Icons.Rounded.Terminal,
+                        style = cloudTokens.menuStyle,
+                        testTag = "hub_card_catalog"
+                    ),
+                    HubTileItem(
+                        route = "notes",
+                        titleFa = "دفترچه یادداشت",
+                        subtitleFa = "یادداشت‌های فنی پین‌شده، برچسب‌ها و اتصال به دستورات",
+                        badgeFa = "یادداشت‌ها",
+                        icon = Icons.Rounded.StickyNote2,
+                        style = cloudTokens.notesStyle,
+                        testTag = "hub_card_notes"
+                    ),
+                    HubTileItem(
+                        route = "favorites",
+                        titleFa = "علاقه‌مندی و پیوست‌ها",
+                        subtitleFa = "دسترسی سریع به دستورات منتخب، اخیر و فایل‌های پیوست",
+                        badgeFa = "دسترسی سریع",
+                        icon = Icons.Rounded.Star,
+                        style = cloudTokens.favoritesStyle,
+                        testTag = "hub_card_favorites"
+                    )
+                )
+            ),
+            HubGroup(
+                titleFa = "شبکه و دسترسی از راه دور",
+                items = listOf(
+                    HubTileItem(
+                        route = "ip_tools",
+                        titleFa = "IP Tools",
+                        subtitleFa = "IP عمومی، Ping، DNS، Traceroute، WHOIS، بلک‌لیست و Subnet",
+                        badgeFa = "شبکه",
+                        icon = Icons.Rounded.Lan,
+                        style = cloudTokens.ipToolsStyle,
+                        testTag = "hub_card_ip_tools"
+                    ),
+                    HubTileItem(
+                        route = "ssh_rdp",
+                        titleFa = "SSH و Remote Desktop",
+                        subtitleFa = "اجرای دستور SSH با تایید کلید میزبان و راه‌اندازی RDP",
+                        badgeFa = "ریموت",
+                        icon = Icons.Rounded.SettingsRemote,
+                        style = cloudTokens.remoteStyle,
+                        testTag = "hub_card_ssh_rdp"
+                    )
+                )
+            ),
+            HubGroup(
+                titleFa = "امنیت و تنظیمات",
+                items = listOf(
+                    HubTileItem(
+                        route = "vault",
+                        titleFa = "خزانه حساب‌ها",
+                        subtitleFa = "نگهداری امن رمزها با Keystore و ورود بیومتریک",
+                        badgeFa = "قفل امن",
+                        icon = Icons.Rounded.Lock,
+                        style = cloudTokens.vaultStyle,
+                        testTag = "hub_card_vault"
+                    ),
+                    HubTileItem(
+                        route = "manage",
+                        titleFa = "تنظیمات و همگام‌سازی",
+                        subtitleFa = "همگام‌سازی دوطرفه GitHub، بکاپ JSON، بروزرسانی و تم",
+                        badgeFa = "سیستم",
+                        icon = Icons.Rounded.CloudSync,
+                        style = cloudTokens.manageStyle,
+                        testTag = "hub_card_manage"
+                    )
+                )
+            )
+        )
+    }
+
+    val themeIcon = when (themeMode) {
+        ThemeMode.LIGHT -> Icons.Rounded.LightMode
+        ThemeMode.DARK -> Icons.Rounded.DarkMode
+        ThemeMode.SYSTEM -> Icons.Rounded.Brightness6
+    }
+    val themeLabel = when (themeMode) {
+        ThemeMode.LIGHT -> "حالت روشن"
+        ThemeMode.DARK -> "حالت تیره"
+        ThemeMode.SYSTEM -> "خودکار سیستم"
+    }
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val columns = when {
+            maxWidth >= 900.dp -> 3
+            maxWidth >= 460.dp -> 2
+            else -> 1
+        }
+
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(columns),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                CloudSurfaceCard(
+                    cornerRadius = 24.dp,
+                    elevation = 10.dp
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.logo_it_toolkit_brand),
+                                contentDescription = stringResource(R.string.cd_app_logo),
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(15.dp))
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "صفحه مرکزی IT Toolkit",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "نسخه ${BuildConfig.VERSION_NAME} • ابزارهای یکپارچه پشتیبانی و شبکه",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+                                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                                modifier = Modifier.testTag("hub_theme_toggle_btn")
+                            ) {
+                                IconButton(
+                                    onClick = onCycleThemeMode,
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Icon(
+                                        imageVector = themeIcon,
+                                        contentDescription = "تغییر تم ($themeLabel)",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { showAboutDialog = true },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("hub_about_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Info,
+                                    contentDescription = stringResource(R.string.cd_about),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            groups.forEach { group ->
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Text(
+                        text = group.titleFa,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 6.dp, start = 4.dp, end = 4.dp)
+                    )
+                }
+
+                items(
+                    items = group.items,
+                    key = { it.route }
+                ) { tile ->
+                    HubSectionCard(
+                        titleFa = tile.titleFa,
+                        subtitleFa = tile.subtitleFa,
+                        icon = tile.icon,
+                        style = tile.style,
+                        badgeText = tile.badgeFa,
+                        testTag = tile.testTag,
+                        onClick = { onNavigateToSection(tile.route) }
+                    )
+                }
+            }
+        }
+    }
+}
