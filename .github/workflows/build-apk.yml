@@ -49,6 +49,27 @@ jobs:
           echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
           echo "Computed versionCode=${VERSION_CODE}, versionName=${VERSION_NAME} (commits=${COMMIT_COUNT})"
 
+      - name: Prepare persistent signing keystore
+        id: signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYSTORE_TMP="${{ runner.temp }}/signing.keystore"
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${KEYSTORE_PASSWORD:-}" ] && [ -n "${KEY_ALIAS:-}" ] && [ -n "${KEY_PASSWORD:-}" ]; then
+            printf '%s' "${ANDROID_KEYSTORE_BASE64}" | tr -d '\r\n ' | base64 -d > "${KEYSTORE_TMP}"
+            chmod 600 "${KEYSTORE_TMP}"
+            echo "keystore_path=${KEYSTORE_TMP}" >> "$GITHUB_OUTPUT"
+            echo "has_release_signing=true" >> "$GITHUB_OUTPUT"
+            echo "Persistent release keystore prepared in temporary runner storage."
+          else
+            echo "has_release_signing=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Persistent signing secrets (ANDROID_KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD) are not fully configured; falling back to temporary debug signing."
+          fi
+
       - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
@@ -66,9 +87,9 @@ jobs:
         with:
           gradle-version: ${{ steps.gv.outputs.version }}
 
-      # debug.keystore is in .gitignore, so it is not in the repo. Generate it
-      # with the same alias/passwords that app/build.gradle.kts expects.
-      - name: Create debug keystore
+      # debug.keystore is in .gitignore, so generate a temporary one to satisfy Gradle debugConfig
+      # before optionally re-signing the APK with the persistent release keystore.
+      - name: Create temporary Gradle debug keystore
         run: |
           keytool -genkeypair -v \
             -keystore debug.keystore \
@@ -97,8 +118,12 @@ jobs:
             -PversionCode=${{ steps.version.outputs.version_code }} \
             -PversionName=${{ steps.version.outputs.version_name }}
 
-      - name: Prepare versioned APK file
+      - name: Prepare and sign final APK
         id: apk
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -euo pipefail
           mkdir -p release-output
@@ -108,7 +133,30 @@ jobs:
             exit 1
           fi
           TARGET_APK="release-output/${{ steps.version.outputs.apk_name }}"
-          cp "$BUILT_APK" "$TARGET_APK"
+
+          if [ "${{ steps.signing.outputs.has_release_signing }}" = "true" ]; then
+            SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+            BUILD_TOOLS_DIR=$(find "${SDK_ROOT}/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+            if [ -z "${BUILD_TOOLS_DIR}" ]; then
+              echo "Android build-tools not found under ${SDK_ROOT}" >&2
+              exit 1
+            fi
+            ALIGNED_APK="release-output/aligned.apk"
+            "${BUILD_TOOLS_DIR}/zipalign" -f -p 4 "${BUILT_APK}" "${ALIGNED_APK}"
+            "${BUILD_TOOLS_DIR}/apksigner" sign \
+              --ks "${{ steps.signing.outputs.keystore_path }}" \
+              --ks-pass env:KEYSTORE_PASSWORD \
+              --ks-key-alias "${KEY_ALIAS}" \
+              --key-pass env:KEY_PASSWORD \
+              --out "${TARGET_APK}" \
+              "${ALIGNED_APK}"
+            rm -f "${ALIGNED_APK}"
+            "${BUILD_TOOLS_DIR}/apksigner" verify "${TARGET_APK}"
+            echo "APK signed and verified with persistent release keystore."
+          else
+            cp "${BUILT_APK}" "${TARGET_APK}"
+          fi
+
           echo "apk_path=${TARGET_APK}" >> "$GITHUB_OUTPUT"
 
       - name: Upload APK artifact
@@ -184,11 +232,11 @@ jobs:
           PY
           }
 
-          for attempt in 1 2 3; do
-            git fetch origin main
-            git checkout main
-            git reset --hard origin/main
+          git fetch origin main
+          git checkout main
+          git reset --hard origin/main
 
+          for attempt in 1 2 3; do
             update_manifest_file
 
             if git diff --quiet update.json; then
@@ -199,14 +247,28 @@ jobs:
             git add update.json
             git commit -m "chore: update update.json to v${VERSION_NAME} (${VERSION_CODE}) [skip ci]"
 
+            if ! git pull --rebase --autostash origin main; then
+              git rebase --abort 2>/dev/null || true
+              git reset --hard origin/main
+              echo "Rebase conflict on attempt ${attempt}, retrying cleanly from latest origin/main..."
+              sleep 2
+              continue
+            fi
+
             if git push origin HEAD:main; then
               echo "Successfully pushed update.json to main."
               exit 0
             fi
 
+            git reset --hard origin/main
             echo "Push failed on attempt ${attempt}, retrying with latest origin/main..."
             sleep 2
           done
 
           echo "Failed to push update.json after retries." >&2
           exit 1
+
+      - name: Cleanup temporary keystore
+        if: always()
+        run: |
+          rm -f "${{ runner.temp }}/signing.keystore" debug.keystore
