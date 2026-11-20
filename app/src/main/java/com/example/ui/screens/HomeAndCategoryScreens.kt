@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,6 +50,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StickyNote2
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
@@ -62,6 +64,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -113,6 +116,7 @@ fun HomeScreen(
     onAttachMedia: (CommandItemEntity) -> Unit = {},
     onViewAttachment: (AttachmentEntity) -> Unit = {},
     onDeleteAttachment: (AttachmentEntity) -> Unit = {},
+    onAddNoteForCommand: (CommandItemEntity) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val categoryTitleById = remember(uiState.allCategoriesRaw) {
@@ -466,7 +470,8 @@ fun HomeScreen(
                                 onAttachMedia = onAttachMedia,
                                 onViewAttachment = onViewAttachment,
                                 onDeleteAttachment = onDeleteAttachment,
-                                onDelete = onDeleteCommand
+                                onDelete = onDeleteCommand,
+                                onAddNote = onAddNoteForCommand
                             )
                         }
                     }
@@ -638,10 +643,24 @@ fun CategoryDetailScreen(
     onAttachMedia: (CommandItemEntity) -> Unit = {},
     onViewAttachment: (AttachmentEntity) -> Unit = {},
     onDeleteAttachment: (AttachmentEntity) -> Unit = {},
+    highlightedCommandId: String? = null,
+    onAddNoteForCommand: (CommandItemEntity) -> Unit = {},
+    onAddNoteForCategory: (CommandCategoryEntity) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    val cloudTokens = LocalCloudTokens.current
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(highlightedCommandId, commands) {
+        if (!highlightedCommandId.isNullOrBlank()) {
+            val idx = commands.indexOfFirst { it.id == highlightedCommandId }
+            if (idx >= 0) {
+                listState.animateScrollToItem(idx)
+            }
+        }
+    }
 
     if (category == null) {
         Column(
@@ -776,16 +795,32 @@ fun CategoryDetailScreen(
                     )
                 }
 
-                CloudPillButton(
-                    text = "افزودن دستور جدید به این بخش",
-                    icon = Icons.Rounded.Add,
-                    isCompact = true,
-                    containerColor = accent,
-                    onClick = { onAddCommandInCategory(category.id) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("add_command_in_category_btn")
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CloudPillButton(
+                        text = "افزودن دستور جدید",
+                        icon = Icons.Rounded.Add,
+                        isCompact = true,
+                        containerColor = accent,
+                        onClick = { onAddCommandInCategory(category.id) },
+                        modifier = Modifier
+                            .weight(1.25f)
+                            .testTag("add_command_in_category_btn")
+                    )
+                    CloudPillButton(
+                        text = "یادداشت بخش",
+                        icon = Icons.Rounded.StickyNote2,
+                        isCompact = true,
+                        containerColor = cloudTokens.navNotesAccent,
+                        contentColor = Color.White,
+                        onClick = { onAddNoteForCategory(category) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("add_note_for_category_btn")
+                    )
+                }
             }
         }
 
@@ -796,6 +831,7 @@ fun CategoryDetailScreen(
             )
         } else {
             LazyColumn(
+                state = listState,
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxSize()
@@ -816,7 +852,9 @@ fun CategoryDetailScreen(
                         onAttachMedia = onAttachMedia,
                         onViewAttachment = onViewAttachment,
                         onDeleteAttachment = onDeleteAttachment,
-                        onDelete = onDeleteCommand
+                        onDelete = onDeleteCommand,
+                        onAddNote = onAddNoteForCommand,
+                        isHighlighted = cmd.id == highlightedCommandId
                     )
                 }
             }

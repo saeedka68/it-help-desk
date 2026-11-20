@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -25,13 +26,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -39,14 +43,18 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -74,6 +82,7 @@ import com.example.ui.components.AttachmentPreviewGallery
 import com.example.ui.components.CloudPillButton
 import com.example.ui.components.categoryAccentPalette
 import com.example.ui.components.categoryIconOptions
+import com.example.ui.components.extractCommandPlaceholders
 import com.example.ui.components.shellPromptPrefix
 import com.example.ui.theme.CodeTextStyle
 import com.example.ui.theme.TerminalAccent
@@ -262,31 +271,108 @@ fun CommandEditorSheet(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var selectedCategoryId by remember(editingCommand, initialCategoryId) {
-        mutableStateOf(
-            editingCommand?.categoryId
-                ?: initialCategoryId.ifBlank { categories.firstOrNull()?.id.orEmpty() }
-        )
+    val initialCategoryIdValue = remember(editingCommand?.id, initialCategoryId, categories) {
+        editingCommand?.categoryId
+            ?: initialCategoryId.ifBlank { categories.firstOrNull()?.id.orEmpty() }
+    }
+    var selectedCategoryId by remember(editingCommand?.id, initialCategoryId) {
+        mutableStateOf(initialCategoryIdValue)
     }
     var categoryDropdownExpanded by remember { mutableStateOf(false) }
-    var titleFa by remember(editingCommand) { mutableStateOf(editingCommand?.titleFa.orEmpty()) }
-    var command by remember(editingCommand) { mutableStateOf(editingCommand?.command.orEmpty()) }
-    var descriptionFa by remember(editingCommand) { mutableStateOf(editingCommand?.descriptionFa.orEmpty()) }
-    var notesFa by remember(editingCommand) { mutableStateOf(editingCommand?.notesFa.orEmpty()) }
-    var requiresAdmin by remember(editingCommand) { mutableStateOf(editingCommand?.requiresAdmin ?: true) }
+    val initialTitleFa = remember(editingCommand?.id) { editingCommand?.titleFa.orEmpty() }
+    val initialCommandText = remember(editingCommand?.id) { editingCommand?.command.orEmpty() }
+    val initialDescriptionFa = remember(editingCommand?.id) { editingCommand?.descriptionFa.orEmpty() }
+    val initialNotesFa = remember(editingCommand?.id) { editingCommand?.notesFa.orEmpty() }
+    val initialRequiresAdmin = remember(editingCommand?.id) { editingCommand?.requiresAdmin ?: true }
 
-    val initialShell = editingCommand?.shellType?.trim()?.ifBlank { "Terminal" } ?: "Terminal"
-    val initialMatch = presetShellRunners.find { it.equals(initialShell, ignoreCase = true) }
-    var selectedShellPreset by remember(editingCommand) {
+    var titleFa by remember(editingCommand?.id) { mutableStateOf(initialTitleFa) }
+    var command by remember(editingCommand?.id) { mutableStateOf(initialCommandText) }
+    var descriptionFa by remember(editingCommand?.id) { mutableStateOf(initialDescriptionFa) }
+    var notesFa by remember(editingCommand?.id) { mutableStateOf(initialNotesFa) }
+    var requiresAdmin by remember(editingCommand?.id) { mutableStateOf(initialRequiresAdmin) }
+
+    val initialShell = remember(editingCommand?.id) {
+        editingCommand?.shellType?.trim()?.ifBlank { "Terminal" } ?: "Terminal"
+    }
+    val initialMatch = remember(initialShell) {
+        presetShellRunners.find { it.equals(initialShell, ignoreCase = true) }
+    }
+    var selectedShellPreset by remember(editingCommand?.id) {
         mutableStateOf(initialMatch ?: "__CUSTOM__")
     }
-    var customShellInput by remember(editingCommand) {
+    var customShellInput by remember(editingCommand?.id) {
         mutableStateOf(if (initialMatch == null) initialShell else "")
     }
     var validationError by remember { mutableStateOf<String?>(null) }
+    var showDiscardDialog by remember { mutableStateOf(false) }
 
     val pendingFiles = remember(editingCommand?.id) { mutableStateListOf<SavedAttachmentFile>() }
+
+    val currentResolvedShell = if (selectedShellPreset == "__CUSTOM__") {
+        customShellInput.trim()
+    } else {
+        selectedShellPreset
+    }
+
+    val hasUnsavedChanges by remember(
+        editingCommand?.id,
+        initialCategoryIdValue,
+        initialTitleFa,
+        initialCommandText,
+        initialDescriptionFa,
+        initialNotesFa,
+        initialRequiresAdmin,
+        initialShell
+    ) {
+        derivedStateOf {
+            if (editingCommand == null) {
+                titleFa.isNotBlank() ||
+                    command.isNotBlank() ||
+                    descriptionFa.isNotBlank() ||
+                    notesFa.isNotBlank() ||
+                    !requiresAdmin ||
+                    selectedCategoryId != initialCategoryIdValue ||
+                    currentResolvedShell != initialShell ||
+                    pendingFiles.isNotEmpty()
+            } else {
+                titleFa != initialTitleFa ||
+                    command != initialCommandText ||
+                    descriptionFa != initialDescriptionFa ||
+                    notesFa != initialNotesFa ||
+                    requiresAdmin != initialRequiresAdmin ||
+                    selectedCategoryId != initialCategoryIdValue ||
+                    currentResolvedShell != initialShell ||
+                    pendingFiles.isNotEmpty()
+            }
+        }
+    }
+
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { targetValue ->
+            if (targetValue == SheetValue.Hidden && hasUnsavedChanges) {
+                showDiscardDialog = true
+                false
+            } else {
+                true
+            }
+        }
+    )
+
+    fun discardAndClose() {
+        pendingFiles.forEach { AttachmentStorage.deleteLocalFile(it.localPath) }
+        pendingFiles.clear()
+        showDiscardDialog = false
+        onDismiss()
+    }
+
+    fun requestClose() {
+        if (hasUnsavedChanges) {
+            showDiscardDialog = true
+        } else {
+            onDismiss()
+        }
+    }
 
     val pickPhotoLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -315,10 +401,47 @@ fun CommandEditorSheet(
     val selectedCategory = categories.find { it.id == selectedCategoryId } ?: categories.firstOrNull()
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { requestClose() },
         sheetState = sheetState,
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !hasUnsavedChanges),
         containerColor = MaterialTheme.colorScheme.surface
     ) {
+        BackHandler(enabled = hasUnsavedChanges) {
+            showDiscardDialog = true
+        }
+
+        if (showDiscardDialog) {
+            AlertDialog(
+                onDismissRequest = { showDiscardDialog = false },
+                title = { Text("خروج بدون ذخیره؟") },
+                text = {
+                    Text(
+                        if (editingCommand == null) {
+                            "دستور جدید هنوز ذخیره نشده است. می‌خواهید بدون ذخیره خارج شوید؟"
+                        } else {
+                            "تغییرات دستور هنوز ذخیره نشده است. می‌خواهید بدون ذخیره خارج شوید؟"
+                        }
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = { discardAndClose() },
+                        modifier = Modifier.testTag("command_discard_exit_btn")
+                    ) {
+                        Text("خروج بدون ذخیره", color = MaterialTheme.colorScheme.error)
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { showDiscardDialog = false },
+                        modifier = Modifier.testTag("command_stay_continue_btn")
+                    ) {
+                        Text("ماندن و ادامه")
+                    }
+                }
+            )
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -338,7 +461,7 @@ fun CommandEditorSheet(
                     style = MaterialTheme.typography.titleLarge
                 )
                 IconButton(
-                    onClick = onDismiss,
+                    onClick = { requestClose() },
                     modifier = Modifier.minimumInteractiveComponentSize()
                 ) {
                     Icon(Icons.Rounded.Close, contentDescription = "بستن")
@@ -519,6 +642,16 @@ fun CommandEditorSheet(
                     },
                     label = { Text("متن دستور (Command) *") },
                     placeholder = { Text(commandPlaceholder) },
+                    trailingIcon = {
+                        if (command.isNotEmpty()) {
+                            IconButton(
+                                onClick = { command = "" },
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Icon(Icons.Rounded.Clear, contentDescription = "پاک کردن دستور")
+                            }
+                        }
+                    },
                     textStyle = CodeTextStyle,
                     minLines = 2,
                     maxLines = 4,
@@ -527,6 +660,42 @@ fun CommandEditorSheet(
                         .fillMaxWidth()
                         .testTag("input_command_code")
                 )
+            }
+
+            val detectedParams = remember(command) { extractCommandPlaceholders(command) }
+            if (detectedParams.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "پارامترها:",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.tertiary
+                    )
+                    detectedParams.forEach { param ->
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.tertiaryContainer
+                        ) {
+                            Text(
+                                text = "<$param>",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
             }
 
             OutlinedTextField(
@@ -708,18 +877,87 @@ fun CategoryEditorSheet(
         accentHex: Long
     ) -> Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var titleFa by remember(editingCategory) { mutableStateOf(editingCategory?.titleFa.orEmpty()) }
-    var subtitleFa by remember(editingCategory) { mutableStateOf(editingCategory?.subtitleFa.orEmpty()) }
-    var selectedIconKey by remember(editingCategory) { mutableStateOf(editingCategory?.iconKey ?: "custom") }
-    var selectedAccentHex by remember(editingCategory) { mutableLongStateOf(editingCategory?.accentHex ?: 0xFF1565C0L) }
+    val initialTitle = remember(editingCategory?.id) { editingCategory?.titleFa.orEmpty() }
+    val initialSubtitle = remember(editingCategory?.id) { editingCategory?.subtitleFa.orEmpty() }
+    val initialIcon = remember(editingCategory?.id) { editingCategory?.iconKey ?: "custom" }
+    val initialAccent = remember(editingCategory?.id) { editingCategory?.accentHex ?: 0xFF1565C0L }
+
+    var titleFa by remember(editingCategory?.id) { mutableStateOf(initialTitle) }
+    var subtitleFa by remember(editingCategory?.id) { mutableStateOf(initialSubtitle) }
+    var selectedIconKey by remember(editingCategory?.id) { mutableStateOf(initialIcon) }
+    var selectedAccentHex by remember(editingCategory?.id) { mutableLongStateOf(initialAccent) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+    var showDiscardDialog by remember { mutableStateOf(false) }
+
+    val hasUnsavedChanges by remember(editingCategory?.id, initialTitle, initialSubtitle, initialIcon, initialAccent) {
+        derivedStateOf {
+            if (editingCategory == null) {
+                titleFa.isNotBlank() ||
+                    subtitleFa.isNotBlank() ||
+                    selectedIconKey != initialIcon ||
+                    selectedAccentHex != initialAccent
+            } else {
+                titleFa != initialTitle ||
+                    subtitleFa != initialSubtitle ||
+                    selectedIconKey != initialIcon ||
+                    selectedAccentHex != initialAccent
+            }
+        }
+    }
+
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { targetValue ->
+            if (targetValue == SheetValue.Hidden && hasUnsavedChanges) {
+                showDiscardDialog = true
+                false
+            } else {
+                true
+            }
+        }
+    )
+
+    fun requestClose() {
+        if (hasUnsavedChanges) {
+            showDiscardDialog = true
+        } else {
+            onDismiss()
+        }
+    }
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { requestClose() },
         sheetState = sheetState,
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !hasUnsavedChanges),
         containerColor = MaterialTheme.colorScheme.surface
     ) {
+        BackHandler(enabled = hasUnsavedChanges) {
+            showDiscardDialog = true
+        }
+
+        if (showDiscardDialog) {
+            AlertDialog(
+                onDismissRequest = { showDiscardDialog = false },
+                title = { Text("خروج بدون ذخیره؟") },
+                text = { Text("تغییرات دسته‌بندی هنوز ذخیره نشده است. می‌خواهید بدون ذخیره خارج شوید؟") },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showDiscardDialog = false
+                            onDismiss()
+                        }
+                    ) {
+                        Text("خروج بدون ذخیره", color = MaterialTheme.colorScheme.error)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showDiscardDialog = false }) {
+                        Text("ماندن و ادامه")
+                    }
+                }
+            )
+        }
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -739,7 +977,7 @@ fun CategoryEditorSheet(
                     style = MaterialTheme.typography.titleLarge
                 )
                 IconButton(
-                    onClick = onDismiss,
+                    onClick = { requestClose() },
                     modifier = Modifier.minimumInteractiveComponentSize()
                 ) {
                     Icon(Icons.Rounded.Close, contentDescription = "بستن")

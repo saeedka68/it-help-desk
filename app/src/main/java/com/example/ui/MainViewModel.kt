@@ -17,9 +17,19 @@ import com.example.data.local.AttachmentStorage
 import com.example.data.local.CatalogSnapshotStorage
 import com.example.data.local.CommandCategoryEntity
 import com.example.data.local.CommandItemEntity
+import com.example.data.local.NoteEntity
 import com.example.data.local.SavedAttachmentFile
+import com.example.data.network.DeviceIpInfo
+import com.example.data.network.DnsLookupResult
+import com.example.data.network.DnsRecordType
+import com.example.data.network.IpToolsEngine
+import com.example.data.network.PingLogLine
+import com.example.data.network.PingSummary
+import com.example.data.network.SubnetCalculationResult
+import com.example.data.network.TracerouteHop
 import com.example.data.remote.RemoteManifestDto
 import com.example.ui.theme.ThemeMode
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,6 +39,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 enum class HomeFilter {
@@ -70,13 +81,60 @@ data class MainUiState(
     val allCategoriesRaw: List<CommandCategoryEntity> = emptyList(),
     val allCommands: List<CommandItemEntity> = emptyList(),
     val allAttachments: List<AttachmentEntity> = emptyList(),
+    val allNotes: List<NoteEntity> = emptyList(),
     val searchQuery: String = "",
     val selectedFilter: HomeFilter = HomeFilter.ALL_CATEGORIES,
+    val noteSearchQuery: String = "",
+    val selectedNoteTagFilter: String = "",
+    val selectedNotePinnedOnly: Boolean = false,
+    val selectedNoteLinkedOnly: Boolean = false,
+    val highlightedCommandId: String? = null,
     val settings: AppSettings = AppSettings(),
     val hasPreSyncSnapshot: Boolean = false
 ) {
     val attachmentsByCommandId: Map<String, List<AttachmentEntity>>
         get() = allAttachments.groupBy { it.commandId }
+
+    val availableNoteTags: List<String>
+        get() = allNotes.mapNotNull { it.tag.trim().takeIf { tag -> tag.isNotEmpty() } }
+            .distinct()
+
+    val filteredNotes: List<NoteEntity>
+        get() {
+            val categoryById = allCategoriesRaw.associateBy { it.id }
+            val commandById = allCommands.associateBy { it.id }
+            val tokens = noteSearchQuery.trim()
+                .split(Regex("\\s+"))
+                .filter { it.isNotEmpty() }
+
+            return allNotes.filter { note ->
+                val matchesTag = selectedNoteTagFilter.isBlank() ||
+                    note.tag.equals(selectedNoteTagFilter, ignoreCase = true)
+                val matchesPinned = !selectedNotePinnedOnly || note.isPinned
+                val hasLink = !note.linkedCategoryId.isNullOrBlank() || !note.linkedCommandId.isNullOrBlank()
+                val matchesLinked = !selectedNoteLinkedOnly || hasLink
+
+                val matchesQuery = if (tokens.isEmpty()) {
+                    true
+                } else {
+                    val linkedCatTitle = note.linkedCategoryId?.let { categoryById[it]?.titleFa }
+                        ?: note.linkedCategoryTitleSnapshot
+                    val linkedCmdTitle = note.linkedCommandId?.let { commandById[it]?.titleFa }
+                        ?: note.linkedCommandTitleSnapshot
+                    val searchable = buildString {
+                        append(note.title).append(' ')
+                        append(note.content).append(' ')
+                        append(note.tag).append(' ')
+                        append(linkedCatTitle).append(' ')
+                        append(linkedCmdTitle)
+                    }
+                    tokens.all { token -> searchable.contains(token, ignoreCase = true) }
+                }
+
+                matchesTag && matchesPinned && matchesLinked && matchesQuery
+            }
+        }
+
     val searchResults: List<CommandItemEntity>
         get() {
             val rawQuery = searchQuery.trim()
@@ -117,12 +175,60 @@ data class MainUiState(
         get() = allCommands.filter { it.isCustom }
 }
 
+enum class IpToolTab(val labelFa: String) {
+    PING("Ping"),
+    DNS("DNS"),
+    TRACEROUTE("Traceroute"),
+    CALCULATOR("محاسبه IP")
+}
+
+data class IpToolsUiState(
+    val selectedTool: IpToolTab = IpToolTab.PING,
+    val deviceIpInfo: DeviceIpInfo = DeviceIpInfo(),
+    // Ping
+    val pingHost: String = "8.8.8.8",
+    val pingCount: String = "4",
+    val pingTimeoutSec: String = "2",
+    val pingRunning: Boolean = false,
+    val pingLines: List<PingLogLine> = emptyList(),
+    val pingSummary: PingSummary? = null,
+    val pingError: String? = null,
+    val pingStoppedManually: Boolean = false,
+    // DNS Lookup
+    val dnsQuery: String = "google.com",
+    val dnsRecordType: DnsRecordType = DnsRecordType.A,
+    val dnsRunning: Boolean = false,
+    val dnsResult: DnsLookupResult? = null,
+    val dnsError: String? = null,
+    // Traceroute
+    val tracerouteTarget: String = "1.1.1.1",
+    val tracerouteMaxHops: String = "20",
+    val tracerouteRunning: Boolean = false,
+    val tracerouteResolvedIp: String? = null,
+    val tracerouteHops: List<TracerouteHop> = emptyList(),
+    val tracerouteStatusNote: String? = null,
+    val tracerouteError: String? = null,
+    // IP Calculator
+    val calcIpOrCidr: String = "192.168.1.10/24",
+    val calcMaskInput: String = "",
+    val calcResult: SubnetCalculationResult? = null,
+    val calcError: String? = null
+)
+
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val repository: CommandRepository
 
     private val searchQuery = MutableStateFlow("")
     private val selectedFilter = MutableStateFlow(HomeFilter.ALL_CATEGORIES)
+    private val noteSearchQuery = MutableStateFlow("")
+    private val selectedNoteTagFilter = MutableStateFlow("")
+    private val selectedNotePinnedOnly = MutableStateFlow(false)
+    private val selectedNoteLinkedOnly = MutableStateFlow(false)
+    private val highlightedCommandId = MutableStateFlow<String?>(null)
     private val _isSeeded = MutableStateFlow(false)
+
+    private val _ipToolsState = MutableStateFlow(IpToolsUiState())
+    val ipToolsState: StateFlow<IpToolsUiState> = _ipToolsState.asStateFlow()
 
     private val _updateUiState = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
     val updateUiState: StateFlow<UpdateUiState> = _updateUiState.asStateFlow()
@@ -136,6 +242,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var launchCheckAttempted = false
     private var launchUpdateDismissed = false
     private var autoPushJob: Job? = null
+    private var deviceIpJob: Job? = null
+    private var pingJob: Job? = null
+    private var dnsJob: Job? = null
+    private var tracerouteJob: Job? = null
 
     init {
         val db = AppDatabase.getInstance(application)
@@ -176,9 +286,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         repository.categoriesFlow,
         repository.commandsFlow,
         repository.attachmentsFlow,
+        repository.notesFlow,
         repository.settingsFlow,
         searchQuery,
         selectedFilter,
+        noteSearchQuery,
+        selectedNoteTagFilter,
+        selectedNotePinnedOnly,
+        selectedNoteLinkedOnly,
+        highlightedCommandId,
         _isSeeded
     ) { values ->
         @Suppress("UNCHECKED_CAST")
@@ -187,10 +303,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val cmds = values[1] as List<CommandItemEntity>
         @Suppress("UNCHECKED_CAST")
         val attachments = values[2] as List<AttachmentEntity>
-        val settings = values[3] as AppSettings
-        val query = values[4] as String
-        val filter = values[5] as HomeFilter
-        val seeded = values[6] as Boolean
+        @Suppress("UNCHECKED_CAST")
+        val notes = values[3] as List<NoteEntity>
+        val settings = values[4] as AppSettings
+        val query = values[5] as String
+        val filter = values[6] as HomeFilter
+        val noteQuery = values[7] as String
+        val noteTag = values[8] as String
+        val notePinnedOnly = values[9] as Boolean
+        val noteLinkedOnly = values[10] as Boolean
+        val highlightedCmd = values[11] as String?
+        val seeded = values[12] as Boolean
 
         val countByCategory = cmds.groupingBy { it.categoryId }.eachCount()
         val catsWithCount = cats.map { cat ->
@@ -206,8 +329,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             allCategoriesRaw = cats,
             allCommands = cmds,
             allAttachments = attachments,
+            allNotes = notes,
             searchQuery = query,
             selectedFilter = filter,
+            noteSearchQuery = noteQuery,
+            selectedNoteTagFilter = noteTag,
+            selectedNotePinnedOnly = notePinnedOnly,
+            selectedNoteLinkedOnly = noteLinkedOnly,
+            highlightedCommandId = highlightedCmd,
             settings = settings,
             hasPreSyncSnapshot = repository.hasPreSyncSnapshot() || settings.lastSnapshotAt > 0L
         )
@@ -223,6 +352,73 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun selectFilter(filter: HomeFilter) {
         selectedFilter.value = filter
+    }
+
+    fun updateNoteSearchQuery(query: String) {
+        noteSearchQuery.value = query
+    }
+
+    fun selectNoteTagFilter(tag: String) {
+        selectedNoteTagFilter.value = if (selectedNoteTagFilter.value.equals(tag, ignoreCase = true)) "" else tag
+    }
+
+    fun toggleNotePinnedFilter() {
+        selectedNotePinnedOnly.value = !selectedNotePinnedOnly.value
+    }
+
+    fun toggleNoteLinkedFilter() {
+        selectedNoteLinkedOnly.value = !selectedNoteLinkedOnly.value
+    }
+
+    fun clearNoteFilters() {
+        noteSearchQuery.value = ""
+        selectedNoteTagFilter.value = ""
+        selectedNotePinnedOnly.value = false
+        selectedNoteLinkedOnly.value = false
+    }
+
+    fun setHighlightedCommand(commandId: String?) {
+        highlightedCommandId.value = commandId
+    }
+
+    fun saveNote(
+        existingId: String?,
+        title: String,
+        content: String,
+        tag: String,
+        linkedCategoryId: String?,
+        linkedCategoryTitleSnapshot: String,
+        linkedCommandId: String?,
+        linkedCommandTitleSnapshot: String,
+        isPinned: Boolean,
+        onDone: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.saveNote(
+                existingId = existingId,
+                title = title,
+                content = content,
+                tag = tag,
+                linkedCategoryId = linkedCategoryId,
+                linkedCategoryTitleSnapshot = linkedCategoryTitleSnapshot,
+                linkedCommandId = linkedCommandId,
+                linkedCommandTitleSnapshot = linkedCommandTitleSnapshot,
+                isPinned = isPinned
+            )
+            onDone()
+        }
+    }
+
+    fun toggleNotePinned(note: NoteEntity) {
+        viewModelScope.launch {
+            repository.toggleNotePinned(note.id, note.isPinned)
+        }
+    }
+
+    fun deleteNote(noteId: String) {
+        viewModelScope.launch {
+            repository.deleteNote(noteId)
+        }
     }
 
     fun toggleFavorite(command: CommandItemEntity) {
@@ -574,4 +770,312 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun getSampleManifestTemplate(): String = repository.buildSampleManifestTemplate()
+
+    // region IP Tools
+    fun selectIpToolTab(tab: IpToolTab) {
+        _ipToolsState.update { it.copy(selectedTool = tab) }
+    }
+
+    fun loadDeviceIpIfNeeded() {
+        val current = _ipToolsState.value.deviceIpInfo
+        if (current.lastUpdatedAt == 0L && !current.isLoading) {
+            refreshDeviceIpInfo()
+        }
+    }
+
+    fun refreshDeviceIpInfo() {
+        deviceIpJob?.cancel()
+        deviceIpJob = viewModelScope.launch {
+            _ipToolsState.update {
+                it.copy(deviceIpInfo = it.deviceIpInfo.copy(isLoading = true, statusNote = null))
+            }
+            val info = runCatching {
+                IpToolsEngine.fetchDeviceIpInfo(getApplication())
+            }.getOrElse { err ->
+                DeviceIpInfo(
+                    isLoading = false,
+                    isOnline = false,
+                    transportLabel = "خطا در بررسی شبکه",
+                    publicIpError = err.localizedMessage ?: "بررسی وضعیت شبکه ناموفق بود",
+                    lastUpdatedAt = System.currentTimeMillis()
+                )
+            }
+            _ipToolsState.update { it.copy(deviceIpInfo = info) }
+        }
+    }
+
+    fun updatePingHost(value: String) {
+        _ipToolsState.update { it.copy(pingHost = value, pingError = null) }
+    }
+
+    fun updatePingCount(value: String) {
+        if (value.all { it.isDigit() } && value.length <= 2) {
+            _ipToolsState.update { it.copy(pingCount = value, pingError = null) }
+        }
+    }
+
+    fun updatePingTimeoutSec(value: String) {
+        if (value.all { it.isDigit() } && value.length <= 2) {
+            _ipToolsState.update { it.copy(pingTimeoutSec = value, pingError = null) }
+        }
+    }
+
+    fun startPing() {
+        val state = _ipToolsState.value
+        val host = state.pingHost.trim()
+        if (!IpToolsEngine.isValidHostOrIp(host)) {
+            _ipToolsState.update {
+                it.copy(pingError = "آدرس Host یا IP معتبر وارد کنید (مثلاً 8.8.8.8 یا google.com).")
+            }
+            return
+        }
+        val count = state.pingCount.toIntOrNull()
+        if (count == null || count !in 1..20) {
+            _ipToolsState.update { it.copy(pingError = "تعداد بسته Ping باید بین 1 تا 20 باشد.") }
+            return
+        }
+        val timeout = state.pingTimeoutSec.toIntOrNull()
+        if (timeout == null || timeout !in 1..15) {
+            _ipToolsState.update { it.copy(pingError = "Timeout باید بین 1 تا 15 ثانیه باشد.") }
+            return
+        }
+
+        pingJob?.cancel()
+        _ipToolsState.update {
+            it.copy(
+                pingRunning = true,
+                pingLines = emptyList(),
+                pingSummary = null,
+                pingError = null,
+                pingStoppedManually = false
+            )
+        }
+        pingJob = viewModelScope.launch {
+            try {
+                val res = IpToolsEngine.runPing(
+                    host = host,
+                    count = count,
+                    timeoutSec = timeout,
+                    onLine = { line ->
+                        _ipToolsState.update { cur ->
+                            cur.copy(pingLines = cur.pingLines + line)
+                        }
+                    }
+                )
+                res.onSuccess { summary ->
+                    _ipToolsState.update { it.copy(pingRunning = false, pingSummary = summary) }
+                }.onFailure { err ->
+                    _ipToolsState.update {
+                        it.copy(
+                            pingRunning = false,
+                            pingError = err.localizedMessage ?: "اجرای Ping ناموفق بود."
+                        )
+                    }
+                }
+            } catch (_: CancellationException) {
+                _ipToolsState.update { it.copy(pingRunning = false) }
+            }
+        }
+    }
+
+    fun stopPing() {
+        pingJob?.cancel()
+        pingJob = null
+        _ipToolsState.update { it.copy(pingRunning = false, pingStoppedManually = true) }
+    }
+
+    fun clearPingResult() {
+        _ipToolsState.update {
+            it.copy(
+                pingLines = emptyList(),
+                pingSummary = null,
+                pingError = null,
+                pingStoppedManually = false
+            )
+        }
+    }
+
+    fun updateDnsQuery(value: String) {
+        _ipToolsState.update { it.copy(dnsQuery = value, dnsError = null) }
+    }
+
+    fun selectDnsRecordType(type: DnsRecordType) {
+        _ipToolsState.update { it.copy(dnsRecordType = type, dnsError = null) }
+    }
+
+    fun startDnsLookup() {
+        val state = _ipToolsState.value
+        val query = state.dnsQuery.trim()
+        if (!IpToolsEngine.isValidHostOrIp(query)) {
+            _ipToolsState.update {
+                it.copy(dnsError = "نام دامنه یا آدرس IP معتبر وارد کنید (مثلاً github.com یا 8.8.8.8).")
+            }
+            return
+        }
+
+        dnsJob?.cancel()
+        _ipToolsState.update {
+            it.copy(dnsRunning = true, dnsResult = null, dnsError = null)
+        }
+        dnsJob = viewModelScope.launch {
+            try {
+                val res = IpToolsEngine.runDnsLookup(query, state.dnsRecordType)
+                res.onSuccess { lookup ->
+                    _ipToolsState.update { it.copy(dnsRunning = false, dnsResult = lookup) }
+                }.onFailure { err ->
+                    _ipToolsState.update {
+                        it.copy(
+                            dnsRunning = false,
+                            dnsError = err.localizedMessage ?: "استعلام DNS ناموفق بود."
+                        )
+                    }
+                }
+            } catch (_: CancellationException) {
+                _ipToolsState.update { it.copy(dnsRunning = false) }
+            }
+        }
+    }
+
+    fun stopDnsLookup() {
+        dnsJob?.cancel()
+        dnsJob = null
+        _ipToolsState.update { it.copy(dnsRunning = false) }
+    }
+
+    fun clearDnsResult() {
+        _ipToolsState.update { it.copy(dnsResult = null, dnsError = null) }
+    }
+
+    fun updateTracerouteTarget(value: String) {
+        _ipToolsState.update { it.copy(tracerouteTarget = value, tracerouteError = null) }
+    }
+
+    fun updateTracerouteMaxHops(value: String) {
+        if (value.all { it.isDigit() } && value.length <= 2) {
+            _ipToolsState.update { it.copy(tracerouteMaxHops = value, tracerouteError = null) }
+        }
+    }
+
+    fun startTraceroute() {
+        val state = _ipToolsState.value
+        val target = state.tracerouteTarget.trim()
+        if (!IpToolsEngine.isValidHostOrIp(target)) {
+            _ipToolsState.update {
+                it.copy(tracerouteError = "آدرس مقصد یا IP معتبر وارد کنید (مثلاً 1.1.1.1 یا cloudflare.com).")
+            }
+            return
+        }
+        val maxHops = state.tracerouteMaxHops.toIntOrNull()
+        if (maxHops == null || maxHops !in 1..30) {
+            _ipToolsState.update {
+                it.copy(tracerouteError = "حداکثر Hop باید عددی بین 1 تا 30 باشد.")
+            }
+            return
+        }
+
+        tracerouteJob?.cancel()
+        _ipToolsState.update {
+            it.copy(
+                tracerouteRunning = true,
+                tracerouteResolvedIp = null,
+                tracerouteHops = emptyList(),
+                tracerouteStatusNote = null,
+                tracerouteError = null
+            )
+        }
+
+        tracerouteJob = viewModelScope.launch {
+            try {
+                val res = IpToolsEngine.runTraceroute(
+                    target = target,
+                    maxHops = maxHops,
+                    onResolvedTarget = { ip ->
+                        _ipToolsState.update { it.copy(tracerouteResolvedIp = ip) }
+                    },
+                    onHop = { hop ->
+                        _ipToolsState.update { cur ->
+                            cur.copy(tracerouteHops = cur.tracerouteHops + hop)
+                        }
+                    }
+                )
+                res.onSuccess { hops ->
+                    val reached = hops.any { it.isDestinationReached }
+                    _ipToolsState.update {
+                        it.copy(
+                            tracerouteRunning = false,
+                            tracerouteStatusNote = if (reached) {
+                                "مسیر با موفقیت در ${hops.size} گام به مقصد رسید."
+                            } else {
+                                "بررسی تا حداکثر $maxHops گام انجام شد."
+                            }
+                        )
+                    }
+                }.onFailure { err ->
+                    _ipToolsState.update {
+                        it.copy(
+                            tracerouteRunning = false,
+                            tracerouteError = err.localizedMessage ?: "خطا در اجرای Traceroute"
+                        )
+                    }
+                }
+            } catch (_: CancellationException) {
+                _ipToolsState.update {
+                    it.copy(
+                        tracerouteRunning = false,
+                        tracerouteStatusNote = "Traceroute توسط کاربر متوقف شد."
+                    )
+                }
+            }
+        }
+    }
+
+    fun stopTraceroute() {
+        tracerouteJob?.cancel()
+        tracerouteJob = null
+        _ipToolsState.update {
+            it.copy(
+                tracerouteRunning = false,
+                tracerouteStatusNote = "Traceroute توسط کاربر متوقف شد."
+            )
+        }
+    }
+
+    fun clearTracerouteResult() {
+        _ipToolsState.update {
+            it.copy(
+                tracerouteResolvedIp = null,
+                tracerouteHops = emptyList(),
+                tracerouteStatusNote = null,
+                tracerouteError = null
+            )
+        }
+    }
+
+    fun updateCalcIpOrCidr(value: String) {
+        _ipToolsState.update { it.copy(calcIpOrCidr = value, calcError = null) }
+    }
+
+    fun updateCalcMaskInput(value: String) {
+        _ipToolsState.update { it.copy(calcMaskInput = value, calcError = null) }
+    }
+
+    fun calculateSubnet() {
+        val state = _ipToolsState.value
+        val res = IpToolsEngine.calculateSubnet(state.calcIpOrCidr, state.calcMaskInput)
+        res.onSuccess { calc ->
+            _ipToolsState.update { it.copy(calcResult = calc, calcError = null) }
+        }.onFailure { err ->
+            _ipToolsState.update {
+                it.copy(
+                    calcResult = null,
+                    calcError = err.localizedMessage ?: "ورودی IP یا Subnet Mask نامعتبر است."
+                )
+            }
+        }
+    }
+
+    fun clearCalcResult() {
+        _ipToolsState.update { it.copy(calcResult = null, calcError = null) }
+    }
+    // endregion
 }

@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StickyNote2
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
@@ -92,6 +93,8 @@ fun CommandCard(
     onViewAttachment: (AttachmentEntity) -> Unit = {},
     onDeleteAttachment: ((AttachmentEntity) -> Unit)? = null,
     onDelete: ((CommandItemEntity) -> Unit)? = null,
+    onAddNote: ((CommandItemEntity) -> Unit)? = null,
+    isHighlighted: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val cloudTokens = LocalCloudTokens.current
@@ -102,7 +105,8 @@ fun CommandCard(
             .fillMaxWidth()
             .testTag("command_card_${item.id}"),
         cornerRadius = 26.dp,
-        elevation = 8.dp
+        elevation = if (isHighlighted) 14.dp else 8.dp,
+        accentBorderColor = if (isHighlighted) cloudTokens.navNotesAccent.copy(alpha = 0.8f) else null
     ) {
         Column(
             modifier = Modifier
@@ -133,6 +137,21 @@ fun CommandCard(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (onAddNote != null) {
+                        IconButton(
+                            onClick = { onAddNote(item) },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("add_note_cmd_${item.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.StickyNote2,
+                                contentDescription = "یادداشت برای این دستور",
+                                tint = cloudTokens.navNotesAccent
+                            )
+                        }
+                    }
+
                     IconButton(
                         onClick = { onAttachMedia(item) },
                         modifier = Modifier

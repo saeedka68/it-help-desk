@@ -59,6 +59,7 @@ fun FavoritesAndRecentScreen(
     onUploadGeneralFile: () -> Unit = {},
     onViewAttachment: (AttachmentEntity) -> Unit = {},
     onDeleteAttachment: (AttachmentEntity) -> Unit = {},
+    onAddNoteForCommand: (CommandItemEntity) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var selectedTab by remember { mutableStateOf(QuickAccessTab.FAVORITES) }
@@ -292,7 +293,8 @@ fun FavoritesAndRecentScreen(
                             onAttachMedia = onAttachMedia,
                             onViewAttachment = onViewAttachment,
                             onDeleteAttachment = onDeleteAttachment,
-                            onDelete = onDeleteCommand
+                            onDelete = onDeleteCommand,
+                            onAddNote = onAddNoteForCommand
                         )
                     }
                 }

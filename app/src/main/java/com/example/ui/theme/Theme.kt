@@ -23,7 +23,14 @@ data class CloudThemeTokens(
     val cloudShadow: Color,
     val cloudHighlightRim: Color,
     val adminBadgeBg: Color,
-    val adminBadgeText: Color
+    val adminBadgeText: Color,
+    val navMenuAccent: Color,
+    val navFavoritesAccent: Color,
+    val navNotesAccent: Color,
+    val navIpToolsAccent: Color,
+    val navManageAccent: Color,
+    val notePinBg: Color,
+    val notePinText: Color
 )
 
 val LocalCloudTokens = staticCompositionLocalOf {
@@ -36,7 +43,14 @@ val LocalCloudTokens = staticCompositionLocalOf {
         cloudShadow = CloudShadowLight,
         cloudHighlightRim = CloudHighlightLight,
         adminBadgeBg = AdminBadgeBg,
-        adminBadgeText = AdminBadgeText
+        adminBadgeText = AdminBadgeText,
+        navMenuAccent = NavMenuLight,
+        navFavoritesAccent = NavFavoritesLight,
+        navNotesAccent = NavNotesLight,
+        navIpToolsAccent = NavIpToolsLight,
+        navManageAccent = NavManageLight,
+        notePinBg = NotesPinBgLight,
+        notePinText = NotesPinLight
     )
 }
 
@@ -123,7 +137,14 @@ fun ITCommandsTheme(
             cloudShadow = CloudShadowDark,
             cloudHighlightRim = CloudHighlightDark,
             adminBadgeBg = AdminBadgeBgDark,
-            adminBadgeText = AdminBadgeTextDark
+            adminBadgeText = AdminBadgeTextDark,
+            navMenuAccent = NavMenuDark,
+            navFavoritesAccent = NavFavoritesDark,
+            navNotesAccent = NavNotesDark,
+            navIpToolsAccent = NavIpToolsDark,
+            navManageAccent = NavManageDark,
+            notePinBg = NotesPinBgDark,
+            notePinText = NotesPinDark
         )
     } else {
         CloudThemeTokens(
@@ -135,7 +156,14 @@ fun ITCommandsTheme(
             cloudShadow = CloudShadowLight,
             cloudHighlightRim = CloudHighlightLight,
             adminBadgeBg = AdminBadgeBg,
-            adminBadgeText = AdminBadgeText
+            adminBadgeText = AdminBadgeText,
+            navMenuAccent = NavMenuLight,
+            navFavoritesAccent = NavFavoritesLight,
+            navNotesAccent = NavNotesLight,
+            navIpToolsAccent = NavIpToolsLight,
+            navManageAccent = NavManageLight,
+            notePinBg = NotesPinBgLight,
+            notePinText = NotesPinLight
         )
     }
 

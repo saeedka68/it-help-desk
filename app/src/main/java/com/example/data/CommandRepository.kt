@@ -10,6 +10,7 @@ import com.example.data.local.CatalogSnapshotStorage
 import com.example.data.local.CommandCategoryEntity
 import com.example.data.local.CommandDao
 import com.example.data.local.CommandItemEntity
+import com.example.data.local.NoteEntity
 import com.example.data.local.SavedAttachmentFile
 import com.example.data.local.SeedCatalog
 import com.example.data.local.TokenCrypto
@@ -125,6 +126,7 @@ class CommandRepository(
     val categoriesFlow: Flow<List<CommandCategoryEntity>> = dao.observeCategories()
     val commandsFlow: Flow<List<CommandItemEntity>> = dao.observeAllCommands()
     val attachmentsFlow: Flow<List<AttachmentEntity>> = dao.observeAllAttachments()
+    val notesFlow: Flow<List<NoteEntity>> = dao.observeAllNotes()
     val settingsFlow: Flow<AppSettings> = preferences.settingsFlow
 
     suspend fun ensureSeeded() {
@@ -276,6 +278,54 @@ class CommandRepository(
         withContext(Dispatchers.IO) {
             dao.deleteCustomCategoryWithCommands(categoryId)
             preferences.markLocalChangesPending(true)
+        }
+    }
+
+    suspend fun saveNote(
+        existingId: String?,
+        title: String,
+        content: String,
+        tag: String,
+        linkedCategoryId: String?,
+        linkedCategoryTitleSnapshot: String,
+        linkedCommandId: String?,
+        linkedCommandTitleSnapshot: String,
+        isPinned: Boolean
+    ): String {
+        return withContext(Dispatchers.IO) {
+            val cleanCatId = linkedCategoryId?.trim()?.takeIf { it.isNotEmpty() }
+            val cleanCmdId = linkedCommandId?.trim()?.takeIf { it.isNotEmpty() }
+            val existing = existingId?.let { dao.getNoteById(it) }
+            val entity = NoteEntity(
+                id = existing?.id ?: "note_${UUID.randomUUID().toString().take(8)}",
+                title = title.trim(),
+                content = content.trim(),
+                tag = tag.trim(),
+                linkedCategoryId = cleanCatId,
+                linkedCategoryTitleSnapshot = if (cleanCatId != null) linkedCategoryTitleSnapshot.trim() else "",
+                linkedCommandId = cleanCmdId,
+                linkedCommandTitleSnapshot = if (cleanCmdId != null) linkedCommandTitleSnapshot.trim() else "",
+                isPinned = isPinned,
+                updatedAt = System.currentTimeMillis()
+            )
+            dao.upsertNote(entity)
+            entity.id
+        }
+    }
+
+    suspend fun toggleNotePinned(noteId: String, currentPinned: Boolean) {
+        withContext(Dispatchers.IO) {
+            dao.setNotePinned(
+                noteId = noteId,
+                isPinned = !currentPinned,
+                updatedAt = System.currentTimeMillis()
+            )
+        }
+    }
+
+    suspend fun deleteNote(noteId: String) {
+        withContext(Dispatchers.IO) {
+            dao.deleteNoteById(noteId)
         }
     }
 

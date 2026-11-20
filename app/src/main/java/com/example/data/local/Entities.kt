@@ -56,3 +56,24 @@ data class AttachmentEntity(
         const val GENERAL_LIBRARY_ID = "__general__"
     }
 }
+
+@Entity(
+    tableName = "notes",
+    indices = [
+        Index(value = ["linkedCategoryId"]),
+        Index(value = ["linkedCommandId"]),
+        Index(value = ["isPinned"])
+    ]
+)
+data class NoteEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val content: String,
+    val tag: String = "",
+    val linkedCategoryId: String? = null,
+    val linkedCategoryTitleSnapshot: String = "",
+    val linkedCommandId: String? = null,
+    val linkedCommandTitleSnapshot: String = "",
+    val isPinned: Boolean = false,
+    val updatedAt: Long = System.currentTimeMillis()
+)

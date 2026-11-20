@@ -63,3 +63,24 @@ val AdminBadgeBg = Color(0xFFFFF3E0)
 val AdminBadgeText = Color(0xFFB45309)
 val AdminBadgeBgDark = Color(0xFF3B2608)
 val AdminBadgeTextDark = Color(0xFFFBBF24)
+
+// Navigation Tab & Notes Accent Palette (Light & Dark accessible contrast)
+val NavMenuLight = Color(0xFF1565C0)
+val NavMenuDark = Color(0xFF64B5F6)
+
+val NavFavoritesLight = Color(0xFFD97706)
+val NavFavoritesDark = Color(0xFFFBBF24)
+
+val NavNotesLight = Color(0xFF6D28D9)
+val NavNotesDark = Color(0xFFA78BFA)
+
+val NavManageLight = Color(0xFF0F766E)
+val NavManageDark = Color(0xFF2DD4BF)
+
+val NavIpToolsLight = Color(0xFF4338CA)
+val NavIpToolsDark = Color(0xFF818CF8)
+
+val NotesPinLight = Color(0xFFB45309)
+val NotesPinBgLight = Color(0xFFFEF3C7)
+val NotesPinDark = Color(0xFFFCD34D)
+val NotesPinBgDark = Color(0xFF422006)

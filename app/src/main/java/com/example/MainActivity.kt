@@ -27,19 +27,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.CloudSync
+import androidx.compose.material.icons.outlined.Lan
+import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.outlined.StickyNote2
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material.icons.rounded.StickyNote2
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -75,9 +78,13 @@ import com.example.data.local.AttachmentEntity
 import com.example.data.local.AttachmentStorage
 import com.example.data.local.CommandCategoryEntity
 import com.example.data.local.CommandItemEntity
+import com.example.data.local.NoteEntity
 import com.example.ui.GitHubPushUiState
 import com.example.ui.MainViewModel
 import com.example.ui.components.AddAttachmentChoiceDialog
+import com.example.ui.components.CloudBottomNavigationBar
+import com.example.ui.components.CloudNavDestination
+import com.example.ui.components.CloudNavigationRail
 import com.example.ui.components.ImageViewerDialog
 import com.example.ui.components.SkyCloudBackdrop
 import com.example.ui.components.TextFileViewerDialog
@@ -86,22 +93,21 @@ import com.example.ui.screens.CategoryEditorSheet
 import com.example.ui.screens.CommandEditorSheet
 import com.example.ui.screens.FavoritesAndRecentScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.IpToolsScreen
+import com.example.ui.screens.NoteEditorSheet
+import com.example.ui.screens.NotesScreen
 import com.example.ui.screens.ParameterBuilderSheet
 import com.example.ui.screens.UpdateAndManageScreen
 import com.example.ui.theme.ITCommandsTheme
+import com.example.ui.theme.LocalCloudTokens
 import kotlinx.coroutines.launch
 
 const val ROUTE_MENU = "menu"
 const val ROUTE_FAVORITES = "favorites"
+const val ROUTE_NOTES = "notes"
+const val ROUTE_IP_TOOLS = "ip_tools"
 const val ROUTE_MANAGE = "manage"
 const val ROUTE_CATEGORY_DETAIL = "category_detail/{categoryId}"
-
-private data class TopNavItem(
-    val route: String,
-    val labelFa: String,
-    val icon: ImageVector,
-    val testTag: String
-)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -110,6 +116,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val viewModel: MainViewModel = viewModel()
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val ipToolsState by viewModel.ipToolsState.collectAsStateWithLifecycle()
             val updateState by viewModel.updateUiState.collectAsStateWithLifecycle()
             val gitHubPushState by viewModel.gitHubPushUiState.collectAsStateWithLifecycle()
             val launchUpdatePrompt by viewModel.launchUpdatePrompt.collectAsStateWithLifecycle()
@@ -118,6 +125,7 @@ class MainActivity : ComponentActivity() {
                 ITCommandsApp(
                     viewModel = viewModel,
                     uiState = uiState,
+                    ipToolsState = ipToolsState,
                     updateState = updateState,
                     gitHubPushState = gitHubPushState,
                     launchUpdatePrompt = launchUpdatePrompt
@@ -131,6 +139,7 @@ class MainActivity : ComponentActivity() {
 fun ITCommandsApp(
     viewModel: MainViewModel,
     uiState: com.example.ui.MainUiState,
+    ipToolsState: com.example.ui.IpToolsUiState,
     updateState: com.example.ui.UpdateUiState,
     gitHubPushState: GitHubPushUiState,
     launchUpdatePrompt: OnlineUpdateResult.UpdateAvailable?
@@ -145,14 +154,27 @@ fun ITCommandsApp(
     var editingCommand by remember { mutableStateOf<CommandItemEntity?>(null) }
     var editorInitialCategoryId by remember { mutableStateOf("") }
 
-    var showCategoryEditor by remember { mutableStateOf(false) }
+    val showCategoryEditorState = remember { mutableStateOf(false) }
+    var showCategoryEditor by showCategoryEditorState
     var editingCategory by remember { mutableStateOf<CommandCategoryEntity?>(null) }
+
+    var showNoteEditor by remember { mutableStateOf(false) }
+    var editingNote by remember { mutableStateOf<NoteEntity?>(null) }
+    var noteInitialCategoryId by remember { mutableStateOf<String?>(null) }
+    var noteInitialCommandId by remember { mutableStateOf<String?>(null) }
 
     var parameterTarget by remember { mutableStateOf<Pair<CommandItemEntity, List<String>>?>(null) }
     var deleteCommandTarget by remember { mutableStateOf<CommandItemEntity?>(null) }
     var attachChoiceTarget by remember { mutableStateOf<CommandItemEntity?>(null) }
     var pendingAttachCommandId by remember { mutableStateOf(AttachmentEntity.GENERAL_LIBRARY_ID) }
     var viewingAttachment by remember { mutableStateOf<AttachmentEntity?>(null) }
+
+    fun openNewNote(categoryId: String? = null, commandId: String? = null) {
+        editingNote = null
+        noteInitialCategoryId = categoryId
+        noteInitialCommandId = commandId
+        showNoteEditor = true
+    }
 
     fun showToastMessage(msg: String) {
         scope.launch {
@@ -235,19 +257,60 @@ fun ITCommandsApp(
         showToastMessage("فایل پیوست «${attachment.fileName}» حذف شد")
     }
 
-    val navItems = remember {
+    val cloudTokens = LocalCloudTokens.current
+    val navItems = remember(cloudTokens, uiState.allNotes.size) {
         listOf(
-            TopNavItem(ROUTE_MENU, "منوی دستورات", Icons.Rounded.Cloud, "nav_menu"),
-            TopNavItem(ROUTE_FAVORITES, "علاقه‌مندی‌ها", Icons.Rounded.Star, "nav_favorites"),
-            TopNavItem(ROUTE_MANAGE, "آپدیت و توسعه", Icons.Rounded.CloudSync, "nav_manage")
+            CloudNavDestination(
+                route = ROUTE_MENU,
+                labelFa = "دستورات",
+                selectedIcon = Icons.Rounded.Cloud,
+                unselectedIcon = Icons.Outlined.Cloud,
+                accentColor = cloudTokens.navMenuAccent,
+                testTag = "nav_menu"
+            ),
+            CloudNavDestination(
+                route = ROUTE_FAVORITES,
+                labelFa = "علاقه‌مندی",
+                selectedIcon = Icons.Rounded.Star,
+                unselectedIcon = Icons.Outlined.StarOutline,
+                accentColor = cloudTokens.navFavoritesAccent,
+                testTag = "nav_favorites"
+            ),
+            CloudNavDestination(
+                route = ROUTE_NOTES,
+                labelFa = "یادداشت‌ها",
+                selectedIcon = Icons.Rounded.StickyNote2,
+                unselectedIcon = Icons.Outlined.StickyNote2,
+                accentColor = cloudTokens.navNotesAccent,
+                testTag = "nav_notes",
+                badgeCount = uiState.allNotes.size
+            ),
+            CloudNavDestination(
+                route = ROUTE_IP_TOOLS,
+                labelFa = "IP Tools",
+                selectedIcon = Icons.Rounded.Lan,
+                unselectedIcon = Icons.Outlined.Lan,
+                accentColor = cloudTokens.navIpToolsAccent,
+                testTag = "nav_ip_tools"
+            ),
+            CloudNavDestination(
+                route = ROUTE_MANAGE,
+                labelFa = "تنظیمات",
+                selectedIcon = Icons.Rounded.CloudSync,
+                unselectedIcon = Icons.Outlined.CloudSync,
+                accentColor = cloudTokens.navManageAccent,
+                testTag = "nav_manage"
+            )
         )
     }
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
-    val showAddFab = currentRoute == ROUTE_MENU || currentRoute?.startsWith("category_detail") == true
+    val showAddCommandFab = currentRoute == ROUTE_MENU || currentRoute?.startsWith("category_detail") == true
+    val showAddNoteFab = currentRoute == ROUTE_NOTES
 
     fun navigateTopLevel(route: String) {
+        viewModel.setHighlightedCommand(null)
         navController.navigate(route) {
             popUpTo(navController.graph.findStartDestination().id) {
                 saveState = true
@@ -266,7 +329,7 @@ fun ITCommandsApp(
                 contentWindowInsets = WindowInsets.safeDrawing,
                 snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                 floatingActionButton = {
-                    if (showAddFab) {
+                    if (showAddCommandFab) {
                         ExtendedFloatingActionButton(
                             onClick = {
                                 val currentCatId = navBackStackEntry?.arguments?.getString("categoryId").orEmpty()
@@ -288,26 +351,35 @@ fun ITCommandsApp(
                                 .shadow(10.dp, RoundedCornerShape(50))
                                 .testTag("fab_add_command")
                         )
+                    } else if (showAddNoteFab) {
+                        ExtendedFloatingActionButton(
+                            onClick = { openNewNote() },
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = "افزودن یادداشت جدید"
+                                )
+                            },
+                            text = { Text("یادداشت جدید") },
+                            shape = RoundedCornerShape(50),
+                            containerColor = cloudTokens.navNotesAccent,
+                            contentColor = Color.White,
+                            modifier = Modifier
+                                .shadow(10.dp, RoundedCornerShape(50))
+                                .testTag("fab_add_note")
+                        )
                     }
                 },
                 bottomBar = {
                     if (!useRail) {
-                        NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-                            tonalElevation = 8.dp
-                        ) {
-                            navItems.forEach { item ->
-                                val selected = currentRoute == item.route ||
+                        CloudBottomNavigationBar(
+                            items = navItems,
+                            isSelected = { item ->
+                                currentRoute == item.route ||
                                     (item.route == ROUTE_MENU && currentRoute?.startsWith("category_detail") == true)
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = { navigateTopLevel(item.route) },
-                                    icon = { Icon(item.icon, contentDescription = item.labelFa) },
-                                    label = { Text(item.labelFa, style = MaterialTheme.typography.labelSmall) },
-                                    modifier = Modifier.testTag(item.testTag)
-                                )
-                            }
-                        }
+                            },
+                            onSelect = { item -> navigateTopLevel(item.route) }
+                        )
                     }
                 }
             ) { innerPadding ->
@@ -317,22 +389,14 @@ fun ITCommandsApp(
                         .padding(innerPadding)
                 ) {
                     if (useRail) {
-                        NavigationRail(
-                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                            modifier = Modifier.fillMaxHeight()
-                        ) {
-                            navItems.forEach { item ->
-                                val selected = currentRoute == item.route ||
+                        CloudNavigationRail(
+                            items = navItems,
+                            isSelected = { item ->
+                                currentRoute == item.route ||
                                     (item.route == ROUTE_MENU && currentRoute?.startsWith("category_detail") == true)
-                                NavigationRailItem(
-                                    selected = selected,
-                                    onClick = { navigateTopLevel(item.route) },
-                                    icon = { Icon(item.icon, contentDescription = item.labelFa) },
-                                    label = { Text(item.labelFa) },
-                                    modifier = Modifier.testTag(item.testTag)
-                                )
-                            }
-                        }
+                            },
+                            onSelect = { item -> navigateTopLevel(item.route) }
+                        )
                     }
 
                     Box(modifier = Modifier.fillMaxSize()) {
@@ -350,6 +414,7 @@ fun ITCommandsApp(
                                         onSearchQueryChange = viewModel::updateSearchQuery,
                                         onSelectFilter = viewModel::selectFilter,
                                         onCategoryClick = { catId ->
+                                            viewModel.setHighlightedCommand(null)
                                             navController.navigate("category_detail/$catId")
                                         },
                                         onOpenOnlineUpdate = { navigateTopLevel(ROUTE_MANAGE) },
@@ -381,7 +446,10 @@ fun ITCommandsApp(
                                         },
                                         onAttachMedia = { cmd -> attachChoiceTarget = cmd },
                                         onViewAttachment = ::handleViewAttachment,
-                                        onDeleteAttachment = ::handleDeleteAttachment
+                                        onDeleteAttachment = ::handleDeleteAttachment,
+                                        onAddNoteForCommand = { cmd ->
+                                            openNewNote(categoryId = cmd.categoryId, commandId = cmd.id)
+                                        }
                                     )
                                 }
 
@@ -397,7 +465,10 @@ fun ITCommandsApp(
                                         category = category,
                                         commands = commands,
                                         attachmentsByCommandId = uiState.attachmentsByCommandId,
-                                        onBack = { navController.popBackStack() },
+                                        onBack = {
+                                            viewModel.setHighlightedCommand(null)
+                                            navController.popBackStack()
+                                        },
                                         onAddCommandInCategory = { catId ->
                                             editingCommand = null
                                             editorInitialCategoryId = catId
@@ -426,7 +497,14 @@ fun ITCommandsApp(
                                         },
                                         onAttachMedia = { cmd -> attachChoiceTarget = cmd },
                                         onViewAttachment = ::handleViewAttachment,
-                                        onDeleteAttachment = ::handleDeleteAttachment
+                                        onDeleteAttachment = ::handleDeleteAttachment,
+                                        highlightedCommandId = uiState.highlightedCommandId,
+                                        onAddNoteForCommand = { cmd ->
+                                            openNewNote(categoryId = cmd.categoryId, commandId = cmd.id)
+                                        },
+                                        onAddNoteForCategory = { cat ->
+                                            openNewNote(categoryId = cat.id, commandId = null)
+                                        }
                                     )
                                 }
 
@@ -462,7 +540,74 @@ fun ITCommandsApp(
                                             filePickerLauncher.launch(arrayOf("*/*"))
                                         },
                                         onViewAttachment = ::handleViewAttachment,
-                                        onDeleteAttachment = ::handleDeleteAttachment
+                                        onDeleteAttachment = ::handleDeleteAttachment,
+                                        onAddNoteForCommand = { cmd ->
+                                            openNewNote(categoryId = cmd.categoryId, commandId = cmd.id)
+                                        }
+                                    )
+                                }
+
+                                composable(ROUTE_NOTES) {
+                                    NotesScreen(
+                                        uiState = uiState,
+                                        onSearchQueryChange = viewModel::updateNoteSearchQuery,
+                                        onSelectTagFilter = viewModel::selectNoteTagFilter,
+                                        onTogglePinnedFilter = viewModel::toggleNotePinnedFilter,
+                                        onToggleLinkedFilter = viewModel::toggleNoteLinkedFilter,
+                                        onClearFilters = viewModel::clearNoteFilters,
+                                        onAddNote = { openNewNote() },
+                                        onEditNote = { note ->
+                                            editingNote = note
+                                            noteInitialCategoryId = note.linkedCategoryId
+                                            noteInitialCommandId = note.linkedCommandId
+                                            showNoteEditor = true
+                                        },
+                                        onTogglePin = viewModel::toggleNotePinned,
+                                        onCopyNote = { note ->
+                                            copyToClipboard("${note.title}\n${note.content}", "متن یادداشت کپی شد")
+                                        },
+                                        onDeleteNote = { note ->
+                                            viewModel.deleteNote(note.id)
+                                            showToastMessage("یادداشت «${note.title}» حذف شد")
+                                        },
+                                        onOpenLinkedCategory = { catId ->
+                                            viewModel.setHighlightedCommand(null)
+                                            navController.navigate("category_detail/$catId")
+                                        },
+                                        onOpenLinkedCommand = { cmd ->
+                                            viewModel.setHighlightedCommand(cmd.id)
+                                            navController.navigate("category_detail/${cmd.categoryId}")
+                                        }
+                                    )
+                                }
+
+                                composable(ROUTE_IP_TOOLS) {
+                                    IpToolsScreen(
+                                        uiState = ipToolsState,
+                                        onAppear = viewModel::loadDeviceIpIfNeeded,
+                                        onRefreshDeviceIp = viewModel::refreshDeviceIpInfo,
+                                        onSelectTool = viewModel::selectIpToolTab,
+                                        onPingHostChange = viewModel::updatePingHost,
+                                        onPingCountChange = viewModel::updatePingCount,
+                                        onPingTimeoutChange = viewModel::updatePingTimeoutSec,
+                                        onStartPing = viewModel::startPing,
+                                        onStopPing = viewModel::stopPing,
+                                        onClearPing = viewModel::clearPingResult,
+                                        onDnsQueryChange = viewModel::updateDnsQuery,
+                                        onSelectDnsRecordType = viewModel::selectDnsRecordType,
+                                        onStartDns = viewModel::startDnsLookup,
+                                        onStopDns = viewModel::stopDnsLookup,
+                                        onClearDns = viewModel::clearDnsResult,
+                                        onTracerouteTargetChange = viewModel::updateTracerouteTarget,
+                                        onTracerouteMaxHopsChange = viewModel::updateTracerouteMaxHops,
+                                        onStartTraceroute = viewModel::startTraceroute,
+                                        onStopTraceroute = viewModel::stopTraceroute,
+                                        onClearTraceroute = viewModel::clearTracerouteResult,
+                                        onCalcIpOrCidrChange = viewModel::updateCalcIpOrCidr,
+                                        onCalcMaskChange = viewModel::updateCalcMaskInput,
+                                        onCalculateSubnet = viewModel::calculateSubnet,
+                                        onClearCalc = viewModel::clearCalcResult,
+                                        onCopyText = ::copyToClipboard
                                     )
                                 }
 
@@ -622,6 +767,33 @@ fun ITCommandsApp(
                     if (existingId == null) {
                         navController.navigate("category_detail/$newId")
                     }
+                }
+            }
+        )
+    }
+
+    if (showNoteEditor) {
+        NoteEditorSheet(
+            categories = uiState.allCategoriesRaw,
+            commands = uiState.allCommands,
+            editingNote = editingNote,
+            initialLinkedCategoryId = noteInitialCategoryId,
+            initialLinkedCommandId = noteInitialCommandId,
+            onDismiss = { showNoteEditor = false },
+            onSave = { existingId, title, content, tag, linkedCatId, linkedCatSnap, linkedCmdId, linkedCmdSnap, isPinned ->
+                viewModel.saveNote(
+                    existingId = existingId,
+                    title = title,
+                    content = content,
+                    tag = tag,
+                    linkedCategoryId = linkedCatId,
+                    linkedCategoryTitleSnapshot = linkedCatSnap,
+                    linkedCommandId = linkedCmdId,
+                    linkedCommandTitleSnapshot = linkedCmdSnap,
+                    isPinned = isPinned
+                ) {
+                    showNoteEditor = false
+                    showToastMessage(if (existingId == null) "یادداشت جدید ذخیره شد" else "تغییرات یادداشت ذخیره شد")
                 }
             }
         )
