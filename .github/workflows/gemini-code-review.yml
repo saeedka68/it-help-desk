@@ -97,7 +97,7 @@ jobs:
         id: gemini_review
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODEL: gemini-2.5-flash
+          GEMINI_MODEL: gemini-3.8-flash
           COMPILE_EXIT_CODE: ${{ steps.initial_compile.outputs.exit_code || '0' }}
           COMPILE_LOG_PATH: /tmp/gradle_compile.log
           REVIEW_REPORT_PATH: /tmp/gemini_review_report.md
