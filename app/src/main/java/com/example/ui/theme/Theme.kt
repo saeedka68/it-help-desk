@@ -28,6 +28,7 @@ data class CloudThemeTokens(
     val navFavoritesAccent: Color,
     val navNotesAccent: Color,
     val navIpToolsAccent: Color,
+    val navVaultAccent: Color,
     val navManageAccent: Color,
     val notePinBg: Color,
     val notePinText: Color
@@ -48,6 +49,7 @@ val LocalCloudTokens = staticCompositionLocalOf {
         navFavoritesAccent = NavFavoritesLight,
         navNotesAccent = NavNotesLight,
         navIpToolsAccent = NavIpToolsLight,
+        navVaultAccent = NavVaultLight,
         navManageAccent = NavManageLight,
         notePinBg = NotesPinBgLight,
         notePinText = NotesPinLight
@@ -142,6 +144,7 @@ fun ITCommandsTheme(
             navFavoritesAccent = NavFavoritesDark,
             navNotesAccent = NavNotesDark,
             navIpToolsAccent = NavIpToolsDark,
+            navVaultAccent = NavVaultDark,
             navManageAccent = NavManageDark,
             notePinBg = NotesPinBgDark,
             notePinText = NotesPinDark
@@ -161,6 +164,7 @@ fun ITCommandsTheme(
             navFavoritesAccent = NavFavoritesLight,
             navNotesAccent = NavNotesLight,
             navIpToolsAccent = NavIpToolsLight,
+            navVaultAccent = NavVaultLight,
             navManageAccent = NavManageLight,
             notePinBg = NotesPinBgLight,
             notePinText = NotesPinLight

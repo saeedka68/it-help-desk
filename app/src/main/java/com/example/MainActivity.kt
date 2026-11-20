@@ -3,10 +3,11 @@ package com.example
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -30,12 +31,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.Lan
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.StickyNote2
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Lan
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StickyNote2
 import androidx.compose.material3.AlertDialog
@@ -49,6 +52,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,6 +68,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -79,8 +87,13 @@ import com.example.data.local.AttachmentStorage
 import com.example.data.local.CommandCategoryEntity
 import com.example.data.local.CommandItemEntity
 import com.example.data.local.NoteEntity
+import com.example.data.local.VaultEntryEntity
 import com.example.ui.GitHubPushUiState
 import com.example.ui.MainViewModel
+import com.example.ui.VaultAuthAvailability
+import com.example.ui.VaultBiometricHelper
+import com.example.ui.VaultUiState
+import com.example.ui.VaultViewModel
 import com.example.ui.components.AddAttachmentChoiceDialog
 import com.example.ui.components.CloudBottomNavigationBar
 import com.example.ui.components.CloudNavDestination
@@ -91,6 +104,7 @@ import com.example.ui.components.TextFileViewerDialog
 import com.example.ui.screens.CategoryDetailScreen
 import com.example.ui.screens.CategoryEditorSheet
 import com.example.ui.screens.CommandEditorSheet
+import com.example.ui.screens.CsvImportMappingDialog
 import com.example.ui.screens.FavoritesAndRecentScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.IpToolsScreen
@@ -98,6 +112,9 @@ import com.example.ui.screens.NoteEditorSheet
 import com.example.ui.screens.NotesScreen
 import com.example.ui.screens.ParameterBuilderSheet
 import com.example.ui.screens.UpdateAndManageScreen
+import com.example.ui.screens.VaultEntryEditorSheet
+import com.example.ui.screens.VaultGitHubSyncSheet
+import com.example.ui.screens.VaultScreen
 import com.example.ui.theme.ITCommandsTheme
 import com.example.ui.theme.LocalCloudTokens
 import kotlinx.coroutines.launch
@@ -105,17 +122,26 @@ import kotlinx.coroutines.launch
 const val ROUTE_MENU = "menu"
 const val ROUTE_FAVORITES = "favorites"
 const val ROUTE_NOTES = "notes"
+const val ROUTE_VAULT = "vault"
 const val ROUTE_IP_TOOLS = "ip_tools"
 const val ROUTE_MANAGE = "manage"
 const val ROUTE_CATEGORY_DETAIL = "category_detail/{categoryId}"
 
-class MainActivity : ComponentActivity() {
+private tailrec fun Context.findFragmentActivity(): FragmentActivity? = when (this) {
+    is FragmentActivity -> this
+    is ContextWrapper -> baseContext.findFragmentActivity()
+    else -> null
+}
+
+class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
             val viewModel: MainViewModel = viewModel()
+            val vaultViewModel: VaultViewModel = viewModel()
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val vaultUiState by vaultViewModel.uiState.collectAsStateWithLifecycle()
             val ipToolsState by viewModel.ipToolsState.collectAsStateWithLifecycle()
             val updateState by viewModel.updateUiState.collectAsStateWithLifecycle()
             val gitHubPushState by viewModel.gitHubPushUiState.collectAsStateWithLifecycle()
@@ -124,7 +150,9 @@ class MainActivity : ComponentActivity() {
             ITCommandsTheme(themeMode = uiState.settings.themeMode) {
                 ITCommandsApp(
                     viewModel = viewModel,
+                    vaultViewModel = vaultViewModel,
                     uiState = uiState,
+                    vaultUiState = vaultUiState,
                     ipToolsState = ipToolsState,
                     updateState = updateState,
                     gitHubPushState = gitHubPushState,
@@ -138,13 +166,17 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun ITCommandsApp(
     viewModel: MainViewModel,
+    vaultViewModel: VaultViewModel,
     uiState: com.example.ui.MainUiState,
+    vaultUiState: VaultUiState,
     ipToolsState: com.example.ui.IpToolsUiState,
     updateState: com.example.ui.UpdateUiState,
     gitHubPushState: GitHubPushUiState,
     launchUpdatePrompt: OnlineUpdateResult.UpdateAvailable?
 ) {
     val context = LocalContext.current
+    val activity = remember(context) { context.findFragmentActivity() }
+    val lifecycleOwner = LocalLifecycleOwner.current
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -162,6 +194,11 @@ fun ITCommandsApp(
     var editingNote by remember { mutableStateOf<NoteEntity?>(null) }
     var noteInitialCategoryId by remember { mutableStateOf<String?>(null) }
     var noteInitialCommandId by remember { mutableStateOf<String?>(null) }
+
+    var showVaultEditor by remember { mutableStateOf(false) }
+    var editingVaultEntry by remember { mutableStateOf<VaultEntryEntity?>(null) }
+    var editingVaultPlainPassword by remember { mutableStateOf("") }
+    var showVaultSyncSheet by remember { mutableStateOf(false) }
 
     var parameterTarget by remember { mutableStateOf<Pair<CommandItemEntity, List<String>>?>(null) }
     var deleteCommandTarget by remember { mutableStateOf<CommandItemEntity?>(null) }
@@ -242,6 +279,17 @@ fun ITCommandsApp(
         }
     }
 
+    val csvVaultPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        vaultViewModel.awaitingExternalPicker = false
+        if (uri != null) {
+            vaultViewModel.parseCsvFromUri(uri) { err ->
+                showToastMessage(err)
+            }
+        }
+    }
+
     fun handleViewAttachment(attachment: AttachmentEntity) {
         if (attachment.isImage || AttachmentStorage.isTextPreviewable(attachment.fileName, attachment.mimeType)) {
             viewingAttachment = attachment
@@ -286,6 +334,14 @@ fun ITCommandsApp(
                 badgeCount = uiState.allNotes.size
             ),
             CloudNavDestination(
+                route = ROUTE_VAULT,
+                labelFa = "خزانه",
+                selectedIcon = Icons.Rounded.Lock,
+                unselectedIcon = Icons.Outlined.Lock,
+                accentColor = cloudTokens.navVaultAccent,
+                testTag = "nav_vault"
+            ),
+            CloudNavDestination(
                 route = ROUTE_IP_TOOLS,
                 labelFa = "IP Tools",
                 selectedIcon = Icons.Rounded.Lan,
@@ -308,6 +364,64 @@ fun ITCommandsApp(
     val currentRoute = navBackStackEntry?.destination?.route
     val showAddCommandFab = currentRoute == ROUTE_MENU || currentRoute?.startsWith("category_detail") == true
     val showAddNoteFab = currentRoute == ROUTE_NOTES
+    val showAddVaultFab = currentRoute == ROUTE_VAULT && vaultUiState.isUnlocked
+
+    // Enable FLAG_SECURE only while Credential Vault tab is displayed to block screenshots & Recent Apps preview.
+    DisposableEffect(currentRoute, activity) {
+        val window = activity?.window
+        if (currentRoute == ROUTE_VAULT) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        onDispose {
+            if (currentRoute == ROUTE_VAULT) {
+                window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
+    }
+
+    // Re-lock Credential Vault when app moves to background (except during CSV SAF picker).
+    DisposableEffect(lifecycleOwner, activity) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP &&
+                activity?.isChangingConfigurations != true &&
+                !vaultViewModel.awaitingExternalPicker
+            ) {
+                vaultViewModel.lockVault()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    fun triggerVaultUnlock() {
+        val hostActivity = activity
+        if (hostActivity == null) {
+            vaultViewModel.onAuthError("امکان دسترسی به Activity برای احراز هویت وجود ندارد.", false)
+            return
+        }
+        when (val avail = VaultBiometricHelper.checkAvailability(hostActivity)) {
+            VaultAuthAvailability.Ready -> {
+                VaultBiometricHelper.authenticate(
+                    activity = hostActivity,
+                    onSuccess = { vaultViewModel.onUnlockSucceeded() },
+                    onError = { msg, needsSetup -> vaultViewModel.onAuthError(msg, needsSetup) }
+                )
+            }
+            VaultAuthAvailability.NeedsDeviceSecuritySetup -> {
+                vaultViewModel.onAuthError(
+                    "روی این دستگاه قفل صفحه یا اثر انگشت تنظیم نشده است. ابتدا در تنظیمات دستگاه قفل صفحه بسازید.",
+                    true
+                )
+            }
+            is VaultAuthAvailability.Unavailable -> {
+                vaultViewModel.onAuthError(avail.reasonFa, false)
+            }
+        }
+    }
 
     fun navigateTopLevel(route: String) {
         viewModel.setHighlightedCommand(null)
@@ -367,6 +481,27 @@ fun ITCommandsApp(
                             modifier = Modifier
                                 .shadow(10.dp, RoundedCornerShape(50))
                                 .testTag("fab_add_note")
+                        )
+                    } else if (showAddVaultFab) {
+                        ExtendedFloatingActionButton(
+                            onClick = {
+                                editingVaultEntry = null
+                                editingVaultPlainPassword = ""
+                                showVaultEditor = true
+                            },
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = "افزودن حساب به خزانه"
+                                )
+                            },
+                            text = { Text("حساب جدید") },
+                            shape = RoundedCornerShape(50),
+                            containerColor = cloudTokens.navVaultAccent,
+                            contentColor = Color.White,
+                            modifier = Modifier
+                                .shadow(10.dp, RoundedCornerShape(50))
+                                .testTag("fab_add_vault")
                         )
                     }
                 },
@@ -581,6 +716,74 @@ fun ITCommandsApp(
                                     )
                                 }
 
+                                composable(ROUTE_VAULT) {
+                                    VaultScreen(
+                                        uiState = vaultUiState,
+                                        onRequestUnlock = { triggerVaultUnlock() },
+                                        onOpenDeviceSecuritySettings = {
+                                            VaultBiometricHelper.openDeviceSecuritySettings(context)
+                                        },
+                                        onLockNow = {
+                                            vaultViewModel.lockVault()
+                                            showToastMessage("خزانه حساب‌ها قفل شد.")
+                                        },
+                                        onSearchQueryChange = vaultViewModel::updateSearchQuery,
+                                        onSelectCategory = vaultViewModel::selectCategory,
+                                        onAddEntry = {
+                                            editingVaultEntry = null
+                                            editingVaultPlainPassword = ""
+                                            showVaultEditor = true
+                                        },
+                                        onEditEntry = { entry ->
+                                            vaultViewModel.decryptForEdit(entry) { res ->
+                                                res.onSuccess { plain ->
+                                                    editingVaultEntry = entry
+                                                    editingVaultPlainPassword = plain
+                                                    showVaultEditor = true
+                                                }.onFailure { err ->
+                                                    showToastMessage(
+                                                        err.localizedMessage ?: "خطا در رمزگشایی رمز حساب."
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        onDeleteEntry = { entry ->
+                                            vaultViewModel.deleteVaultEntry(entry.id)
+                                            showToastMessage("حساب «${entry.title}» حذف شد.")
+                                        },
+                                        onToggleRevealPassword = { entry ->
+                                            vaultViewModel.togglePasswordReveal(entry) { err ->
+                                                showToastMessage(err)
+                                            }
+                                        },
+                                        onCopyUsername = { entry ->
+                                            vaultViewModel.copyUsername(entry) { msg -> showToastMessage(msg) }
+                                        },
+                                        onCopyPassword = { entry ->
+                                            vaultViewModel.copyPasswordWithAutoClear(entry) { err ->
+                                                showToastMessage(err)
+                                            }
+                                        },
+                                        onClearClipboardNow = {
+                                            vaultViewModel.clearSensitiveClipboardNow()
+                                            showToastMessage("کلیپ‌بورد پاک‌سازی شد.")
+                                        },
+                                        onImportCsvClick = {
+                                            vaultViewModel.awaitingExternalPicker = true
+                                            csvVaultPickerLauncher.launch(
+                                                arrayOf(
+                                                    "text/csv",
+                                                    "text/comma-separated-values",
+                                                    "application/csv",
+                                                    "text/plain",
+                                                    "*/*"
+                                                )
+                                            )
+                                        },
+                                        onOpenVaultSync = { showVaultSyncSheet = true }
+                                    )
+                                }
+
                                 composable(ROUTE_IP_TOOLS) {
                                     IpToolsScreen(
                                         uiState = ipToolsState,
@@ -607,6 +810,14 @@ fun ITCommandsApp(
                                         onCalcMaskChange = viewModel::updateCalcMaskInput,
                                         onCalculateSubnet = viewModel::calculateSubnet,
                                         onClearCalc = viewModel::clearCalcResult,
+                                        onWhoisQueryChange = viewModel::updateWhoisQuery,
+                                        onStartWhois = viewModel::startWhoisLookup,
+                                        onStopWhois = viewModel::stopWhoisLookup,
+                                        onClearWhois = viewModel::clearWhoisResult,
+                                        onBlacklistIpChange = viewModel::updateBlacklistIp,
+                                        onStartBlacklist = viewModel::startBlacklistCheck,
+                                        onStopBlacklist = viewModel::stopBlacklistCheck,
+                                        onClearBlacklist = viewModel::clearBlacklistResult,
                                         onCopyText = ::copyToClipboard
                                     )
                                 }
@@ -796,6 +1007,69 @@ fun ITCommandsApp(
                     showToastMessage(if (existingId == null) "یادداشت جدید ذخیره شد" else "تغییرات یادداشت ذخیره شد")
                 }
             }
+        )
+    }
+
+    if (showVaultEditor) {
+        VaultEntryEditorSheet(
+            editingEntry = editingVaultEntry,
+            initialPlainPassword = editingVaultPlainPassword,
+            onDismiss = { showVaultEditor = false },
+            onSave = { existingId, title, category, host, username, plainPassword, notes ->
+                vaultViewModel.saveVaultEntry(
+                    existingId = existingId,
+                    title = title,
+                    category = category,
+                    host = host,
+                    username = username,
+                    plainPassword = plainPassword,
+                    notes = notes
+                ) { res ->
+                    res.onSuccess {
+                        showVaultEditor = false
+                        showToastMessage(
+                            if (existingId == null) "حساب با رمزنگاری Keystore ذخیره شد" else "تغییرات حساب ذخیره شد"
+                        )
+                    }.onFailure { err ->
+                        showToastMessage(err.localizedMessage ?: "خطا در ذخیره حساب خزانه")
+                    }
+                }
+            }
+        )
+    }
+
+    vaultUiState.pendingCsvTable?.let { parsedCsv ->
+        CsvImportMappingDialog(
+            table = parsedCsv,
+            onDismiss = vaultViewModel::dismissCsvImport,
+            onConfirmImport = { mappedRows ->
+                vaultViewModel.importMappedCsvRows(mappedRows) { res ->
+                    res.onSuccess { count ->
+                        showToastMessage("$count حساب با موفقیت رمزنگاری و وارد خزانه شد.")
+                    }.onFailure { err ->
+                        showToastMessage(err.localizedMessage ?: "خطا در ورود ردیف‌های CSV.")
+                    }
+                }
+            }
+        )
+    }
+
+    if (showVaultSyncSheet) {
+        VaultGitHubSyncSheet(
+            settings = vaultUiState.settings,
+            hasVaultSnapshot = vaultUiState.hasVaultSnapshot,
+            syncState = vaultUiState.syncState,
+            onDismiss = { showVaultSyncSheet = false },
+            onTwoWaySync = vaultViewModel::twoWaySyncWithGitHub,
+            onPull = vaultViewModel::pullFromGitHub,
+            onPush = vaultViewModel::pushToGitHub,
+            onRestoreSnapshot = {
+                vaultViewModel.restoreLastVaultSnapshot { res ->
+                    res.onSuccess { showToastMessage(it) }
+                        .onFailure { showToastMessage(it.localizedMessage ?: "خطا در بازیابی بکاپ") }
+                }
+            },
+            onClearSyncState = vaultViewModel::clearSyncState
         )
     }
 

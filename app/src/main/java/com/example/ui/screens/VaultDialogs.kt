@@ -1,0 +1,863 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.data.local.AppSettings
+import com.example.data.local.CsvVaultParser
+import com.example.data.local.MappedCsvVaultRow
+import com.example.data.local.ParsedCsvTable
+import com.example.data.local.VaultCrypto
+import com.example.data.local.VaultEntryEntity
+import com.example.ui.VaultSyncUiState
+import com.example.ui.components.CloudPillButton
+import com.example.ui.theme.LocalCloudTokens
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private val presetVaultCategories = listOf(
+    "سرورها",
+    "تجهیزات شبکه",
+    "دیتابیس",
+    "اکتیو دایرکتوری",
+    "فایروال / VPN",
+    "پنل وب / ایمیل"
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun VaultEntryEditorSheet(
+    editingEntry: VaultEntryEntity?,
+    initialPlainPassword: String,
+    onDismiss: () -> Unit,
+    onSave: (
+        existingId: String?,
+        title: String,
+        category: String,
+        host: String,
+        username: String,
+        plainPassword: String,
+        notes: String
+    ) -> Unit
+) {
+    val cloudTokens = LocalCloudTokens.current
+    val accent = cloudTokens.navVaultAccent
+
+    val initTitle = remember(editingEntry?.id) { editingEntry?.title.orEmpty() }
+    val initCat = remember(editingEntry?.id) { editingEntry?.category.orEmpty() }
+    val initHost = remember(editingEntry?.id) { editingEntry?.host.orEmpty() }
+    val initUser = remember(editingEntry?.id) { editingEntry?.username.orEmpty() }
+    val initPass = remember(editingEntry?.id, initialPlainPassword) { initialPlainPassword }
+    val initNotes = remember(editingEntry?.id) { editingEntry?.notes.orEmpty() }
+
+    var title by remember(editingEntry?.id) { mutableStateOf(initTitle) }
+    var category by remember(editingEntry?.id) { mutableStateOf(initCat) }
+    var host by remember(editingEntry?.id) { mutableStateOf(initHost) }
+    var username by remember(editingEntry?.id) { mutableStateOf(initUser) }
+    var password by remember(editingEntry?.id, initialPlainPassword) { mutableStateOf(initPass) }
+    var notes by remember(editingEntry?.id) { mutableStateOf(initNotes) }
+    var passwordVisible by remember { mutableStateOf(false) }
+    var validationError by remember { mutableStateOf<String?>(null) }
+    var showDiscardDialog by remember { mutableStateOf(false) }
+
+    val hasUnsavedChanges by remember(editingEntry?.id, initTitle, initCat, initHost, initUser, initPass, initNotes) {
+        derivedStateOf {
+            title != initTitle ||
+                category != initCat ||
+                host != initHost ||
+                username != initUser ||
+                password != initPass ||
+                notes != initNotes
+        }
+    }
+
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { targetValue ->
+            if (targetValue == SheetValue.Hidden && hasUnsavedChanges) {
+                showDiscardDialog = true
+                false
+            } else {
+                true
+            }
+        }
+    )
+
+    fun requestClose() {
+        if (hasUnsavedChanges) showDiscardDialog = true else onDismiss()
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = { requestClose() },
+        sheetState = sheetState,
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !hasUnsavedChanges),
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        BackHandler(enabled = hasUnsavedChanges) {
+            showDiscardDialog = true
+        }
+
+        if (showDiscardDialog) {
+            AlertDialog(
+                onDismissRequest = { showDiscardDialog = false },
+                title = { Text("خروج بدون ذخیره؟") },
+                text = { Text("تغییرات حساب کاربری هنوز ذخیره نشده است. خارج می‌شوید؟") },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showDiscardDialog = false
+                            onDismiss()
+                        }
+                    ) {
+                        Text("خروج بدون ذخیره", color = MaterialTheme.colorScheme.error)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showDiscardDialog = false }) {
+                        Text("ادامه ویرایش")
+                    }
+                }
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp)
+                .navigationBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = if (editingEntry == null) "افزودن حساب جدید" else "ویرایش حساب خزانه",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                IconButton(onClick = { requestClose() }) {
+                    Icon(imageVector = Icons.Rounded.Close, contentDescription = "بستن")
+                }
+            }
+
+            OutlinedTextField(
+                value = title,
+                onValueChange = {
+                    title = it
+                    validationError = null
+                },
+                label = { Text("عنوان حساب / سرویس *") },
+                placeholder = { Text("مثلاً: میکروتیک دفتر مرکزی یا سرور دیتابیس") },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("vault_editor_title")
+            )
+
+            OutlinedTextField(
+                value = category,
+                onValueChange = { category = it },
+                label = { Text("دسته‌بندی (اختیاری)") },
+                placeholder = { Text("مثلاً: سرورها، تجهیزات شبکه...") },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                presetVaultCategories.forEach { preset ->
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = if (category == preset) accent else MaterialTheme.colorScheme.surfaceVariant,
+                        onClick = { category = if (category == preset) "" else preset }
+                    ) {
+                        Text(
+                            text = preset,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (category == preset) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+
+            OutlinedTextField(
+                value = host,
+                onValueChange = { host = it },
+                label = { Text("آدرس سرور / IP / URL") },
+                placeholder = { Text("192.168.10.1 یا https://panel.local") },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                    fontFamily = FontFamily.Monospace,
+                    textDirection = TextDirection.Ltr
+                ),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = username,
+                onValueChange = { username = it },
+                label = { Text("نام کاربری (Username)") },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                    fontFamily = FontFamily.Monospace,
+                    textDirection = TextDirection.Ltr
+                ),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("vault_editor_username")
+            )
+
+            OutlinedTextField(
+                value = password,
+                onValueChange = { password = it },
+                label = { Text("رمز عبور (ذخیره رمزنگاری‌شده با Keystore)") },
+                singleLine = true,
+                visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                    fontFamily = FontFamily.Monospace,
+                    textDirection = TextDirection.Ltr
+                ),
+                trailingIcon = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = {
+                                password = VaultCrypto.generateStrongPassword(16)
+                                passwordVisible = true
+                            },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoFixHigh,
+                                contentDescription = "تولید رمز قوی"
+                            )
+                        }
+                        IconButton(
+                            onClick = { passwordVisible = !passwordVisible },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(
+                                imageVector = if (passwordVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (passwordVisible) "مخفی کردن رمز" else "نمایش رمز"
+                            )
+                        }
+                    }
+                },
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("vault_editor_password")
+            )
+
+            OutlinedTextField(
+                value = notes,
+                onValueChange = { notes = it },
+                label = { Text("توضیحات (اختیاری)") },
+                minLines = 2,
+                maxLines = 4,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            if (!validationError.isNullOrBlank()) {
+                Text(
+                    text = validationError.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+
+            CloudPillButton(
+                text = if (editingEntry == null) "ذخیره در خزانه" else "ثبت تغییرات",
+                icon = Icons.Rounded.Save,
+                containerColor = accent,
+                onClick = {
+                    if (title.trim().isEmpty()) {
+                        validationError = "عنوان حساب نمی‌تواند خالی باشد."
+                        return@CloudPillButton
+                    }
+                    onSave(editingEntry?.id, title, category, host, username, password, notes)
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("vault_editor_save_btn")
+            )
+        }
+    }
+}
+
+@Composable
+fun CsvImportMappingDialog(
+    table: ParsedCsvTable,
+    onDismiss: () -> Unit,
+    onConfirmImport: (List<MappedCsvVaultRow>) -> Unit
+) {
+    val cloudTokens = LocalCloudTokens.current
+    val accent = cloudTokens.navVaultAccent
+
+    var mapping by remember(table) { mutableStateOf(table.suggestedMapping) }
+    val mappedPreview = remember(table, mapping) {
+        CsvVaultParser.applyMapping(table.rows, mapping)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(imageVector = Icons.Rounded.UploadFile, contentDescription = null, tint = accent)
+                Text("تطبیق ستون‌های فایل CSV")
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = accent.copy(alpha = 0.1f)
+                ) {
+                    Text(
+                        text = "${table.rows.size} ردیف و ${table.headers.size} ستون شناسایی شد (جداکننده: «${if (table.detectedDelimiter == '\t') "Tab" else table.detectedDelimiter}»). هر ردیف پس از ورود با Keystore رمزنگاری می‌شود.",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+
+                CsvFieldMapperRow(
+                    fieldLabel = "عنوان / نام سرویس",
+                    headers = table.headers,
+                    selectedCol = mapping.titleCol,
+                    onSelect = { mapping = mapping.copy(titleCol = it) }
+                )
+                CsvFieldMapperRow(
+                    fieldLabel = "دسته‌بندی",
+                    headers = table.headers,
+                    selectedCol = mapping.categoryCol,
+                    onSelect = { mapping = mapping.copy(categoryCol = it) }
+                )
+                CsvFieldMapperRow(
+                    fieldLabel = "آدرس / Host / IP",
+                    headers = table.headers,
+                    selectedCol = mapping.hostCol,
+                    onSelect = { mapping = mapping.copy(hostCol = it) }
+                )
+                CsvFieldMapperRow(
+                    fieldLabel = "نام کاربری",
+                    headers = table.headers,
+                    selectedCol = mapping.usernameCol,
+                    onSelect = { mapping = mapping.copy(usernameCol = it) }
+                )
+                CsvFieldMapperRow(
+                    fieldLabel = "رمز عبور",
+                    headers = table.headers,
+                    selectedCol = mapping.passwordCol,
+                    onSelect = { mapping = mapping.copy(passwordCol = it) }
+                )
+                CsvFieldMapperRow(
+                    fieldLabel = "توضیحات / یادداشت",
+                    headers = table.headers,
+                    selectedCol = mapping.notesCol,
+                    onSelect = { mapping = mapping.copy(notesCol = it) }
+                )
+
+                if (mappedPreview.isNotEmpty()) {
+                    Text(
+                        text = "پیش‌نمایش اولین ردیف:",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    val first = mappedPreview.first()
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text("عنوان: ${first.title}", style = MaterialTheme.typography.bodySmall)
+                            if (first.host.isNotBlank()) Text("آدرس: ${first.host}", style = MaterialTheme.typography.bodySmall)
+                            if (first.username.isNotBlank()) Text("کاربر: ${first.username}", style = MaterialTheme.typography.bodySmall)
+                            Text(
+                                "رمز: ${if (first.password.isNotBlank()) "•••••••• (تنظیم‌شده)" else "خالی"}",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = mappedPreview.isNotEmpty(),
+                onClick = { onConfirmImport(mappedPreview) },
+                modifier = Modifier.testTag("confirm_csv_import_btn")
+            ) {
+                Text("ورود ${mappedPreview.size} حساب")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("انصراف")
+            }
+        }
+    )
+}
+
+@Composable
+private fun CsvFieldMapperRow(
+    fieldLabel: String,
+    headers: List<String>,
+    selectedCol: Int?,
+    onSelect: (Int?) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val selectedLabel = selectedCol?.let { headers.getOrNull(it) } ?: "— انتخاب نشده —"
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = fieldLabel,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier.weight(1f)
+        )
+        Box {
+            OutlinedButton(
+                onClick = { expanded = true },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.width(168.dp)
+            ) {
+                Text(
+                    text = selectedLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false }
+            ) {
+                DropdownMenuItem(
+                    text = { Text("— هیچ‌کدام —") },
+                    onClick = {
+                        expanded = false
+                        onSelect(null)
+                    }
+                )
+                headers.forEachIndexed { idx, header ->
+                    DropdownMenuItem(
+                        text = { Text("${idx + 1}. $header") },
+                        onClick = {
+                            expanded = false
+                            onSelect(idx)
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun VaultGitHubSyncSheet(
+    settings: AppSettings,
+    hasVaultSnapshot: Boolean,
+    syncState: VaultSyncUiState,
+    onDismiss: () -> Unit,
+    onTwoWaySync: (masterPassword: String, filePath: String) -> Unit,
+    onPull: (masterPassword: String, filePath: String) -> Unit,
+    onPush: (masterPassword: String, filePath: String) -> Unit,
+    onRestoreSnapshot: () -> Unit,
+    onClearSyncState: () -> Unit
+) {
+    val cloudTokens = LocalCloudTokens.current
+    val accent = cloudTokens.navVaultAccent
+
+    var filePath by remember(settings.vaultGitHubFilePath) { mutableStateOf(settings.vaultGitHubFilePath) }
+    var masterPassword by remember { mutableStateOf("") }
+    var masterPwdVisible by remember { mutableStateOf(false) }
+    var localError by remember { mutableStateOf<String?>(null) }
+
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isSyncing = syncState is VaultSyncUiState.Syncing
+
+    ModalBottomSheet(
+        onDismissRequest = {
+            if (!isSyncing) {
+                onClearSyncState()
+                onDismiss()
+            }
+        },
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp)
+                .navigationBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "همگام‌سازی رمزنگاری‌شده خزانه",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "مخزن: ${settings.githubRepo} (${settings.githubBranch})",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(
+                    enabled = !isSyncing,
+                    onClick = {
+                        onClearSyncState()
+                        onDismiss()
+                    }
+                ) {
+                    Icon(imageVector = Icons.Rounded.Close, contentDescription = "بستن")
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = accent.copy(alpha = 0.1f),
+                border = BorderStroke(0.8.dp, accent.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "تمام حساب‌ها پیش از ارسال به GitHub با الگوریتم PBKDF2 + AES-256-GCM و «رمز اصلی» شما رمزنگاری می‌شوند و هیچ متن خامی در گیت‌هاب قابل خواندن نخواهد بود. رمز اصلی روی دستگاه ذخیره نمی‌شود.",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+
+            if (!settings.hasGitHubToken) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "توکن دسترسی GitHub (PAT) هنوز در تب «تنظیمات» ثبت نشده است. برای همگام‌سازی ابتدا توکن را در بخش تنظیمات ذخیره کنید.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = filePath,
+                onValueChange = { filePath = it },
+                label = { Text("مسیر فایل رمزنگاری‌شده در مخزن") },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                    fontFamily = FontFamily.Monospace,
+                    textDirection = TextDirection.Ltr
+                ),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            OutlinedTextField(
+                value = masterPassword,
+                onValueChange = {
+                    masterPassword = it
+                    localError = null
+                },
+                label = { Text("رمز اصلی رمزنگاری (Master Password) *") },
+                placeholder = { Text("رمز قوی و یکتا وارد کنید") },
+                singleLine = true,
+                visualTransformation = if (masterPwdVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                    fontFamily = FontFamily.Monospace,
+                    textDirection = TextDirection.Ltr
+                ),
+                trailingIcon = {
+                    IconButton(onClick = { masterPwdVisible = !masterPwdVisible }) {
+                        Icon(
+                            imageVector = if (masterPwdVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                            contentDescription = "نمایش/مخفی کردن رمز اصلی"
+                        )
+                    }
+                },
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("vault_sync_master_pwd_input")
+            )
+
+            // Status / Last sync info
+            if (settings.lastVaultSyncAt > 0L || settings.lastVaultSyncMessage.isNotBlank()) {
+                val formatted = if (settings.lastVaultSyncAt > 0L) {
+                    SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.getDefault()).format(Date(settings.lastVaultSyncAt))
+                } else ""
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        if (formatted.isNotBlank()) {
+                            Text("آخرین وضعیت ($formatted):", style = MaterialTheme.typography.labelSmall)
+                        }
+                        if (settings.lastVaultSyncMessage.isNotBlank()) {
+                            Text(settings.lastVaultSyncMessage, style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (settings.lastVaultGitHubFileSha.isNotBlank()) {
+                            Text(
+                                text = "SHA: ${settings.lastVaultGitHubFileSha.take(12)}...",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (!localError.isNullOrBlank()) {
+                Text(
+                    text = localError.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+
+            when (syncState) {
+                is VaultSyncUiState.Syncing -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(22.dp))
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text("در حال رمزنگاری و ارتباط امن با GitHub...")
+                    }
+                }
+                is VaultSyncUiState.Success -> {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = accent.copy(alpha = 0.14f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = syncState.messageFa,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = accent,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+                is VaultSyncUiState.Conflict -> {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = syncState.messageFa,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+                is VaultSyncUiState.Error -> {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = buildString {
+                                append(syncState.messageFa)
+                                if (syncState.rolledBack) {
+                                    append("\nبکاپ خودکار پیش از همگام‌سازی بازیابی شد.")
+                                }
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+                VaultSyncUiState.Idle -> Unit
+            }
+
+            CloudPillButton(
+                text = "همگام‌سازی دوطرفه (رمزنگاری‌شده)",
+                icon = Icons.Rounded.Sync,
+                containerColor = accent,
+                enabled = !isSyncing && settings.hasGitHubToken,
+                onClick = {
+                    if (masterPassword.length < 4) {
+                        localError = "لطفاً یک رمز اصلی معتبر (حداقل ۴ کاراکتر) وارد کنید."
+                        return@CloudPillButton
+                    }
+                    onTwoWaySync(masterPassword, filePath)
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("vault_two_way_sync_btn")
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    enabled = !isSyncing && settings.hasGitHubToken,
+                    onClick = {
+                        if (masterPassword.isBlank()) {
+                            localError = "رمز اصلی را وارد کنید."
+                            return@OutlinedButton
+                        }
+                        onPull(masterPassword, filePath)
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("دریافت (Pull)")
+                }
+
+                OutlinedButton(
+                    enabled = !isSyncing && settings.hasGitHubToken,
+                    onClick = {
+                        if (masterPassword.length < 4) {
+                            localError = "رمز اصلی (حداقل ۴ کاراکتر) را وارد کنید."
+                            return@OutlinedButton
+                        }
+                        onPush(masterPassword, filePath)
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("ارسال (Push)")
+                }
+            }
+
+            if (hasVaultSnapshot) {
+                TextButton(
+                    enabled = !isSyncing,
+                    onClick = onRestoreSnapshot,
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                ) {
+                    Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("بازیابی آخرین بکاپ خودکار خزانه")
+                }
+            }
+        }
+    }
+}

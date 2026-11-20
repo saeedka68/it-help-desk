@@ -1,0 +1,887 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.data.local.VaultEntryEntity
+import com.example.ui.VaultUiState
+import com.example.ui.components.CloudPillButton
+import com.example.ui.components.CloudSurfaceCard
+import com.example.ui.theme.LocalCloudTokens
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun VaultScreen(
+    uiState: VaultUiState,
+    onRequestUnlock: () -> Unit,
+    onOpenDeviceSecuritySettings: () -> Unit,
+    onLockNow: () -> Unit,
+    onSearchQueryChange: (String) -> Unit,
+    onSelectCategory: (String) -> Unit,
+    onAddEntry: () -> Unit,
+    onEditEntry: (VaultEntryEntity) -> Unit,
+    onDeleteEntry: (VaultEntryEntity) -> Unit,
+    onToggleRevealPassword: (VaultEntryEntity) -> Unit,
+    onCopyUsername: (VaultEntryEntity) -> Unit,
+    onCopyPassword: (VaultEntryEntity) -> Unit,
+    onClearClipboardNow: () -> Unit,
+    onImportCsvClick: () -> Unit,
+    onOpenVaultSync: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val cloudTokens = LocalCloudTokens.current
+    val accent = cloudTokens.navVaultAccent
+
+    LaunchedEffect(uiState.isUnlocked) {
+        if (!uiState.isUnlocked && uiState.authErrorMessage == null) {
+            onRequestUnlock()
+        }
+    }
+
+    if (!uiState.isUnlocked) {
+        VaultLockedGate(
+            authErrorMessage = uiState.authErrorMessage,
+            needsDeviceLockSetup = uiState.needsDeviceLockSetup,
+            entriesCount = uiState.entries.size,
+            accent = accent,
+            onRequestUnlock = onRequestUnlock,
+            onOpenDeviceSecuritySettings = onOpenDeviceSecuritySettings,
+            modifier = modifier
+        )
+        return
+    }
+
+    var deleteTarget by remember { mutableStateOf<VaultEntryEntity?>(null) }
+
+    deleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("حذف حساب از خزانه") },
+            text = { Text("آیا می‌خواهید اطلاعات ورود «${target.title}» را برای همیشه حذف کنید؟") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        deleteTarget = null
+                        onDeleteEntry(target)
+                    },
+                    modifier = Modifier.testTag("confirm_delete_vault_btn")
+                ) {
+                    Text("حذف", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) {
+                    Text("انصراف")
+                }
+            }
+        )
+    }
+
+    val displayed = uiState.filteredEntries
+
+    Column(modifier = modifier.fillMaxSize()) {
+        // Vault Security Header Card
+        CloudSurfaceCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            cornerRadius = 26.dp,
+            elevation = 10.dp,
+            accentBorderColor = accent.copy(alpha = 0.4f)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(46.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(accent.copy(alpha = 0.24f), accent.copy(alpha = 0.08f))
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Security,
+                                contentDescription = "خزانه حساب‌ها",
+                                tint = accent,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = "خزانه حساب‌ها",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "${uiState.entries.size} حساب • رمزنگاری Keystore + ضد اسکرین‌شات",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = accent.copy(alpha = 0.14f),
+                        border = BorderStroke(0.8.dp, accent.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(onClick = onLockNow)
+                            .testTag("vault_lock_now_btn")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = "قفل کردن خزانه",
+                                tint = accent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "قفل",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = accent
+                            )
+                        }
+                    }
+                }
+
+                // Quick actions row: CSV Import & Encrypted GitHub Sync
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onImportCsvClick,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, accent.copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("vault_import_csv_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.UploadFile,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "ورود از فایل CSV",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = onOpenVaultSync,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("vault_github_sync_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CloudSync,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (uiState.settings.hasPendingVaultChanges) {
+                                "سینک رمزنگاری‌شده •"
+                            } else {
+                                "سینک گیت‌هاب"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
+        // Clipboard 30s Auto-Clear Countdown Banner
+        AnimatedVisibility(visible = uiState.clipboardClearRemainingSec > 0) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.tertiaryContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Timer,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "رمز «${uiState.clipboardCopiedTitle}» کپی شد • پاک‌سازی خودکار کلیپ‌بورد تا ${uiState.clipboardClearRemainingSec} ثانیه",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
+                    }
+                    TextButton(
+                        onClick = onClearClipboardNow,
+                        modifier = Modifier.testTag("vault_clear_clipboard_now_btn")
+                    ) {
+                        Text("پاک‌کردن فوری")
+                    }
+                }
+            }
+        }
+
+        // Instant Search Field
+        OutlinedTextField(
+            value = uiState.searchQuery,
+            onValueChange = onSearchQueryChange,
+            placeholder = {
+                Text(
+                    "جستجو در عنوان، IP/آدرس، نام کاربری یا دسته...",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            leadingIcon = {
+                Icon(imageVector = Icons.Rounded.Search, contentDescription = null)
+            },
+            trailingIcon = {
+                if (uiState.searchQuery.isNotEmpty()) {
+                    IconButton(onClick = { onSearchQueryChange("") }) {
+                        Icon(imageVector = Icons.Rounded.Clear, contentDescription = "پاک کردن جستجو")
+                    }
+                }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(22.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = cloudTokens.cloudSurface,
+                unfocusedContainerColor = cloudTokens.cloudSurface.copy(alpha = 0.9f),
+                focusedBorderColor = accent,
+                unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp)
+                .testTag("vault_search_input")
+        )
+
+        // Category Filter Chips
+        if (uiState.availableCategories.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                VaultFilterChip(
+                    label = "همه (${uiState.entries.size})",
+                    selected = uiState.selectedCategory.isBlank(),
+                    accent = accent,
+                    onClick = { if (uiState.selectedCategory.isNotBlank()) onSelectCategory(uiState.selectedCategory) }
+                )
+                uiState.availableCategories.forEach { cat ->
+                    VaultFilterChip(
+                        label = cat,
+                        selected = uiState.selectedCategory.equals(cat, ignoreCase = true),
+                        accent = accent,
+                        onClick = { onSelectCategory(cat) }
+                    )
+                }
+            }
+        }
+
+        // Entries List / Empty State
+        if (displayed.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                CloudSurfaceCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 26.dp,
+                    elevation = 8.dp
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Key,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(44.dp)
+                        )
+                        Text(
+                            text = if (uiState.entries.isEmpty()) {
+                                "خزانه حساب‌ها خالی است"
+                            } else {
+                                "موردی مطابق جستجو یافت نشد"
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (uiState.entries.isEmpty()) {
+                                "می‌توانید حساب جدید اضافه کنید یا جدول خروجی اکسل/ورد (CSV) را یک‌جا وارد نمایید."
+                            } else {
+                                "عبارت جستجو یا فیلتر دسته‌بندی را تغییر دهید."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (uiState.entries.isEmpty()) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                CloudPillButton(
+                                    text = "افزودن حساب",
+                                    icon = Icons.Rounded.Add,
+                                    containerColor = accent,
+                                    onClick = onAddEntry,
+                                    isCompact = true
+                                )
+                                CloudPillButton(
+                                    text = "ورود CSV",
+                                    icon = Icons.Rounded.UploadFile,
+                                    containerColor = MaterialTheme.colorScheme.secondary,
+                                    onClick = onImportCsvClick,
+                                    isCompact = true
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 96.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                items(displayed, key = { it.id }) { entry ->
+                    VaultEntryCard(
+                        entry = entry,
+                        revealedPlainPassword = uiState.revealedPasswords[entry.id],
+                        accent = accent,
+                        onToggleReveal = { onToggleRevealPassword(entry) },
+                        onCopyUsername = { onCopyUsername(entry) },
+                        onCopyPassword = { onCopyPassword(entry) },
+                        onEdit = { onEditEntry(entry) },
+                        onDelete = { deleteTarget = entry }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VaultLockedGate(
+    authErrorMessage: String?,
+    needsDeviceLockSetup: Boolean,
+    entriesCount: Int,
+    accent: Color,
+    onRequestUnlock: () -> Unit,
+    onOpenDeviceSecuritySettings: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(20.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        CloudSurfaceCard(
+            modifier = Modifier.fillMaxWidth(),
+            cornerRadius = 30.dp,
+            elevation = 14.dp,
+            accentBorderColor = accent.copy(alpha = 0.45f)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp, vertical = 28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.linearGradient(
+                                listOf(accent.copy(alpha = 0.25f), accent.copy(alpha = 0.1f))
+                            )
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Fingerprint,
+                        contentDescription = "قفل بیومتریک خزانه",
+                        tint = accent,
+                        modifier = Modifier.size(40.dp)
+                    )
+                }
+
+                Text(
+                    text = "خزانه حساب‌ها قفل است",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+
+                Text(
+                    text = "برای محافظت از رمزهای عبور ($entriesCount حساب ذخیره‌شده)، دسترسی به این بخش با اثر انگشت یا قفل دستگاه انجام می‌شود و امکان اسکرین‌شات غیرفعال است.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (!authErrorMessage.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = authErrorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+
+                CloudPillButton(
+                    text = "باز کردن قفل خزانه",
+                    icon = Icons.Rounded.LockOpen,
+                    containerColor = accent,
+                    onClick = onRequestUnlock,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("vault_unlock_btn")
+                )
+
+                if (needsDeviceLockSetup) {
+                    OutlinedButton(
+                        onClick = onOpenDeviceSecuritySettings,
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Settings,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("تنظیم قفل صفحه در گوشی")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VaultEntryCard(
+    entry: VaultEntryEntity,
+    revealedPlainPassword: String?,
+    accent: Color,
+    onToggleReveal: () -> Unit,
+    onCopyUsername: () -> Unit,
+    onCopyPassword: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val dateLabel = remember(entry.updatedAt) {
+        SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.getDefault()).format(Date(entry.updatedAt))
+    }
+
+    CloudSurfaceCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("vault_card_${entry.id}"),
+        cornerRadius = 24.dp,
+        elevation = 8.dp,
+        accentBorderColor = accent.copy(alpha = 0.25f)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Top Title + Category Badge + Edit/Delete
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = entry.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (entry.category.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = accent.copy(alpha = 0.14f),
+                            border = BorderStroke(0.8.dp, accent.copy(alpha = 0.3f))
+                        ) {
+                            Text(
+                                text = entry.category,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = accent,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onEdit,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = "ویرایش حساب",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    IconButton(
+                        onClick = onDelete,
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = "حذف حساب",
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            }
+
+            // Host / IP
+            if (entry.host.isNotBlank()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Dns,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = entry.host,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            textDirection = TextDirection.Ltr
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            // Username Row + Copy Username
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Person,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = entry.username.ifBlank { "بدون نام کاربری" },
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontFamily = if (entry.username.isNotBlank()) FontFamily.Monospace else FontFamily.Default,
+                                textDirection = if (entry.username.isNotBlank()) TextDirection.Ltr else TextDirection.Rtl
+                            ),
+                            color = if (entry.username.isNotBlank()) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onCopyUsername,
+                        enabled = entry.username.isNotBlank(),
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = "کپی نام کاربری",
+                            tint = if (entry.username.isNotBlank()) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                            },
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            // Masked / Revealed Password Row + Eye + Copy Password (30s auto-clear)
+            val isRevealed = revealedPlainPassword != null
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = accent.copy(alpha = 0.08f),
+                border = BorderStroke(0.8.dp, accent.copy(alpha = 0.28f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Key,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = when {
+                                entry.encryptedPassword.isBlank() -> "بدون رمز"
+                                isRevealed -> revealedPlainPassword.orEmpty()
+                                else -> "••••••••"
+                            },
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontFamily = FontFamily.Monospace,
+                                textDirection = TextDirection.Ltr
+                            ),
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = onToggleReveal,
+                            enabled = entry.encryptedPassword.isNotBlank(),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("vault_reveal_${entry.id}")
+                        ) {
+                            Icon(
+                                imageVector = if (isRevealed) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (isRevealed) "مخفی کردن رمز" else "نمایش موقت رمز",
+                                tint = accent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = onCopyPassword,
+                            enabled = entry.encryptedPassword.isNotBlank(),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("vault_copy_pwd_${entry.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCopy,
+                                contentDescription = "کپی رمز عبور (پاک‌سازی ۳۰ ثانیه)",
+                                tint = accent,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (entry.notes.isNotBlank()) {
+                Text(
+                    text = entry.notes,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Text(
+                text = "آخرین ویرایش: $dateLabel",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun VaultFilterChip(
+    label: String,
+    selected: Boolean,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = if (selected) accent else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (selected) accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+        ),
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+        )
+    }
+}

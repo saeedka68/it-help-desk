@@ -5,20 +5,38 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.IOException
 import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.net.ConnectException
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.NetworkInterface
+import java.net.Socket
+import java.net.SocketTimeoutException
 import java.net.URLEncoder
+import java.net.UnknownHostException
+import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlin.math.roundToLong
 
 enum class DnsRecordType(val wireType: String, val code: Int) {
@@ -148,6 +166,87 @@ data class SubnetCalculationResult(
         appendLine("کلاس آدرس: $ipClass")
         appendLine("نوع آدرس: $addressTypeFa")
         append("ماسک دودویی: $binaryMask")
+    }
+}
+
+data class WhoisLookupResult(
+    val query: String,
+    val isIpQuery: Boolean,
+    val sourceLabel: String,
+    val registrarOrOrg: String? = null,
+    val networkName: String? = null,
+    val ipRangeOrCidr: String? = null,
+    val asn: String? = null,
+    val country: String? = null,
+    val statuses: List<String> = emptyList(),
+    val createdDate: String? = null,
+    val updatedDate: String? = null,
+    val expiresDate: String? = null,
+    val nameServers: List<String> = emptyList(),
+    val dnssecSigned: Boolean? = null,
+    val abuseContact: String? = null,
+    val rawSummaryText: String = ""
+) {
+    fun toFormattedText(): String = buildString {
+        appendLine("WHOIS Lookup: $query ($sourceLabel)")
+        registrarOrOrg?.takeIf { it.isNotBlank() }?.let { appendLine("ثبت‌کننده / سازمان: $it") }
+        networkName?.takeIf { it.isNotBlank() }?.let { appendLine("نام شبکه: $it") }
+        ipRangeOrCidr?.takeIf { it.isNotBlank() }?.let { appendLine("رنج IP / CIDR: $it") }
+        asn?.takeIf { it.isNotBlank() }?.let { appendLine("ASN: $it") }
+        country?.takeIf { it.isNotBlank() }?.let { appendLine("کشور: $it") }
+        createdDate?.takeIf { it.isNotBlank() }?.let { appendLine("تاریخ ثبت: $it") }
+        updatedDate?.takeIf { it.isNotBlank() }?.let { appendLine("آخرین تغییر: $it") }
+        expiresDate?.takeIf { it.isNotBlank() }?.let { appendLine("تاریخ انقضا: $it") }
+        if (statuses.isNotEmpty()) appendLine("وضعیت: ${statuses.joinToString(" ، ")}")
+        if (nameServers.isNotEmpty()) appendLine("Name Serverها: ${nameServers.joinToString(" ، ")}")
+        dnssecSigned?.let { appendLine("DNSSEC: ${if (it) "فعال (Signed)" else "غیرفعال"}") }
+        abuseContact?.takeIf { it.isNotBlank() }?.let { appendLine("تماس Abuse: $it") }
+        if (rawSummaryText.isNotBlank()) {
+            appendLine()
+            append(rawSummaryText.take(2500))
+        }
+    }.trim()
+}
+
+enum class BlacklistSourceStatus(val labelFa: String) {
+    CLEAN("پاک"),
+    LISTED("در لیست سیاه / مشکوک"),
+    RATE_LIMITED("محدودیت نرخ (Rate Limit)"),
+    ERROR("خطا در استعلام"),
+    NOT_SUPPORTED("پشتیبانی‌نشده برای این نوع IP")
+}
+
+data class BlacklistSourceResult(
+    val sourceName: String,
+    val categoryLabel: String,
+    val status: BlacklistSourceStatus,
+    val summaryFa: String,
+    val detail: String? = null
+)
+
+data class BlacklistCheckResult(
+    val targetIp: String,
+    val ipVersionLabel: String,
+    val listedCount: Int,
+    val cleanCount: Int,
+    val rateLimitedCount: Int,
+    val errorCount: Int,
+    val overallSummaryFa: String,
+    val hasRisk: Boolean,
+    val sources: List<BlacklistSourceResult>
+) {
+    fun toFormattedText(): String = buildString {
+        appendLine("بررسی اعتبار و بلک‌لیست IP: $targetIp ($ipVersionLabel)")
+        appendLine("خلاصه: $overallSummaryFa")
+        appendLine("ثبت‌شده در لیست سیاه: $listedCount • پاک: $cleanCount • محدودیت نرخ: $rateLimitedCount • خطا: $errorCount")
+        appendLine()
+        sources.forEachIndexed { idx, src ->
+            append("${idx + 1}. ${src.sourceName} [${src.categoryLabel}]: ${src.status.labelFa} — ${src.summaryFa}")
+            if (!src.detail.isNullOrBlank()) {
+                append(" (${src.detail})")
+            }
+            if (idx < sources.lastIndex) appendLine()
+        }
     }
 }
 
@@ -964,6 +1063,918 @@ object IpToolsEngine {
     }
 
     fun formatMs(value: Double): String {
-        return String.format(java.util.Locale.US, "%.1f", value)
+        return String.format(Locale.US, "%.1f", value)
     }
+
+    // region WHOIS Lookup (RDAP + Port 43 Fallback)
+
+    fun normalizeDomainOrIpInput(raw: String): String {
+        var cleaned = raw.trim()
+        if (cleaned.startsWith("https://", ignoreCase = true)) {
+            cleaned = cleaned.substring(8)
+        } else if (cleaned.startsWith("http://", ignoreCase = true)) {
+            cleaned = cleaned.substring(7)
+        }
+        cleaned = cleaned.substringBefore('/').substringBefore('?').substringBefore('#').trim()
+        return cleaned.trimEnd('.')
+    }
+
+    fun isValidIpAddress(raw: String): Boolean {
+        val cleaned = raw.trim()
+        if (cleaned.isEmpty()) return false
+        if (parseIpv4ToLong(cleaned) != null) return true
+        return cleaned.contains(':') &&
+            runCatching { InetAddress.getByName(cleaned) is Inet6Address }.getOrDefault(false)
+    }
+
+    fun classifyNonPublicIpFa(ip: String): String? {
+        val v4Long = parseIpv4ToLong(ip)
+        if (v4Long != null) {
+            val o1 = ((v4Long ushr 24) and 0xFF).toInt()
+            val o2 = ((v4Long ushr 16) and 0xFF).toInt()
+            return when {
+                o1 == 127 -> "آدرس لوپ‌بک (127.0.0.0/8)"
+                o1 == 10 || (o1 == 172 && o2 in 16..31) || (o1 == 192 && o2 == 168) ->
+                    "آدرس شبکه خصوصی (RFC 1918)"
+                o1 == 169 && o2 == 254 -> "آدرس لینک محلی (APIPA)"
+                o1 == 100 && o2 in 64..127 -> "آدرس مشترک CGNAT (RFC 6598)"
+                o1 in 224..239 -> "آدرس Multicast"
+                o1 == 0 || o1 >= 240 -> "آدرس رزروشده سیستم"
+                else -> null
+            }
+        }
+        val addr = runCatching { InetAddress.getByName(ip) }.getOrNull() ?: return null
+        return when {
+            addr.isLoopbackAddress -> "آدرس لوپ‌بک IPv6 (::1)"
+            addr.isLinkLocalAddress -> "آدرس لینک محلی IPv6 (fe80::/10)"
+            addr.isSiteLocalAddress -> "آدرس محلی سایت IPv6"
+            addr.isMulticastAddress -> "آدرس Multicast IPv6"
+            addr is Inet6Address && ((addr.address.firstOrNull()?.toInt()?.and(0xFE)) == 0xFC) ->
+                "آدرس خصوصی IPv6 (Unique Local fc00::/7)"
+            else -> null
+        }
+    }
+
+    suspend fun runWhoisLookup(rawQuery: String): Result<WhoisLookupResult> = withContext(Dispatchers.IO) {
+        val cleaned = normalizeDomainOrIpInput(rawQuery)
+        if (!isValidHostOrIp(cleaned)) {
+            return@withContext Result.failure(
+                IllegalArgumentException("نام دامنه یا آدرس IP معتبر وارد کنید (مثال: github.com یا 8.8.8.8).")
+            )
+        }
+        val isIp = isValidIpAddress(cleaned)
+        if (isIp) {
+            val nonPublic = classifyNonPublicIpFa(cleaned)
+            if (nonPublic != null) {
+                return@withContext Result.failure(
+                    IllegalArgumentException("این آدرس $nonPublic است و اطلاعات WHOIS عمومی ندارد.")
+                )
+            }
+        }
+
+        val rdapPathType = if (isIp) "ip" else "domain"
+        val encodedQuery = URLEncoder.encode(cleaned, "UTF-8")
+        val rdapUrl = "https://rdap.org/$rdapPathType/$encodedQuery"
+
+        var rdapFailure: Throwable? = null
+        var rdapStatusCode: Int? = null
+        try {
+            currentCoroutineContext().ensureActive()
+            val req = Request.Builder()
+                .url(rdapUrl)
+                .header("Accept", "application/rdap+json, application/json")
+                .header("User-Agent", "ITToolkit-Android/1.0")
+                .build()
+            val (code, bodyText) = executeCancellableHttp(req)
+            if (code in 200..299 && bodyText.isNotBlank()) {
+                val parsed = parseRdapJsonResponse(
+                    rawJson = bodyText,
+                    query = cleaned,
+                    isIpQuery = isIp,
+                    sourceLabel = "RDAP (rdap.org)"
+                )
+                return@withContext Result.success(parsed)
+            }
+            rdapStatusCode = code
+            if (code == 429) {
+                return@withContext Result.failure(
+                    IllegalStateException("محدودیت نرخ (Rate Limit - کد 429) از سرور RDAP دریافت شد. چند لحظه بعد دوباره تلاش کنید.")
+                )
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            rdapFailure = t
+        }
+
+        // Fallback to classic TCP Port 43 WHOIS (e.g. .ir or domains not covered by rdap.org)
+        if (rdapFailure is UnknownHostException) {
+            return@withContext Result.failure(
+                IllegalStateException("اتصال اینترنت برقرار نیست یا سرور RDAP/WHOIS در دسترس نمی‌باشد.")
+            )
+        }
+
+        val port43Attempt = runCatching {
+            currentCoroutineContext().ensureActive()
+            queryWhoisPort43(cleaned, isIp)
+        }
+        port43Attempt.onSuccess { res ->
+            return@withContext Result.success(res)
+        }.onFailure { err ->
+            if (err is CancellationException) throw err
+        }
+
+        val fallbackErr = port43Attempt.exceptionOrNull() ?: rdapFailure
+        val errMsg = mapNetworkErrorToPersian(
+            error = fallbackErr,
+            httpCode = rdapStatusCode,
+            contextFa = "استعلام WHOIS"
+        )
+        Result.failure(IllegalStateException(errMsg))
+    }
+
+    private suspend fun queryWhoisPort43(query: String, isIpQuery: Boolean): WhoisLookupResult {
+        val ianaRaw = executeWhoisSocketQuery("whois.iana.org", query)
+        val referralServer = extractWhoisReferral(ianaRaw)
+            ?: if (!isIpQuery && query.endsWith(".ir", ignoreCase = true)) "whois.nic.ir" else null
+
+        val targetServer: String
+        val finalRaw: String
+        if (!referralServer.isNullOrBlank() && !referralServer.equals("whois.iana.org", ignoreCase = true)) {
+            currentCoroutineContext().ensureActive()
+            targetServer = referralServer
+            finalRaw = executeWhoisSocketQuery(referralServer, query)
+        } else {
+            targetServer = "whois.iana.org"
+            finalRaw = ianaRaw
+        }
+
+        if (finalRaw.isBlank()) {
+            error("پاسخ WHOIS از سرور $targetServer خالی بود.")
+        }
+        return parseRawWhoisText(
+            rawText = finalRaw,
+            query = query,
+            isIpQuery = isIpQuery,
+            sourceLabel = "WHOIS ($targetServer)"
+        )
+    }
+
+    private suspend fun executeWhoisSocketQuery(server: String, query: String): String =
+        suspendCancellableCoroutine { cont ->
+            val socket = Socket()
+            cont.invokeOnCancellation {
+                runCatching { socket.close() }
+            }
+            try {
+                socket.connect(InetSocketAddress(server, 43), 6000)
+                socket.soTimeout = 7000
+                val writer = OutputStreamWriter(socket.getOutputStream(), Charsets.UTF_8)
+                writer.write("$query\r\n")
+                writer.flush()
+                val raw = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.UTF_8))
+                    .use { it.readText() }
+                if (cont.isActive) {
+                    cont.resume(raw)
+                }
+            } catch (t: Throwable) {
+                if (cont.isActive) {
+                    cont.resumeWithException(t)
+                }
+            } finally {
+                runCatching { socket.close() }
+            }
+        }
+
+    private fun extractWhoisReferral(ianaRaw: String): String? {
+        ianaRaw.lineSequence().forEach { line ->
+            val trimmed = line.trim()
+            if (trimmed.startsWith("refer:", ignoreCase = true) ||
+                trimmed.startsWith("whois:", ignoreCase = true)
+            ) {
+                val value = trimmed.substringAfter(':').trim()
+                if (value.isNotBlank() && !value.contains(' ')) {
+                    return value
+                }
+            }
+        }
+        return null
+    }
+
+    fun parseRdapJsonResponse(
+        rawJson: String,
+        query: String,
+        isIpQuery: Boolean,
+        sourceLabel: String = "RDAP"
+    ): WhoisLookupResult {
+        val json = JSONObject(rawJson)
+        val networkName = json.optString("name").trim().ifBlank { null }
+        val country = json.optString("country").trim().ifBlank { null }
+        val startAddr = json.optString("startAddress").trim()
+        val endAddr = json.optString("endAddress").trim()
+
+        val cidrs = mutableListOf<String>()
+        val cidrArray = json.optJSONArray("cidr0_cidrs")
+        if (cidrArray != null) {
+            for (i in 0 until cidrArray.length()) {
+                val c = cidrArray.optJSONObject(i) ?: continue
+                val prefix4 = c.optString("v4prefix").trim()
+                val prefix6 = c.optString("v6prefix").trim()
+                val length = c.optInt("length", -1)
+                if (length >= 0) {
+                    val p = prefix4.ifBlank { prefix6 }
+                    if (p.isNotBlank()) cidrs.add("$p/$length")
+                }
+            }
+        }
+        val ipRangeOrCidr = when {
+            cidrs.isNotEmpty() && startAddr.isNotBlank() && endAddr.isNotBlank() ->
+                "${cidrs.joinToString(", ")} ($startAddr - $endAddr)"
+            cidrs.isNotEmpty() -> cidrs.joinToString(", ")
+            startAddr.isNotBlank() && endAddr.isNotBlank() -> "$startAddr - $endAddr"
+            else -> json.optString("handle").trim().ifBlank { null }
+        }
+
+        val asnList = mutableListOf<String>()
+        val originAutnums = json.optJSONArray("arin_originas0_originautnums")
+        if (originAutnums != null) {
+            for (i in 0 until originAutnums.length()) {
+                val num = originAutnums.optInt(i, -1)
+                if (num > 0) asnList.add("AS$num")
+            }
+        }
+
+        val statuses = mutableListOf<String>()
+        val statusArr = json.optJSONArray("status")
+        if (statusArr != null) {
+            for (i in 0 until statusArr.length()) {
+                statusArr.optString(i).trim().takeIf { it.isNotEmpty() }?.let { statuses.add(it) }
+            }
+        }
+
+        var created: String? = null
+        var updated: String? = null
+        var expires: String? = null
+        val eventsArr = json.optJSONArray("events")
+        if (eventsArr != null) {
+            for (i in 0 until eventsArr.length()) {
+                val ev = eventsArr.optJSONObject(i) ?: continue
+                val action = ev.optString("eventAction").trim().lowercase(Locale.US)
+                val date = ev.optString("eventDate").trim().take(19).replace('T', ' ')
+                if (date.isBlank()) continue
+                when (action) {
+                    "registration" -> if (created == null) created = date
+                    "last changed", "last update of rdap database" -> if (updated == null) updated = date
+                    "expiration" -> if (expires == null) expires = date
+                }
+            }
+        }
+
+        val nameServers = mutableListOf<String>()
+        val nsArr = json.optJSONArray("nameservers")
+        if (nsArr != null) {
+            for (i in 0 until nsArr.length()) {
+                val nsObj = nsArr.optJSONObject(i) ?: continue
+                val ldh = nsObj.optString("ldhName").trim()
+                if (ldh.isNotBlank()) nameServers.add(ldh.lowercase(Locale.US))
+            }
+        }
+
+        val dnssecSigned = json.optJSONObject("secureDNS")?.let { sec ->
+            if (sec.has("delegationSigned")) sec.optBoolean("delegationSigned") else null
+        }
+
+        var registrarOrOrg: String? = null
+        var abuseContact: String? = null
+        extractEntityDetails(
+            entitiesArray = json.optJSONArray("entities"),
+            onOrgFound = { name, isPreferred ->
+                if (isPreferred || registrarOrOrg == null) registrarOrOrg = name
+            },
+            onAbuseFound = { contact ->
+                if (abuseContact == null) abuseContact = contact
+            }
+        )
+
+        val rawSummary = buildString {
+            appendLine("Source: $sourceLabel")
+            json.optString("ldhName").takeIf { it.isNotBlank() }?.let { appendLine("Domain: $it") }
+            json.optString("handle").takeIf { it.isNotBlank() }?.let { appendLine("Handle: $it") }
+            registrarOrOrg?.let { appendLine("Registrar/Org: $it") }
+            networkName?.let { appendLine("Network: $it") }
+            ipRangeOrCidr?.let { appendLine("Range/CIDR: $it") }
+            if (asnList.isNotEmpty()) appendLine("Origin AS: ${asnList.joinToString(", ")}")
+            country?.let { appendLine("Country: $it") }
+            created?.let { appendLine("Created: $it") }
+            updated?.let { appendLine("Updated: $it") }
+            expires?.let { appendLine("Expires: $it") }
+            if (statuses.isNotEmpty()) appendLine("Status: ${statuses.joinToString(", ")}")
+            if (nameServers.isNotEmpty()) appendLine("Name Servers: ${nameServers.joinToString(", ")}")
+            abuseContact?.let { appendLine("Abuse Contact: $it") }
+            json.optString("port43").takeIf { it.isNotBlank() }?.let { appendLine("Port43 WHOIS: $it") }
+        }.trim()
+
+        return WhoisLookupResult(
+            query = query,
+            isIpQuery = isIpQuery,
+            sourceLabel = sourceLabel,
+            registrarOrOrg = registrarOrOrg,
+            networkName = networkName,
+            ipRangeOrCidr = ipRangeOrCidr,
+            asn = asnList.takeIf { it.isNotEmpty() }?.joinToString(", "),
+            country = country,
+            statuses = statuses.distinct(),
+            createdDate = created,
+            updatedDate = updated,
+            expiresDate = expires,
+            nameServers = nameServers.distinct(),
+            dnssecSigned = dnssecSigned,
+            abuseContact = abuseContact,
+            rawSummaryText = rawSummary
+        )
+    }
+
+    private fun extractEntityDetails(
+        entitiesArray: JSONArray?,
+        onOrgFound: (name: String, isPreferredRole: Boolean) -> Unit,
+        onAbuseFound: (String) -> Unit
+    ) {
+        if (entitiesArray == null) return
+        for (i in 0 until entitiesArray.length()) {
+            val entity = entitiesArray.optJSONObject(i) ?: continue
+            val roles = mutableListOf<String>()
+            val rolesArr = entity.optJSONArray("roles")
+            if (rolesArr != null) {
+                for (r in 0 until rolesArr.length()) {
+                    roles.add(rolesArr.optString(r).lowercase(Locale.US))
+                }
+            }
+            val isPreferred = "registrar" in roles || "registrant" in roles || "administrative" in roles
+            val isAbuse = "abuse" in roles
+
+            val vcard = entity.optJSONArray("vcardArray")
+            val props = vcard?.optJSONArray(1)
+            if (props != null) {
+                for (p in 0 until props.length()) {
+                    val prop = props.optJSONArray(p) ?: continue
+                    val key = prop.optString(0).lowercase(Locale.US)
+                    val value = prop.optString(3).trim()
+                    if (value.isBlank()) continue
+                    if ((key == "fn" || key == "org") && !value.equals("REDACTED FOR PRIVACY", ignoreCase = true)) {
+                        onOrgFound(value, isPreferred)
+                    } else if (isAbuse && key == "email") {
+                        onAbuseFound(value)
+                    }
+                }
+            }
+            extractEntityDetails(entity.optJSONArray("entities"), onOrgFound, onAbuseFound)
+        }
+    }
+
+    fun parseRawWhoisText(
+        rawText: String,
+        query: String,
+        isIpQuery: Boolean,
+        sourceLabel: String = "WHOIS"
+    ): WhoisLookupResult {
+        var registrarOrOrg: String? = null
+        var networkName: String? = null
+        var ipRange: String? = null
+        var cidr: String? = null
+        var asn: String? = null
+        var country: String? = null
+        var created: String? = null
+        var updated: String? = null
+        var expires: String? = null
+        var dnssec: Boolean? = null
+        var abuseContact: String? = null
+        val statuses = mutableListOf<String>()
+        val nameServers = mutableListOf<String>()
+
+        rawText.lineSequence().forEach { rawLine ->
+            val line = rawLine.trim()
+            if (line.isEmpty() || line.startsWith("%") || line.startsWith("#")) return@forEach
+            val colonIdx = line.indexOf(':')
+            if (colonIdx <= 0) return@forEach
+
+            val key = line.substring(0, colonIdx).trim().lowercase(Locale.US)
+            val value = line.substring(colonIdx + 1).trim()
+            if (value.isBlank()) return@forEach
+
+            when (key) {
+                "registrar", "sponsoring registrar", "registrar name" ->
+                    if (registrarOrOrg == null) registrarOrOrg = value
+                "orgname", "org-name", "organization", "org", "descr", "owner", "person", "holder-c" ->
+                    if (registrarOrOrg == null && !value.contains("REDACTED", ignoreCase = true)) {
+                        registrarOrOrg = value
+                    }
+                "netname" -> if (networkName == null) networkName = value
+                "netrange", "inetnum", "inet6num" -> if (ipRange == null) ipRange = value
+                "cidr", "route", "route6" -> if (cidr == null) cidr = value
+                "origin", "originas" -> if (asn == null) asn = value.uppercase(Locale.US)
+                "country" -> if (country == null) country = value.uppercase(Locale.US)
+                "creation date", "creation-date", "created", "created date", "registered", "registration time" ->
+                    if (created == null) created = value.take(19).replace('T', ' ')
+                "updated date", "updated", "last-modified", "last updated", "last-updated", "last_updated", "changed" ->
+                    if (updated == null) updated = value.take(19).replace('T', ' ')
+                "registry expiry date", "registrar registration expiration date", "expiration date", "expiry date", "expiry-date", "expires", "expire-date", "paid-till" ->
+                    if (expires == null) expires = value.take(19).replace('T', ' ')
+                "domain status", "status" -> statuses.add(value.substringBefore(' '))
+                "name server", "nserver", "nameserver" ->
+                    nameServers.add(value.substringBefore(' ').lowercase(Locale.US))
+                "dnssec" -> dnssec = value.contains("signed", ignoreCase = true) &&
+                    !value.contains("unsigned", ignoreCase = true)
+                "registrar abuse contact email", "abuse-mailbox", "e-mail" ->
+                    if (abuseContact == null && value.contains('@')) abuseContact = value
+            }
+        }
+
+        val combinedRange = listOfNotNull(cidr, ipRange).distinct().takeIf { it.isNotEmpty() }?.joinToString(" • ")
+
+        return WhoisLookupResult(
+            query = query,
+            isIpQuery = isIpQuery,
+            sourceLabel = sourceLabel,
+            registrarOrOrg = registrarOrOrg,
+            networkName = networkName,
+            ipRangeOrCidr = combinedRange,
+            asn = asn,
+            country = country,
+            statuses = statuses.distinct().take(6),
+            createdDate = created,
+            updatedDate = updated,
+            expiresDate = expires,
+            nameServers = nameServers.distinct(),
+            dnssecSigned = dnssec,
+            abuseContact = abuseContact,
+            rawSummaryText = rawText.trim().take(3500)
+        )
+    }
+
+    // endregion
+
+    // region IP Blacklist / Reputation Check
+
+    private data class DnsblProviderSpec(
+        val name: String,
+        val zone: String,
+        val categoryLabel: String,
+        val supportsIpv6: Boolean
+    )
+
+    private val dnsblProviders = listOf(
+        DnsblProviderSpec("Spamhaus ZEN", "zen.spamhaus.org", "DNSBL (اسپم/بات‌نت)", supportsIpv6 = true),
+        DnsblProviderSpec("Barracuda BRBL", "b.barracudacentral.org", "DNSBL", supportsIpv6 = false),
+        DnsblProviderSpec("SpamCop BL", "bl.spamcop.net", "DNSBL (اسپم)", supportsIpv6 = false),
+        DnsblProviderSpec("Abuseat CBL", "cbl.abuseat.org", "DNSBL (بات‌نت)", supportsIpv6 = false),
+        DnsblProviderSpec("SORBS DNSBL", "dnsbl.sorbs.net", "DNSBL", supportsIpv6 = false),
+        DnsblProviderSpec("DroneBL", "dnsbl.dronebl.org", "DNSBL (پروکسی/بات)", supportsIpv6 = true)
+    )
+
+    fun toDnsblReverseLabels(ip: String): Pair<String, Boolean>? {
+        val trimmed = ip.trim()
+        if (parseIpv4ToLong(trimmed) != null) {
+            val parts = trimmed.split('.')
+            return "${parts[3]}.${parts[2]}.${parts[1]}.${parts[0]}" to false
+        }
+        val addr = runCatching { InetAddress.getByName(trimmed) }.getOrNull() as? Inet6Address ?: return null
+        val nibbles = addr.address.joinToString("") { b ->
+            String.format(Locale.US, "%02x", b.toInt() and 0xFF)
+        }.reversed().toCharArray().joinToString(".")
+        return nibbles to true
+    }
+
+    suspend fun runIpBlacklistCheck(rawIp: String): Result<BlacklistCheckResult> = withContext(Dispatchers.IO) {
+        val cleanIp = rawIp.trim()
+        if (!isValidIpAddress(cleanIp)) {
+            return@withContext Result.failure(
+                IllegalArgumentException("آدرس IPv4 یا IPv6 معتبر وارد کنید (مثال: 8.8.8.8 یا 1.1.1.1).")
+            )
+        }
+        val nonPublicFa = classifyNonPublicIpFa(cleanIp)
+        if (nonPublicFa != null) {
+            return@withContext Result.failure(
+                IllegalArgumentException("آدرس «$cleanIp» یک $nonPublicFa است و در بلک‌لیست‌های عمومی اینترنتی ثبت نمی‌شود.")
+            )
+        }
+
+        val (reversedLabels, isIpv6) = toDnsblReverseLabels(cleanIp)
+            ?: return@withContext Result.failure(IllegalArgumentException("امکان پردازش آدرس IP واردشده وجود ندارد."))
+
+        val sourceResults = coroutineScope {
+            val dnsblJobs = dnsblProviders.map { provider ->
+                async {
+                    if (isIpv6 && !provider.supportsIpv6) {
+                        BlacklistSourceResult(
+                            sourceName = provider.name,
+                            categoryLabel = provider.categoryLabel,
+                            status = BlacklistSourceStatus.NOT_SUPPORTED,
+                            summaryFa = "این سرویس فقط برای آدرس‌های IPv4 فعال است."
+                        )
+                    } else {
+                        checkSingleDnsblProvider(provider, reversedLabels)
+                    }
+                }
+            }
+            val stopForumSpamJob = async { checkStopForumSpam(cleanIp) }
+            val internetDbJob = async { checkShodanInternetDb(cleanIp) }
+
+            (dnsblJobs + listOf(stopForumSpamJob, internetDbJob)).awaitAll()
+        }
+
+        val listedCount = sourceResults.count { it.status == BlacklistSourceStatus.LISTED }
+        val cleanCount = sourceResults.count { it.status == BlacklistSourceStatus.CLEAN }
+        val rateLimitedCount = sourceResults.count { it.status == BlacklistSourceStatus.RATE_LIMITED }
+        val errorCount = sourceResults.count { it.status == BlacklistSourceStatus.ERROR }
+
+        // If every active check failed (e.g. device is completely offline), present a clear network error
+        val activeChecks = sourceResults.count { it.status != BlacklistSourceStatus.NOT_SUPPORTED }
+        if (activeChecks > 0 && cleanCount == 0 && listedCount == 0 && rateLimitedCount == 0 && errorCount == activeChecks) {
+            return@withContext Result.failure(
+                IllegalStateException("اتصال به اینترنت یا سرویس‌های بررسی بلک‌لیست برقرار نیست. لطفاً شبکه را بررسی کنید.")
+            )
+        }
+
+        val overallSummaryFa = when {
+            listedCount > 0 ->
+                "هشدار: این IP در $listedCount منبع به‌عنوان مشکوک یا بلک‌لیست ثبت شده است."
+            cleanCount > 0 && rateLimitedCount == 0 && errorCount == 0 ->
+                "وضعیت پاک: این IP در هیچ‌یک از منابع بررسی‌شده گزارش منفی ندارد."
+            cleanCount > 0 ->
+                "در $cleanCount منبع پاک بود ($rateLimitedCount محدودیت نرخ، $errorCount خطای موقت منبع)."
+            rateLimitedCount > 0 ->
+                "محدودیت نرخ (Rate Limit) موقت در منابع؛ چند لحظه بعد دوباره امتحان کنید."
+            else ->
+                "بررسی کامل انجام نشد."
+        }
+
+        Result.success(
+            BlacklistCheckResult(
+                targetIp = cleanIp,
+                ipVersionLabel = if (isIpv6) "IPv6" else "IPv4",
+                listedCount = listedCount,
+                cleanCount = cleanCount,
+                rateLimitedCount = rateLimitedCount,
+                errorCount = errorCount,
+                overallSummaryFa = overallSummaryFa,
+                hasRisk = listedCount > 0,
+                sources = sourceResults
+            )
+        )
+    }
+
+    private suspend fun checkSingleDnsblProvider(
+        provider: DnsblProviderSpec,
+        reversedLabels: String
+    ): BlacklistSourceResult {
+        val queryDomain = "$reversedLabels.${provider.zone}"
+        val encoded = URLEncoder.encode(queryDomain, "UTF-8")
+        val dohEndpoints = listOf(
+            "https://cloudflare-dns.com/dns-query?name=$encoded&type=A",
+            "https://dns.google/resolve?name=$encoded&type=A"
+        )
+        var lastError: Throwable? = null
+        var lastHttpCode: Int? = null
+
+        for (url in dohEndpoints) {
+            currentCoroutineContext().ensureActive()
+            try {
+                val req = Request.Builder()
+                    .url(url)
+                    .header("Accept", "application/dns-json")
+                    .build()
+                val (code, bodyText) = executeCancellableHttp(req)
+                if (code == 429) {
+                    lastHttpCode = 429
+                    continue
+                }
+                if (code !in 200..299) {
+                    lastHttpCode = code
+                    continue
+                }
+                return parseDnsblDohResponse(
+                    rawJson = bodyText,
+                    sourceName = provider.name,
+                    categoryLabel = provider.categoryLabel
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                lastError = t
+            }
+        }
+
+        return if (lastHttpCode == 429) {
+            BlacklistSourceResult(
+                sourceName = provider.name,
+                categoryLabel = provider.categoryLabel,
+                status = BlacklistSourceStatus.RATE_LIMITED,
+                summaryFa = "محدودیت نرخ درخواست موقت (HTTP 429)"
+            )
+        } else {
+            BlacklistSourceResult(
+                sourceName = provider.name,
+                categoryLabel = provider.categoryLabel,
+                status = BlacklistSourceStatus.ERROR,
+                summaryFa = mapNetworkErrorToPersian(lastError, lastHttpCode, provider.name)
+            )
+        }
+    }
+
+    fun parseDnsblDohResponse(
+        rawJson: String,
+        sourceName: String,
+        categoryLabel: String
+    ): BlacklistSourceResult {
+        val json = JSONObject(rawJson)
+        val statusCode = json.optInt("Status", 0)
+        val answers = json.optJSONArray("Answer")
+
+        val aCodes = mutableListOf<String>()
+        if (answers != null) {
+            for (i in 0 until answers.length()) {
+                val obj = answers.optJSONObject(i) ?: continue
+                if (obj.optInt("type", 1) == 1) {
+                    val data = obj.optString("data").trim()
+                    if (data.isNotBlank()) aCodes.add(data)
+                }
+            }
+        }
+
+        if (statusCode == 3 || aCodes.isEmpty()) {
+            return BlacklistSourceResult(
+                sourceName = sourceName,
+                categoryLabel = categoryLabel,
+                status = BlacklistSourceStatus.CLEAN,
+                summaryFa = "پاک (در این لیست سیاه ثبت نشده است)"
+            )
+        }
+
+        // Spamhaus & common DNSBLs return 127.255.255.* when public resolver rate limit / policy refusal applies
+        val rateLimitCodes = aCodes.filter { it.startsWith("127.255.255.") }
+        val listingCodes = aCodes.filter { !it.startsWith("127.255.255.") }
+        if (listingCodes.isEmpty() && rateLimitCodes.isNotEmpty()) {
+            return BlacklistSourceResult(
+                sourceName = sourceName,
+                categoryLabel = categoryLabel,
+                status = BlacklistSourceStatus.RATE_LIMITED,
+                summaryFa = "محدودیت نرخ سرویس‌دهنده DNSBL روی Resolver عمومی",
+                detail = "کد بازگشتی: ${rateLimitCodes.joinToString(", ")}"
+            )
+        }
+
+        val effectiveCodes = if (listingCodes.isNotEmpty()) listingCodes else aCodes
+        return BlacklistSourceResult(
+            sourceName = sourceName,
+            categoryLabel = categoryLabel,
+            status = BlacklistSourceStatus.LISTED,
+            summaryFa = "در لیست سیاه ثبت شده است (${effectiveCodes.joinToString(", ")})",
+            detail = effectiveCodes.joinToString(", ")
+        )
+    }
+
+    private suspend fun checkStopForumSpam(ip: String): BlacklistSourceResult {
+        val encoded = URLEncoder.encode(ip, "UTF-8")
+        val url = "https://api.stopforumspam.org/api?ip=$encoded&json"
+        return try {
+            currentCoroutineContext().ensureActive()
+            val req = Request.Builder()
+                .url(url)
+                .header("Accept", "application/json")
+                .header("User-Agent", "ITToolkit-Android/1.0")
+                .build()
+            val (code, bodyText) = executeCancellableHttp(req)
+            when {
+                code == 429 -> BlacklistSourceResult(
+                    sourceName = "StopForumSpam",
+                    categoryLabel = "اعتبار IP / اسپم",
+                    status = BlacklistSourceStatus.RATE_LIMITED,
+                    summaryFa = "محدودیت نرخ درخواست (HTTP 429)"
+                )
+                code !in 200..299 -> BlacklistSourceResult(
+                    sourceName = "StopForumSpam",
+                    categoryLabel = "اعتبار IP / اسپم",
+                    status = BlacklistSourceStatus.ERROR,
+                    summaryFa = mapNetworkErrorToPersian(null, code, "StopForumSpam")
+                )
+                else -> parseStopForumSpamJson(bodyText)
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            BlacklistSourceResult(
+                sourceName = "StopForumSpam",
+                categoryLabel = "اعتبار IP / اسپم",
+                status = BlacklistSourceStatus.ERROR,
+                summaryFa = mapNetworkErrorToPersian(t, null, "StopForumSpam")
+            )
+        }
+    }
+
+    fun parseStopForumSpamJson(rawJson: String): BlacklistSourceResult {
+        val root = JSONObject(rawJson)
+        if (root.optInt("success", 1) == 0) {
+            val errText = sanitizeNetworkErrorMessage(root.optString("error"))
+            val isRate = errText.contains("rate", ignoreCase = true) || errText.contains("limit", ignoreCase = true)
+            return BlacklistSourceResult(
+                sourceName = "StopForumSpam",
+                categoryLabel = "اعتبار IP / اسپم",
+                status = if (isRate) BlacklistSourceStatus.RATE_LIMITED else BlacklistSourceStatus.ERROR,
+                summaryFa = if (isRate) "محدودیت نرخ StopForumSpam" else "خطای سرویس: $errText"
+            )
+        }
+        val ipObj = root.optJSONObject("ip") ?: return BlacklistSourceResult(
+            sourceName = "StopForumSpam",
+            categoryLabel = "اعتبار IP / اسپم",
+            status = BlacklistSourceStatus.ERROR,
+            summaryFa = "پاسخ نامعتبر از StopForumSpam"
+        )
+        val appears = ipObj.optInt("appears", 0) > 0
+        val frequency = ipObj.optInt("frequency", 0)
+        val confidence = ipObj.optDouble("confidence", 0.0)
+        return if (appears) {
+            BlacklistSourceResult(
+                sourceName = "StopForumSpam",
+                categoryLabel = "اعتبار IP / اسپم",
+                status = BlacklistSourceStatus.LISTED,
+                summaryFa = "گزارش اسپم/سوءاستفاده ثبت شده ($frequency بار • اطمینان ${formatMs(confidence)}%)",
+                detail = "frequency=$frequency, confidence=${formatMs(confidence)}%"
+            )
+        } else {
+            BlacklistSourceResult(
+                sourceName = "StopForumSpam",
+                categoryLabel = "اعتبار IP / اسپم",
+                status = BlacklistSourceStatus.CLEAN,
+                summaryFa = "پاک (گزارش اسپم ثبت نشده است)"
+            )
+        }
+    }
+
+    private suspend fun checkShodanInternetDb(ip: String): BlacklistSourceResult {
+        val encoded = URLEncoder.encode(ip, "UTF-8")
+        val url = "https://internetdb.shodan.io/$encoded"
+        return try {
+            currentCoroutineContext().ensureActive()
+            val req = Request.Builder()
+                .url(url)
+                .header("Accept", "application/json")
+                .header("User-Agent", "ITToolkit-Android/1.0")
+                .build()
+            val (code, bodyText) = executeCancellableHttp(req)
+            when {
+                code == 404 -> BlacklistSourceResult(
+                    sourceName = "Shodan InternetDB",
+                    categoryLabel = "ریسک / آسیب‌پذیری",
+                    status = BlacklistSourceStatus.CLEAN,
+                    summaryFa = "پاک (برچسب ریسک یا آسیب‌پذیری ثبت نشده است)"
+                )
+                code == 429 -> BlacklistSourceResult(
+                    sourceName = "Shodan InternetDB",
+                    categoryLabel = "ریسک / آسیب‌پذیری",
+                    status = BlacklistSourceStatus.RATE_LIMITED,
+                    summaryFa = "محدودیت نرخ درخواست (HTTP 429)"
+                )
+                code !in 200..299 -> BlacklistSourceResult(
+                    sourceName = "Shodan InternetDB",
+                    categoryLabel = "ریسک / آسیب‌پذیری",
+                    status = BlacklistSourceStatus.ERROR,
+                    summaryFa = mapNetworkErrorToPersian(null, code, "Shodan InternetDB")
+                )
+                else -> parseInternetDbJson(bodyText)
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            BlacklistSourceResult(
+                sourceName = "Shodan InternetDB",
+                categoryLabel = "ریسک / آسیب‌پذیری",
+                status = BlacklistSourceStatus.ERROR,
+                summaryFa = mapNetworkErrorToPersian(t, null, "Shodan InternetDB")
+            )
+        }
+    }
+
+    fun parseInternetDbJson(rawJson: String): BlacklistSourceResult {
+        val json = JSONObject(rawJson)
+        val tags = jsonArrayToList(json.optJSONArray("tags"))
+        val vulns = jsonArrayToList(json.optJSONArray("vulns"))
+        val ports = mutableListOf<Int>()
+        val portsArr = json.optJSONArray("ports")
+        if (portsArr != null) {
+            for (i in 0 until portsArr.length()) {
+                val p = portsArr.optInt(i, -1)
+                if (p > 0) ports.add(p)
+            }
+        }
+
+        val riskyTags = setOf("compromised", "honeypot", "malware", "botnet", "scanner", "tor", "vpn", "proxy", "self-signed")
+        val matchedRiskTags = tags.filter { it.lowercase(Locale.US) in riskyTags }
+        val isRisky = matchedRiskTags.isNotEmpty() || vulns.isNotEmpty()
+
+        val detailParts = buildList {
+            if (tags.isNotEmpty()) add("برچسب‌ها: ${tags.joinToString(", ")}")
+            if (vulns.isNotEmpty()) add("${vulns.size} CVE")
+            if (ports.isNotEmpty()) add("پورت‌های باز: ${ports.take(8).joinToString(", ")}")
+        }.joinToString(" • ").ifBlank { null }
+
+        return if (isRisky) {
+            BlacklistSourceResult(
+                sourceName = "Shodan InternetDB",
+                categoryLabel = "ریسک / آسیب‌پذیری",
+                status = BlacklistSourceStatus.LISTED,
+                summaryFa = buildString {
+                    append("برچسب یا آسیب‌پذیری ریسک ثبت شده")
+                    if (matchedRiskTags.isNotEmpty()) append(" (${matchedRiskTags.joinToString(", ")})")
+                    if (vulns.isNotEmpty()) append(" • ${vulns.size} آسیب‌پذیری CVE")
+                },
+                detail = detailParts
+            )
+        } else {
+            BlacklistSourceResult(
+                sourceName = "Shodan InternetDB",
+                categoryLabel = "ریسک / آسیب‌پذیری",
+                status = BlacklistSourceStatus.CLEAN,
+                summaryFa = if (ports.isNotEmpty()) {
+                    "بدون برچسب بدافزار/ریسک (${ports.size} پورت باز مشاهده شده)"
+                } else {
+                    "پاک (بدون برچسب ریسک یا آسیب‌پذیری)"
+                },
+                detail = detailParts
+            )
+        }
+    }
+
+    private fun jsonArrayToList(array: JSONArray?): List<String> {
+        if (array == null) return emptyList()
+        val list = mutableListOf<String>()
+        for (i in 0 until array.length()) {
+            array.optString(i).trim().takeIf { it.isNotEmpty() }?.let { list.add(it) }
+        }
+        return list
+    }
+
+    private suspend fun executeCancellableHttp(request: Request): Pair<Int, String> =
+        suspendCancellableCoroutine { cont ->
+            val call = httpClient.newCall(request)
+            cont.invokeOnCancellation {
+                call.cancel()
+            }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) {
+                        cont.resumeWithException(e)
+                    }
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    response.use { resp ->
+                        val body = runCatching { resp.body?.string().orEmpty() }.getOrDefault("")
+                        if (cont.isActive) {
+                            cont.resume(resp.code to body)
+                        }
+                    }
+                }
+            })
+        }
+
+    fun sanitizeNetworkErrorMessage(raw: String?): String {
+        if (raw.isNullOrBlank()) return "خطای نامشخص"
+        var sanitized = raw
+        sanitized = sanitized.replace(
+            Regex("(api[_-]?key|token|access[_-]?token|auth|secret|key)\\s*[=:]\\s*[^\\s&\"']+", RegexOption.IGNORE_CASE),
+            "$1=***"
+        )
+        sanitized = sanitized.replace(Regex("Bearer\\s+\\S+", RegexOption.IGNORE_CASE), "Bearer ***")
+        sanitized = sanitized.replace(Regex("github_pat_[A-Za-z0-9_]+"), "github_pat_***")
+        sanitized = sanitized.replace(Regex("gh[pousr]_[A-Za-z0-9_]+"), "gh_***")
+        return sanitized.trim().take(160)
+    }
+
+    private fun mapNetworkErrorToPersian(
+        error: Throwable?,
+        httpCode: Int?,
+        contextFa: String
+    ): String {
+        if (httpCode != null) {
+            return when (httpCode) {
+                404 -> "رکوردی برای این ورودی در سرویس $contextFa یافت نشد (404)."
+                429 -> "محدودیت نرخ (Rate Limit - 429) در سرویس $contextFa فعال شده است؛ لحظاتی بعد تلاش کنید."
+                401, 403 -> "دسترسی به سرویس $contextFa محدود شده است ($httpCode)."
+                in 500..599 -> "خطای موقت سرور $contextFa (کد $httpCode)."
+                else -> "پاسخ ناموفق از $contextFa (کد $httpCode)."
+            }
+        }
+        return when (error) {
+            is UnknownHostException, is ConnectException ->
+                "اتصال اینترنت برقرار نیست یا سرور در دسترس نمی‌باشد."
+            is SocketTimeoutException ->
+                "زمان انتظار برای پاسخ $contextFa به پایان رسید (Timeout)."
+            is IOException ->
+                "خطای شبکه هنگام ارتباط با $contextFa."
+            null -> "پاسخی از سرویس $contextFa دریافت نشد."
+            else -> "خطا در $contextFa: ${sanitizeNetworkErrorMessage(error.localizedMessage ?: error.message)}"
+        }
+    }
+
+    // endregion
 }

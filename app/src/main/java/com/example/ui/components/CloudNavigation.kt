@@ -109,20 +109,22 @@ fun CloudBottomNavigationBar(
                 shape = barShape
             )
             .windowInsetsPadding(WindowInsets.navigationBars)
-            .padding(horizontal = if (items.size >= 5) 5.dp else 8.dp, vertical = 8.dp)
+            .padding(horizontal = if (items.size >= 6) 4.dp else if (items.size >= 5) 5.dp else 8.dp, vertical = 8.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(if (items.size >= 5) 3.dp else 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (items.size >= 6) 2.dp else if (items.size >= 5) 3.dp else 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             val compactMode = items.size >= 5
+            val extraCompact = items.size >= 6
             items.forEach { item ->
                 val selected = isSelected(item)
                 CloudBottomNavTab(
                     item = item,
                     selected = selected,
                     compactMode = compactMode,
+                    extraCompact = extraCompact,
                     onClick = { onSelect(item) },
                     modifier = Modifier.weight(1f)
                 )
@@ -136,6 +138,7 @@ private fun CloudBottomNavTab(
     item: CloudNavDestination,
     selected: Boolean,
     compactMode: Boolean = false,
+    extraCompact: Boolean = false,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -217,7 +220,7 @@ private fun CloudBottomNavTab(
                 role = Role.Tab,
                 onClick = onClick
             )
-            .padding(horizontal = if (compactMode) 2.dp else 4.dp, vertical = 6.dp)
+            .padding(horizontal = if (extraCompact) 1.dp else if (compactMode) 2.dp else 4.dp, vertical = 6.dp)
             .testTag(item.testTag),
         contentAlignment = Alignment.Center
     ) {
@@ -230,12 +233,17 @@ private fun CloudBottomNavTab(
                 contentDescription = item.labelFa,
                 accentColor = item.accentColor,
                 selected = selected,
-                badgeCount = item.badgeCount
+                badgeCount = item.badgeCount,
+                compact = extraCompact
             )
             Text(
                 text = item.labelFa,
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = if (compactMode) 10.sp else 11.sp
+                    fontSize = when {
+                        extraCompact -> 9.5.sp
+                        compactMode -> 10.sp
+                        else -> 11.sp
+                    }
                 ),
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 color = labelColor,
@@ -307,7 +315,8 @@ private fun DepthNavIconBadge(
     contentDescription: String,
     accentColor: Color,
     selected: Boolean,
-    badgeCount: Int
+    badgeCount: Int,
+    compact: Boolean = false
 ) {
     val cloudTokens = LocalCloudTokens.current
     val iconScale by animateFloatAsState(
@@ -332,7 +341,7 @@ private fun DepthNavIconBadge(
     Box(contentAlignment = Alignment.TopEnd) {
         Box(
             modifier = Modifier
-                .size(width = 42.dp, height = 30.dp)
+                .size(width = if (compact) 36.dp else 42.dp, height = if (compact) 28.dp else 30.dp)
                 .graphicsLayer {
                     scaleX = iconScale
                     scaleY = iconScale
@@ -373,7 +382,7 @@ private fun DepthNavIconBadge(
                 imageVector = icon,
                 contentDescription = contentDescription,
                 tint = iconTint,
-                modifier = Modifier.size(21.dp)
+                modifier = Modifier.size(if (compact) 19.dp else 21.dp)
             )
         }
 

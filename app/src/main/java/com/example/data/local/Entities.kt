@@ -77,3 +77,23 @@ data class NoteEntity(
     val isPinned: Boolean = false,
     val updatedAt: Long = System.currentTimeMillis()
 )
+
+@Entity(
+    tableName = "vault_entries",
+    indices = [
+        Index(value = ["category"]),
+        Index(value = ["updatedAt"])
+    ]
+)
+data class VaultEntryEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val category: String = "",
+    val host: String = "",
+    val username: String = "",
+    val encryptedPassword: String = "",
+    val notes: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+

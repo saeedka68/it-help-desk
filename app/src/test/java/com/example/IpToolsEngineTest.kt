@@ -1,7 +1,9 @@
 package com.example
 
+import com.example.data.network.BlacklistSourceStatus
 import com.example.data.network.DnsRecordType
 import com.example.data.network.IpToolsEngine
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -130,5 +132,128 @@ class IpToolsEngineTest {
 
         assertNotNull(IpToolsEngine.toReverseArpaIfIp("8.8.4.4"))
         assertEquals("4.4.8.8.in-addr.arpa", IpToolsEngine.toReverseArpaIfIp("8.8.4.4"))
+    }
+
+    @Test
+    fun `whois RDAP and raw WHOIS parsers extract registrar, dates, nameservers, IP range and ASN`() {
+        val domainRdap = """
+            {
+              "ldhName": "github.com",
+              "status": ["client delete prohibited", "client transfer prohibited"],
+              "events": [
+                {"eventAction": "registration", "eventDate": "2007-10-09T18:20:50Z"},
+                {"eventAction": "expiration", "eventDate": "2026-10-09T18:20:50Z"}
+              ],
+              "nameservers": [
+                {"ldhName": "DNS1.P08.NSONE.NET"},
+                {"ldhName": "DNS2.P08.NSONE.NET"}
+              ],
+              "secureDNS": {"delegationSigned": false},
+              "entities": [
+                {
+                  "roles": ["registrar"],
+                  "vcardArray": ["vcard", [["fn", {}, "text", "MarkMonitor Inc."]]]
+                },
+                {
+                  "roles": ["abuse"],
+                  "vcardArray": ["vcard", [["email", {}, "text", "abuse@markmonitor.com"]]]
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsedDomain = IpToolsEngine.parseRdapJsonResponse(domainRdap, "github.com", isIpQuery = false)
+        assertEquals("MarkMonitor Inc.", parsedDomain.registrarOrOrg)
+        assertEquals("2007-10-09 18:20:50", parsedDomain.createdDate)
+        assertEquals("2026-10-09 18:20:50", parsedDomain.expiresDate)
+        assertEquals(listOf("dns1.p08.nsone.net", "dns2.p08.nsone.net"), parsedDomain.nameServers)
+        assertEquals(false, parsedDomain.dnssecSigned)
+        assertEquals("abuse@markmonitor.com", parsedDomain.abuseContact)
+
+        val ipRdap = """
+            {
+              "name": "GOGL",
+              "country": "US",
+              "startAddress": "8.8.8.0",
+              "endAddress": "8.8.8.255",
+              "cidr0_cidrs": [{"v4prefix": "8.8.8.0", "length": 24}],
+              "arin_originas0_originautnums": [15169],
+              "entities": [
+                {
+                  "roles": ["registrant"],
+                  "vcardArray": ["vcard", [["fn", {}, "text", "Google LLC"]]]
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsedIp = IpToolsEngine.parseRdapJsonResponse(ipRdap, "8.8.8.8", isIpQuery = true)
+        assertEquals("Google LLC", parsedIp.registrarOrOrg)
+        assertEquals("GOGL", parsedIp.networkName)
+        assertEquals("AS15169", parsedIp.asn)
+        assertEquals("US", parsedIp.country)
+        assertTrue(parsedIp.ipRangeOrCidr!!.contains("8.8.8.0/24"))
+
+        val rawIrWhois = """
+            domain:         example.ir
+            nserver:        ns1.example.ir
+            nserver:        ns2.example.ir
+            last-updated:   2024-05-01
+            expire-date:    2027-05-01
+            org:            Example Tech Co
+        """.trimIndent()
+        val parsedRaw = IpToolsEngine.parseRawWhoisText(rawIrWhois, "example.ir", isIpQuery = false, "WHOIS (whois.nic.ir)")
+        assertEquals("Example Tech Co", parsedRaw.registrarOrOrg)
+        assertEquals("2024-05-01", parsedRaw.updatedDate)
+        assertEquals("2027-05-01", parsedRaw.expiresDate)
+        assertEquals(listOf("ns1.example.ir", "ns2.example.ir"), parsedRaw.nameServers)
+    }
+
+    @Test
+    fun `blacklist parsers detect clean, listed, and Spamhaus rate-limit codes without leaking tokens`() {
+        val cleanDnsbl = """{"Status": 3}"""
+        val cleanRes = IpToolsEngine.parseDnsblDohResponse(cleanDnsbl, "Spamhaus ZEN", "DNSBL")
+        assertEquals(BlacklistSourceStatus.CLEAN, cleanRes.status)
+
+        val listedDnsbl = """{"Status": 0, "Answer": [{"type": 1, "data": "127.0.0.2"}]}"""
+        val listedRes = IpToolsEngine.parseDnsblDohResponse(listedDnsbl, "Spamhaus ZEN", "DNSBL")
+        assertEquals(BlacklistSourceStatus.LISTED, listedRes.status)
+        assertEquals("127.0.0.2", listedRes.detail)
+
+        val rateLimitDnsbl = """{"Status": 0, "Answer": [{"type": 1, "data": "127.255.255.254"}]}"""
+        val rateLimitRes = IpToolsEngine.parseDnsblDohResponse(rateLimitDnsbl, "Spamhaus ZEN", "DNSBL")
+        assertEquals(BlacklistSourceStatus.RATE_LIMITED, rateLimitRes.status)
+
+        val sfsListed = """{"success": 1, "ip": {"appears": 1, "frequency": 14, "confidence": 87.5}}"""
+        val sfsRes = IpToolsEngine.parseStopForumSpamJson(sfsListed)
+        assertEquals(BlacklistSourceStatus.LISTED, sfsRes.status)
+        assertTrue(sfsRes.summaryFa.contains("14"))
+
+        val internetDbRisky = """{"ip": "1.2.3.4", "ports": [22, 80], "tags": ["honeypot"], "vulns": ["CVE-2023-0001"]}"""
+        val idbRes = IpToolsEngine.parseInternetDbJson(internetDbRisky)
+        assertEquals(BlacklistSourceStatus.LISTED, idbRes.status)
+        assertTrue(idbRes.summaryFa.contains("honeypot"))
+
+        val sanitized = IpToolsEngine.sanitizeNetworkErrorMessage(
+            "Request failed with Bearer abc123secret api_key=my_secret_99 github_pat_123456"
+        )
+        assertFalse(sanitized.contains("abc123secret"))
+        assertFalse(sanitized.contains("my_secret_99"))
+        assertFalse(sanitized.contains("123456"))
+    }
+
+    @Test
+    fun `whois and blacklist validate inputs and reject private IPs safely offline`() = runBlocking {
+        assertEquals("github.com", IpToolsEngine.normalizeDomainOrIpInput("https://github.com/saeedka68"))
+        assertTrue(IpToolsEngine.runWhoisLookup("invalid host; ls").isFailure)
+        assertTrue(IpToolsEngine.runWhoisLookup("192.168.1.1").isFailure)
+        assertTrue(IpToolsEngine.runIpBlacklistCheck("not-an-ip").isFailure)
+        assertTrue(IpToolsEngine.runIpBlacklistCheck("10.0.0.5").isFailure)
+        assertTrue(IpToolsEngine.runIpBlacklistCheck("127.0.0.1").isFailure)
+
+        val v4Rev = IpToolsEngine.toDnsblReverseLabels("1.2.3.4")
+        assertEquals("4.3.2.1" to false, v4Rev)
+        val v6Rev = IpToolsEngine.toDnsblReverseLabels("2001:4860:4860::8888")
+        assertNotNull(v6Rev)
+        assertTrue(v6Rev!!.second)
+        assertTrue(v6Rev.first.startsWith("8.8.8.8."))
     }
 }

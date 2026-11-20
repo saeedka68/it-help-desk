@@ -67,3 +67,36 @@ data class GitHubPutContentRequestDto(
 data class GitHubPutContentResponseDto(
     val content: GitHubContentFileDto? = null
 )
+
+@JsonClass(generateAdapter = true)
+data class VaultSyncEntryDto(
+    val id: String,
+    val title: String,
+    val category: String = "",
+    val host: String = "",
+    val username: String = "",
+    val password: String = "",
+    val notes: String = "",
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L
+)
+
+@JsonClass(generateAdapter = true)
+data class VaultSyncPlainPayloadDto(
+    val schemaVersion: Int = 1,
+    val updatedAt: Long,
+    val entries: List<VaultSyncEntryDto> = emptyList()
+)
+
+@JsonClass(generateAdapter = true)
+data class VaultEncryptedEnvelopeDto(
+    val formatVersion: Int = 1,
+    val kdf: String = "PBKDF2WithHmacSHA256",
+    val cipher: String = "AES-256-GCM",
+    val iterations: Int = 120_000,
+    val saltBase64: String,
+    val ivBase64: String,
+    val ciphertextBase64: String,
+    val updatedAt: Long = 0L
+)
+

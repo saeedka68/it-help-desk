@@ -154,9 +154,14 @@ class NotesDatabaseTest {
         )
         helper.writableDatabase.close()
 
-        // Step 2: Open with Room v4 + MIGRATION_3_4 (triggers schema validation)
+        // Step 2: Open with Room v5 + MIGRATION_3_4 & MIGRATION_4_5 (triggers schema validation)
         val migratedDb = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3, AppDatabase.MIGRATION_3_4)
+            .addMigrations(
+                AppDatabase.MIGRATION_1_2,
+                AppDatabase.MIGRATION_2_3,
+                AppDatabase.MIGRATION_3_4,
+                AppDatabase.MIGRATION_4_5
+            )
             .allowMainThreadQueries()
             .build()
 

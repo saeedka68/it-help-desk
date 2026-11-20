@@ -26,18 +26,25 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Calculate
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Lan
+import androidx.compose.material.icons.rounded.ManageSearch
 import androidx.compose.material.icons.rounded.NetworkPing
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Route
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.CircularProgressIndicator
@@ -52,6 +59,10 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,10 +78,13 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.example.data.network.BlacklistCheckResult
+import com.example.data.network.BlacklistSourceStatus
 import com.example.data.network.DnsRecordType
 import com.example.data.network.IpToolsEngine
 import com.example.data.network.PingSummary
 import com.example.data.network.SubnetCalculationResult
+import com.example.data.network.WhoisLookupResult
 import com.example.ui.IpToolTab
 import com.example.ui.IpToolsUiState
 import com.example.ui.components.CloudPillButton
@@ -108,6 +122,14 @@ fun IpToolsScreen(
     onCalcMaskChange: (String) -> Unit,
     onCalculateSubnet: () -> Unit,
     onClearCalc: () -> Unit,
+    onWhoisQueryChange: (String) -> Unit = {},
+    onStartWhois: () -> Unit = {},
+    onStopWhois: () -> Unit = {},
+    onClearWhois: () -> Unit = {},
+    onBlacklistIpChange: (String) -> Unit = {},
+    onStartBlacklist: () -> Unit = {},
+    onStopBlacklist: () -> Unit = {},
+    onClearBlacklist: () -> Unit = {},
     onCopyText: (String, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -148,6 +170,8 @@ fun IpToolsScreen(
                         IpToolTab.DNS -> Icons.Rounded.Dns
                         IpToolTab.TRACEROUTE -> Icons.Rounded.Route
                         IpToolTab.CALCULATOR -> Icons.Rounded.Calculate
+                        IpToolTab.WHOIS -> Icons.Rounded.ManageSearch
+                        IpToolTab.BLACKLIST -> Icons.Rounded.Shield
                     }
                     Surface(
                         shape = RoundedCornerShape(50),
@@ -229,6 +253,26 @@ fun IpToolsScreen(
                     onMaskChange = onCalcMaskChange,
                     onCalculate = onCalculateSubnet,
                     onClear = onClearCalc,
+                    onCopyText = onCopyText
+                )
+
+                IpToolTab.WHOIS -> WhoisToolSection(
+                    uiState = uiState,
+                    accentColor = accent,
+                    onQueryChange = onWhoisQueryChange,
+                    onStart = onStartWhois,
+                    onStop = onStopWhois,
+                    onClear = onClearWhois,
+                    onCopyText = onCopyText
+                )
+
+                IpToolTab.BLACKLIST -> BlacklistToolSection(
+                    uiState = uiState,
+                    accentColor = accent,
+                    onIpChange = onBlacklistIpChange,
+                    onStart = onStartBlacklist,
+                    onStop = onStopBlacklist,
+                    onClear = onClearBlacklist,
                     onCopyText = onCopyText
                 )
             }
@@ -1149,6 +1193,493 @@ private fun SubnetResultGrid(
                             style = CodeTextStyle,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WhoisToolSection(
+    uiState: IpToolsUiState,
+    accentColor: Color,
+    onQueryChange: (String) -> Unit,
+    onStart: () -> Unit,
+    onStop: () -> Unit,
+    onClear: () -> Unit,
+    onCopyText: (String, String) -> Unit
+) {
+    val focusManager = LocalFocusManager.current
+    val hasOutput = uiState.whoisResult != null || uiState.whoisError != null
+    var showRawText by remember(uiState.whoisResult?.query) { mutableStateOf(false) }
+
+    CloudSurfaceCard(
+        cornerRadius = 26.dp,
+        elevation = 8.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            ToolSectionHeader(
+                title = "استعلام WHOIS / RDAP",
+                subtitle = "مشاهده Registrar، تاریخ ثبت/انقضا، Name Serverها و رنج IP/ASN",
+                icon = Icons.Rounded.ManageSearch,
+                accentColor = accentColor
+            )
+
+            LtrInputField(
+                value = uiState.whoisQuery,
+                onValueChange = onQueryChange,
+                label = "دامنه یا IP",
+                placeholder = "github.com یا 8.8.8.8",
+                imeAction = ImeAction.Done,
+                onImeAction = {
+                    focusManager.clearFocus()
+                    if (!uiState.whoisRunning) onStart()
+                },
+                testTag = "whois_query_input"
+            )
+
+            ToolActionButtonsRow(
+                isRunning = uiState.whoisRunning,
+                startLabel = "استعلام WHOIS",
+                accentColor = accentColor,
+                hasOutput = hasOutput,
+                onStart = {
+                    focusManager.clearFocus()
+                    onStart()
+                },
+                onStop = onStop,
+                onCopy = {
+                    uiState.whoisResult?.let {
+                        onCopyText(it.toFormattedText(), "نتیجه WHOIS کپی شد")
+                    }
+                },
+                onClear = onClear,
+                startTestTag = "whois_start_btn",
+                stopTestTag = "whois_stop_btn"
+            )
+
+            if (uiState.whoisRunning) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = accentColor
+                    )
+                    Text(
+                        text = "در حال دریافت اطلاعات ثبت و مالکیت از RDAP/WHOIS...",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+
+            ErrorBanner(uiState.whoisError)
+
+            uiState.whoisResult?.let { res ->
+                WhoisResultCardContent(
+                    result = res,
+                    accentColor = accentColor,
+                    showRawText = showRawText,
+                    onToggleRawText = { showRawText = !showRawText },
+                    onCopyText = onCopyText
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WhoisResultCardContent(
+    result: WhoisLookupResult,
+    accentColor: Color,
+    showRawText: Boolean,
+    onToggleRawText: () -> Unit,
+    onCopyText: (String, String) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "منبع: ${result.sourceLabel}",
+                style = MaterialTheme.typography.labelMedium,
+                color = accentColor
+            )
+            Text(
+                text = if (result.isIpQuery) "استعلام IP" else "استعلام دامنه",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        val infoRows = buildList {
+            result.registrarOrOrg?.takeIf { it.isNotBlank() }?.let { add("ثبت‌کننده / سازمان" to it) }
+            result.networkName?.takeIf { it.isNotBlank() }?.let { add("نام شبکه" to it) }
+            result.ipRangeOrCidr?.takeIf { it.isNotBlank() }?.let { add("رنج IP / CIDR" to it) }
+            result.asn?.takeIf { it.isNotBlank() }?.let { add("ASN مبدأ" to it) }
+            result.country?.takeIf { it.isNotBlank() }?.let { add("کشور" to it) }
+            result.createdDate?.takeIf { it.isNotBlank() }?.let { add("تاریخ ثبت" to it) }
+            result.updatedDate?.takeIf { it.isNotBlank() }?.let { add("آخرین بروزرسانی" to it) }
+            result.expiresDate?.takeIf { it.isNotBlank() }?.let { add("تاریخ انقضا" to it) }
+            if (result.statuses.isNotEmpty()) add("وضعیت دامنه/شبکه" to result.statuses.joinToString(" ، "))
+            result.dnssecSigned?.let { add("DNSSEC" to if (it) "فعال (Signed)" else "غیرفعال (Unsigned)") }
+            result.abuseContact?.takeIf { it.isNotBlank() }?.let { add("تماس Abuse" to it) }
+        }
+
+        if (infoRows.isEmpty() && result.nameServers.isEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+            ) {
+                Text(
+                    text = "رکورد ثبت یافت شد؛ برای مشاهده جزئیات کامل بخش متن خام را باز کنید.",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp)
+                )
+            }
+        } else {
+            infoRows.forEach { (label, value) ->
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    border = BorderStroke(0.7.dp, accentColor.copy(alpha = 0.22f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { onCopyText(value, "$label کپی شد") }
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Text(
+                                text = value,
+                                style = CodeTextStyle,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (result.nameServers.isNotEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                border = BorderStroke(0.7.dp, accentColor.copy(alpha = 0.25f))
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Name Serverها (${result.nameServers.size})",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = accentColor
+                    )
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        result.nameServers.forEach { ns ->
+                            Text(
+                                text = "• $ns",
+                                style = CodeTextStyle,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onCopyText(ns, "Name Server کپی شد") }
+                                    .padding(vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (result.rawSummaryText.isNotBlank()) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                onClick = onToggleRawText
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "متن خام WHOIS / RDAP",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                    Icon(
+                        imageVector = if (showRawText) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = null
+                    )
+                }
+            }
+            AnimatedVisibility(visible = showRawText) {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(TerminalBg)
+                            .border(1.dp, TerminalBorder, RoundedCornerShape(14.dp))
+                            .padding(12.dp)
+                            .horizontalScroll(rememberScrollState())
+                    ) {
+                        Text(
+                            text = result.rawSummaryText,
+                            style = CodeTextStyle,
+                            color = TerminalText
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BlacklistToolSection(
+    uiState: IpToolsUiState,
+    accentColor: Color,
+    onIpChange: (String) -> Unit,
+    onStart: () -> Unit,
+    onStop: () -> Unit,
+    onClear: () -> Unit,
+    onCopyText: (String, String) -> Unit
+) {
+    val focusManager = LocalFocusManager.current
+    val hasOutput = uiState.blacklistResult != null || uiState.blacklistError != null
+
+    CloudSurfaceCard(
+        cornerRadius = 26.dp,
+        elevation = 8.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            ToolSectionHeader(
+                title = "بررسی بلک‌لیست و اعتبار IP",
+                subtitle = "استعلام وضعیت IPv4/IPv6 در Spamhaus، Barracuda، SpamCop، StopForumSpam و Shodan",
+                icon = Icons.Rounded.Shield,
+                accentColor = accentColor
+            )
+
+            LtrInputField(
+                value = uiState.blacklistIp,
+                onValueChange = onIpChange,
+                label = "آدرس IPv4 یا IPv6",
+                placeholder = "8.8.8.8 یا 1.1.1.1",
+                imeAction = ImeAction.Done,
+                onImeAction = {
+                    focusManager.clearFocus()
+                    if (!uiState.blacklistRunning) onStart()
+                },
+                testTag = "blacklist_ip_input"
+            )
+
+            ToolActionButtonsRow(
+                isRunning = uiState.blacklistRunning,
+                startLabel = "بررسی IP",
+                accentColor = accentColor,
+                hasOutput = hasOutput,
+                onStart = {
+                    focusManager.clearFocus()
+                    onStart()
+                },
+                onStop = onStop,
+                onCopy = {
+                    uiState.blacklistResult?.let {
+                        onCopyText(it.toFormattedText(), "گزارش اعتبار IP کپی شد")
+                    }
+                },
+                onClear = onClear,
+                startTestTag = "blacklist_start_btn",
+                stopTestTag = "blacklist_stop_btn"
+            )
+
+            if (uiState.blacklistRunning) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = accentColor
+                    )
+                    Text(
+                        text = "در حال استعلام از منابع DNSBL و سرویس‌های اعتبار IP...",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+
+            ErrorBanner(uiState.blacklistError)
+
+            uiState.blacklistResult?.let { result ->
+                BlacklistResultContent(result = result)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BlacklistResultContent(result: BlacklistCheckResult) {
+    val cloudTokens = LocalCloudTokens.current
+    val summaryColor = when {
+        result.hasRisk -> MaterialTheme.colorScheme.error
+        result.cleanCount > 0 && result.rateLimitedCount == 0 && result.errorCount == 0 -> Color(0xFF10B981)
+        result.rateLimitedCount > 0 -> Color(0xFFF59E0B)
+        else -> MaterialTheme.colorScheme.primary
+    }
+    val summaryIcon = when {
+        result.hasRisk -> Icons.Rounded.WarningAmber
+        result.cleanCount > 0 && result.rateLimitedCount == 0 && result.errorCount == 0 -> Icons.Rounded.CheckCircle
+        else -> Icons.Rounded.ErrorOutline
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = summaryColor.copy(alpha = if (cloudTokens.isDark) 0.18f else 0.12f),
+            border = BorderStroke(1.dp, summaryColor.copy(alpha = 0.4f))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = summaryIcon,
+                    contentDescription = null,
+                    tint = summaryColor,
+                    modifier = Modifier.size(22.dp)
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = "${result.targetIp} (${result.ipVersionLabel})",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = summaryColor
+                    )
+                    Text(
+                        text = result.overallSummaryFa,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "لیست سیاه: ${result.listedCount} • پاک: ${result.cleanCount} • محدودیت نرخ: ${result.rateLimitedCount} • خطا: ${result.errorCount}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        result.sources.forEach { src ->
+            val statusColor = when (src.status) {
+                BlacklistSourceStatus.CLEAN -> Color(0xFF10B981)
+                BlacklistSourceStatus.LISTED -> MaterialTheme.colorScheme.error
+                BlacklistSourceStatus.RATE_LIMITED -> Color(0xFFF59E0B)
+                BlacklistSourceStatus.ERROR -> MaterialTheme.colorScheme.error.copy(alpha = 0.85f)
+                BlacklistSourceStatus.NOT_SUPPORTED -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                border = BorderStroke(0.8.dp, statusColor.copy(alpha = 0.3f))
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = src.sourceName,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = src.categoryLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = statusColor.copy(alpha = 0.16f),
+                            border = BorderStroke(0.7.dp, statusColor.copy(alpha = 0.35f))
+                        ) {
+                            Text(
+                                text = src.status.labelFa,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = statusColor,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = src.summaryFa,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (!src.detail.isNullOrBlank()) {
+                        Text(
+                            text = src.detail,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }

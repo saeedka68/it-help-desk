@@ -20,6 +20,7 @@ const val DEFAULT_MANIFEST_URL =
 const val DEFAULT_GITHUB_REPO = "saeedka68/it-help-desk"
 const val DEFAULT_GITHUB_BRANCH = "main"
 const val DEFAULT_GITHUB_FILE_PATH = "update.json"
+const val DEFAULT_VAULT_GITHUB_FILE_PATH = "data/vault_sync.enc.json"
 
 data class AppSettings(
     val catalogVersion: String = SeedCatalog.BUNDLED_VERSION,
@@ -37,7 +38,14 @@ data class AppSettings(
     val lastGitHubFileSha: String = "",
     val hasPendingLocalChanges: Boolean = false,
     val lastSnapshotAt: Long = 0L,
-    val lastSnapshotReason: String = ""
+    val lastSnapshotReason: String = "",
+    // Independent Encrypted Credential Vault Sync
+    val vaultGitHubFilePath: String = DEFAULT_VAULT_GITHUB_FILE_PATH,
+    val lastVaultGitHubFileSha: String = "",
+    val hasPendingVaultChanges: Boolean = false,
+    val lastVaultSyncAt: Long = 0L,
+    val lastVaultSyncMessage: String = "",
+    val lastVaultSnapshotAt: Long = 0L
 )
 
 class AppPreferences(private val context: Context) {
@@ -58,6 +66,13 @@ class AppPreferences(private val context: Context) {
         val HAS_PENDING_LOCAL_CHANGES = booleanPreferencesKey("has_pending_local_changes")
         val LAST_SNAPSHOT_AT = longPreferencesKey("last_snapshot_at")
         val LAST_SNAPSHOT_REASON = stringPreferencesKey("last_snapshot_reason")
+        // Vault sync keys
+        val VAULT_GITHUB_FILE_PATH = stringPreferencesKey("vault_github_file_path")
+        val LAST_VAULT_GITHUB_FILE_SHA = stringPreferencesKey("last_vault_github_file_sha")
+        val HAS_PENDING_VAULT_CHANGES = booleanPreferencesKey("has_pending_vault_changes")
+        val LAST_VAULT_SYNC_AT = longPreferencesKey("last_vault_sync_at")
+        val LAST_VAULT_SYNC_MESSAGE = stringPreferencesKey("last_vault_sync_message")
+        val LAST_VAULT_SNAPSHOT_AT = longPreferencesKey("last_vault_snapshot_at")
     }
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -80,7 +95,14 @@ class AppPreferences(private val context: Context) {
             lastGitHubFileSha = prefs[Keys.LAST_GITHUB_FILE_SHA] ?: "",
             hasPendingLocalChanges = prefs[Keys.HAS_PENDING_LOCAL_CHANGES] ?: false,
             lastSnapshotAt = prefs[Keys.LAST_SNAPSHOT_AT] ?: 0L,
-            lastSnapshotReason = prefs[Keys.LAST_SNAPSHOT_REASON] ?: ""
+            lastSnapshotReason = prefs[Keys.LAST_SNAPSHOT_REASON] ?: "",
+            vaultGitHubFilePath = prefs[Keys.VAULT_GITHUB_FILE_PATH]?.takeIf { it.isNotBlank() }
+                ?: DEFAULT_VAULT_GITHUB_FILE_PATH,
+            lastVaultGitHubFileSha = prefs[Keys.LAST_VAULT_GITHUB_FILE_SHA] ?: "",
+            hasPendingVaultChanges = prefs[Keys.HAS_PENDING_VAULT_CHANGES] ?: false,
+            lastVaultSyncAt = prefs[Keys.LAST_VAULT_SYNC_AT] ?: 0L,
+            lastVaultSyncMessage = prefs[Keys.LAST_VAULT_SYNC_MESSAGE] ?: "",
+            lastVaultSnapshotAt = prefs[Keys.LAST_VAULT_SNAPSHOT_AT] ?: 0L
         )
     }
 
@@ -126,6 +148,9 @@ class AppPreferences(private val context: Context) {
             val oldPath = prefs[Keys.GITHUB_FILE_PATH] ?: DEFAULT_GITHUB_FILE_PATH
             if (oldRepo != cleanRepo || oldBranch != cleanBranch || oldPath != cleanPath) {
                 prefs[Keys.LAST_GITHUB_FILE_SHA] = ""
+            }
+            if (oldRepo != cleanRepo || oldBranch != cleanBranch) {
+                prefs[Keys.LAST_VAULT_GITHUB_FILE_SHA] = ""
             }
             prefs[Keys.GITHUB_REPO] = cleanRepo
             prefs[Keys.GITHUB_BRANCH] = cleanBranch
@@ -242,6 +267,58 @@ class AppPreferences(private val context: Context) {
             prefs[Keys.LAST_GITHUB_FILE_SHA] = ""
             prefs[Keys.HAS_PENDING_LOCAL_CHANGES] = false
             prefs[Keys.LAST_UPDATE_MESSAGE] = "بازنشانی به نسخه پایه"
+        }
+    }
+
+    // Vault Sync Preference Helpers
+    suspend fun markVaultChangesPending(pending: Boolean = true) {
+        context.dataStore.edit { it[Keys.HAS_PENDING_VAULT_CHANGES] = pending }
+    }
+
+    suspend fun setVaultGitHubFilePath(filePath: String) {
+        val cleanPath = filePath.trim().trimStart('/').ifBlank { DEFAULT_VAULT_GITHUB_FILE_PATH }
+        context.dataStore.edit { prefs ->
+            val oldPath = prefs[Keys.VAULT_GITHUB_FILE_PATH] ?: DEFAULT_VAULT_GITHUB_FILE_PATH
+            if (oldPath != cleanPath) {
+                prefs[Keys.LAST_VAULT_GITHUB_FILE_SHA] = ""
+            }
+            prefs[Keys.VAULT_GITHUB_FILE_PATH] = cleanPath
+        }
+    }
+
+    suspend fun recordVaultSync(
+        newFileSha: String? = null,
+        clearPendingVaultChanges: Boolean? = null,
+        message: String,
+        syncedAt: Long = System.currentTimeMillis()
+    ) {
+        context.dataStore.edit { prefs ->
+            if (!newFileSha.isNullOrBlank()) {
+                prefs[Keys.LAST_VAULT_GITHUB_FILE_SHA] = newFileSha
+            }
+            if (clearPendingVaultChanges != null) {
+                prefs[Keys.HAS_PENDING_VAULT_CHANGES] = !clearPendingVaultChanges
+            }
+            prefs[Keys.LAST_VAULT_SYNC_AT] = syncedAt
+            prefs[Keys.LAST_VAULT_SYNC_MESSAGE] = message
+        }
+    }
+
+    suspend fun recordVaultSnapshot(snapshotAt: Long) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.LAST_VAULT_SNAPSHOT_AT] = snapshotAt
+        }
+    }
+
+    suspend fun restoreVaultSnapshotState(
+        lastVaultGitHubFileSha: String,
+        hasPendingVaultChanges: Boolean,
+        message: String
+    ) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.LAST_VAULT_GITHUB_FILE_SHA] = lastVaultGitHubFileSha
+            prefs[Keys.HAS_PENDING_VAULT_CHANGES] = hasPendingVaultChanges
+            prefs[Keys.LAST_VAULT_SYNC_MESSAGE] = message
         }
     }
 }

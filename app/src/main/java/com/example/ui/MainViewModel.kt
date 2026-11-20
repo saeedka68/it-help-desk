@@ -19,6 +19,7 @@ import com.example.data.local.CommandCategoryEntity
 import com.example.data.local.CommandItemEntity
 import com.example.data.local.NoteEntity
 import com.example.data.local.SavedAttachmentFile
+import com.example.data.network.BlacklistCheckResult
 import com.example.data.network.DeviceIpInfo
 import com.example.data.network.DnsLookupResult
 import com.example.data.network.DnsRecordType
@@ -27,6 +28,7 @@ import com.example.data.network.PingLogLine
 import com.example.data.network.PingSummary
 import com.example.data.network.SubnetCalculationResult
 import com.example.data.network.TracerouteHop
+import com.example.data.network.WhoisLookupResult
 import com.example.data.remote.RemoteManifestDto
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.CancellationException
@@ -179,7 +181,9 @@ enum class IpToolTab(val labelFa: String) {
     PING("Ping"),
     DNS("DNS"),
     TRACEROUTE("Traceroute"),
-    CALCULATOR("محاسبه IP")
+    CALCULATOR("محاسبه IP"),
+    WHOIS("WHOIS"),
+    BLACKLIST("Blacklist")
 }
 
 data class IpToolsUiState(
@@ -212,7 +216,17 @@ data class IpToolsUiState(
     val calcIpOrCidr: String = "192.168.1.10/24",
     val calcMaskInput: String = "",
     val calcResult: SubnetCalculationResult? = null,
-    val calcError: String? = null
+    val calcError: String? = null,
+    // WHOIS Lookup
+    val whoisQuery: String = "github.com",
+    val whoisRunning: Boolean = false,
+    val whoisResult: WhoisLookupResult? = null,
+    val whoisError: String? = null,
+    // IP Blacklist / Reputation Check
+    val blacklistIp: String = "8.8.8.8",
+    val blacklistRunning: Boolean = false,
+    val blacklistResult: BlacklistCheckResult? = null,
+    val blacklistError: String? = null
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -246,6 +260,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var pingJob: Job? = null
     private var dnsJob: Job? = null
     private var tracerouteJob: Job? = null
+    private var whoisJob: Job? = null
+    private var blacklistJob: Job? = null
 
     init {
         val db = AppDatabase.getInstance(application)
@@ -1076,6 +1092,101 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearCalcResult() {
         _ipToolsState.update { it.copy(calcResult = null, calcError = null) }
+    }
+
+    // WHOIS Lookup
+    fun updateWhoisQuery(value: String) {
+        _ipToolsState.update { it.copy(whoisQuery = value, whoisError = null) }
+    }
+
+    fun startWhoisLookup() {
+        val raw = _ipToolsState.value.whoisQuery.trim()
+        val normalized = IpToolsEngine.normalizeDomainOrIpInput(raw)
+        if (!IpToolsEngine.isValidHostOrIp(normalized)) {
+            _ipToolsState.update {
+                it.copy(whoisError = "نام دامنه یا آدرس IP معتبر وارد کنید (مثال: github.com یا 8.8.8.8).")
+            }
+            return
+        }
+
+        whoisJob?.cancel()
+        _ipToolsState.update {
+            it.copy(whoisRunning = true, whoisResult = null, whoisError = null)
+        }
+        whoisJob = viewModelScope.launch {
+            try {
+                val res = IpToolsEngine.runWhoisLookup(raw)
+                res.onSuccess { whois ->
+                    _ipToolsState.update { it.copy(whoisRunning = false, whoisResult = whois) }
+                }.onFailure { err ->
+                    _ipToolsState.update {
+                        it.copy(
+                            whoisRunning = false,
+                            whoisError = IpToolsEngine.sanitizeNetworkErrorMessage(err.localizedMessage ?: err.message)
+                        )
+                    }
+                }
+            } catch (_: CancellationException) {
+                _ipToolsState.update { it.copy(whoisRunning = false) }
+            }
+        }
+    }
+
+    fun stopWhoisLookup() {
+        whoisJob?.cancel()
+        whoisJob = null
+        _ipToolsState.update { it.copy(whoisRunning = false) }
+    }
+
+    fun clearWhoisResult() {
+        _ipToolsState.update { it.copy(whoisResult = null, whoisError = null) }
+    }
+
+    // IP Blacklist / Reputation Check
+    fun updateBlacklistIp(value: String) {
+        _ipToolsState.update { it.copy(blacklistIp = value, blacklistError = null) }
+    }
+
+    fun startBlacklistCheck() {
+        val rawIp = _ipToolsState.value.blacklistIp.trim()
+        if (!IpToolsEngine.isValidIpAddress(rawIp)) {
+            _ipToolsState.update {
+                it.copy(blacklistError = "یک آدرس IPv4 یا IPv6 معتبر وارد کنید (مثال: 8.8.8.8 یا 1.1.1.1).")
+            }
+            return
+        }
+
+        blacklistJob?.cancel()
+        _ipToolsState.update {
+            it.copy(blacklistRunning = true, blacklistResult = null, blacklistError = null)
+        }
+        blacklistJob = viewModelScope.launch {
+            try {
+                val res = IpToolsEngine.runIpBlacklistCheck(rawIp)
+                res.onSuccess { check ->
+                    _ipToolsState.update { it.copy(blacklistRunning = false, blacklistResult = check) }
+                }.onFailure { err ->
+                    _ipToolsState.update {
+                        it.copy(
+                            blacklistRunning = false,
+                            blacklistError = IpToolsEngine.sanitizeNetworkErrorMessage(err.localizedMessage ?: err.message)
+                        )
+                    }
+                }
+            } catch (_: CancellationException) {
+                _ipToolsState.update { it.copy(blacklistRunning = false) }
+            }
+        }
+    }
+
+    fun stopBlacklistCheck() {
+        blacklistJob?.cancel()
+        blacklistJob = null
+        _ipToolsState.update { it.copy(blacklistRunning = false) }
+    }
+
+    fun clearBlacklistResult() {
+        _ipToolsState.update { it.copy(blacklistResult = null, blacklistError = null) }
     }
     // endregion
 }

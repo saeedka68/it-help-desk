@@ -222,4 +222,35 @@ interface CommandDao {
 
     @Query("DELETE FROM notes WHERE id = :noteId")
     suspend fun deleteNoteById(noteId: String)
+
+    // Credential Vault
+    @Query("SELECT * FROM vault_entries ORDER BY updatedAt DESC, title ASC")
+    fun observeAllVaultEntries(): Flow<List<VaultEntryEntity>>
+
+    @Query("SELECT * FROM vault_entries ORDER BY updatedAt DESC, title ASC")
+    suspend fun getAllVaultEntriesOnce(): List<VaultEntryEntity>
+
+    @Query("SELECT * FROM vault_entries WHERE id = :id LIMIT 1")
+    suspend fun getVaultEntryById(id: String): VaultEntryEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertVaultEntry(entry: VaultEntryEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertVaultEntries(entries: List<VaultEntryEntity>)
+
+    @Query("DELETE FROM vault_entries WHERE id = :entryId")
+    suspend fun deleteVaultEntryById(entryId: String)
+
+    @Query("DELETE FROM vault_entries")
+    suspend fun deleteAllVaultEntries()
+
+    @Transaction
+    suspend fun replaceAllVaultEntries(entries: List<VaultEntryEntity>) {
+        deleteAllVaultEntries()
+        if (entries.isNotEmpty()) {
+            upsertVaultEntries(entries)
+        }
+    }
 }
+

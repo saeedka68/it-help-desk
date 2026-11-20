@@ -80,6 +80,9 @@ val NavManageDark = Color(0xFF2DD4BF)
 val NavIpToolsLight = Color(0xFF4338CA)
 val NavIpToolsDark = Color(0xFF818CF8)
 
+val NavVaultLight = Color(0xFF047857)
+val NavVaultDark = Color(0xFF34D399)
+
 val NotesPinLight = Color(0xFFB45309)
 val NotesPinBgLight = Color(0xFFFEF3C7)
 val NotesPinDark = Color(0xFFFCD34D)
