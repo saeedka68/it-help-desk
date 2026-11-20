@@ -9,7 +9,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
 API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 COMPILE_EXIT_CODE = int(os.environ.get("COMPILE_EXIT_CODE", "0"))
 COMPILE_LOG_PATH = Path(os.environ.get("COMPILE_LOG_PATH", "/tmp/gradle_compile.log"))
