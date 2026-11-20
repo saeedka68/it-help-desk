@@ -19,8 +19,11 @@ jobs:
       github.actor != 'github-actions[bot]'
     runs-on: ubuntu-latest
 
+    env:
+      PUBLIC_RELEASES_REPO: saeedka68/it-help-desk-releases
+
     steps:
-      - name: Checkout full git history
+      - name: Checkout full git history (Private Source Repo)
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -87,8 +90,6 @@ jobs:
         with:
           gradle-version: ${{ steps.gv.outputs.version }}
 
-      # debug.keystore is in .gitignore, so generate a temporary one to satisfy Gradle debugConfig
-      # before optionally re-signing the APK with the persistent release keystore.
       - name: Create temporary Gradle debug keystore
         run: |
           keytool -genkeypair -v \
@@ -99,9 +100,6 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US"
 
-      # The project's gradle.properties forces Kotlin in-process + parallel mode
-      # (for the AI Studio sandbox), which breaks KSP on GitHub runners.
-      # Override those settings from the command line only for this build.
       - name: Build APK with computed version
         run: |
           if [ -f ./gradlew ]; then
@@ -165,11 +163,20 @@ jobs:
           name: app-debug-apk
           path: ${{ steps.apk.outputs.apk_path }}
 
-      - name: Publish GitHub Release
+      - name: Checkout Public Releases Repository
+        if: github.ref == 'refs/heads/main'
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.PUBLIC_RELEASES_REPO }}
+          token: ${{ secrets.RELEASES_REPO_TOKEN }}
+          path: releases-repo
+          ref: main
+
+      - name: Publish GitHub Release to Public Repo
         if: github.ref == 'refs/heads/main'
         id: release
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
         run: |
           set -euo pipefail
           TAG="${{ steps.version.outputs.tag }}"
@@ -178,20 +185,22 @@ jobs:
           VERSION_CODE="${{ steps.version.outputs.version_code }}"
           VERSION_NAME="${{ steps.version.outputs.version_name }}"
 
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$APK_PATH" --clobber
+          if gh release view "$TAG" --repo "${PUBLIC_RELEASES_REPO}" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_PATH" --repo "${PUBLIC_RELEASES_REPO}" --clobber
           else
             gh release create "$TAG" "$APK_PATH" \
+              --repo "${PUBLIC_RELEASES_REPO}" \
               --target main \
               --title "IT Toolkit ${TAG}" \
               --notes "انتشار خودکار نسخه ${VERSION_NAME} (کد نسخه: ${VERSION_CODE})"
           fi
 
-          DOWNLOAD_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/${APK_NAME}"
+          DOWNLOAD_URL="https://github.com/${PUBLIC_RELEASES_REPO}/releases/download/${TAG}/${APK_NAME}"
           echo "download_url=${DOWNLOAD_URL}" >> "$GITHUB_OUTPUT"
 
-      - name: Update update.json and push to main
+      - name: Update update.json and push to Public Repo
         if: github.ref == 'refs/heads/main'
+        working-directory: releases-repo
         env:
           VERSION_CODE: ${{ steps.version.outputs.version_code }}
           VERSION_NAME: ${{ steps.version.outputs.version_name }}
@@ -256,7 +265,7 @@ jobs:
             fi
 
             if git push origin HEAD:main; then
-              echo "Successfully pushed update.json to main."
+              echo "Successfully pushed update.json to public repo main."
               exit 0
             fi
 
