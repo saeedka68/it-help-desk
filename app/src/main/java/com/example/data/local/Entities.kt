@@ -141,3 +141,25 @@ data class SshKnownHostEntity(
     val firstTrustedAt: Long = System.currentTimeMillis(),
     val lastVerifiedAt: Long = System.currentTimeMillis()
 )
+
+@Entity(
+    tableName = "contracts",
+    indices = [
+        Index(value = ["endDateMillis"]),
+        Index(value = ["category"])
+    ]
+)
+data class ContractEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val partyOrVendor: String = "",
+    val category: String = "",
+    val contractCode: String = "",
+    val startDateMillis: Long,
+    val endDateMillis: Long,
+    val reminderDaysBefore: Int = 30,
+    val autoNotify: Boolean = true,
+    val notes: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)

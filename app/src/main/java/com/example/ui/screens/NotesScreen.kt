@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.StickyNote2
 import androidx.compose.material.icons.rounded.Terminal
@@ -67,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.CommandCategoryEntity
 import com.example.data.local.CommandItemEntity
+import com.example.data.local.NoteDraftDto
 import com.example.data.local.NoteEntity
 import com.example.ui.MainUiState
 import com.example.ui.components.CloudPillButton
@@ -79,6 +81,9 @@ import java.util.Locale
 @Composable
 fun NotesScreen(
     uiState: MainUiState,
+    latestNoteDraft: NoteDraftDto? = null,
+    onRestoreNoteDraft: (NoteDraftDto) -> Unit = {},
+    onDismissNoteDraft: (String) -> Unit = {},
     onSearchQueryChange: (String) -> Unit,
     onSelectTagFilter: (String) -> Unit,
     onTogglePinnedFilter: () -> Unit,
@@ -290,6 +295,67 @@ fun NotesScreen(
                     onClick = { onSelectTagFilter(tag) },
                     testTag = "notes_filter_tag_$tag"
                 )
+            }
+        }
+
+        latestNoteDraft?.let { draft ->
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f),
+                border = BorderStroke(1.dp, cloudTokens.navNotesAccent.copy(alpha = 0.4f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 8.dp)
+                    .testTag("notes_banner_draft_card")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Restore,
+                        contentDescription = null,
+                        tint = cloudTokens.navNotesAccent
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "پیش‌نویس ذخیره‌نشده یادداشت",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        val snippet = draft.title.ifBlank { draft.content }.trim()
+                        if (snippet.isNotEmpty()) {
+                            Text(
+                                text = snippet,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    TextButton(
+                        onClick = { onRestoreNoteDraft(draft) },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("notes_banner_restore_draft")
+                    ) {
+                        Text("ادامه و بازیابی", color = cloudTokens.navNotesAccent, fontWeight = FontWeight.Bold)
+                    }
+                    IconButton(
+                        onClick = { onDismissNoteDraft(draft.targetKey) },
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Clear,
+                            contentDescription = "حذف پیش‌نویس"
+                        )
+                    }
+                }
             }
         }
 

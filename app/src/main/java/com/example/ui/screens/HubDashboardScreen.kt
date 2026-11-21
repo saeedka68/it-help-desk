@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.EventNote
 import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.DarkMode
@@ -203,8 +204,17 @@ fun HubDashboardScreen(
                 )
             ),
             HubGroup(
-                titleFa = "امنیت و تنظیمات",
+                titleFa = "مدیریت، امنیت و تنظیمات",
                 items = listOf(
+                    HubTileItem(
+                        route = "contracts",
+                        titleFa = "قراردادها و تمدیدها",
+                        subtitleFa = "اولویت‌بندی سررسیدهای شمسی، تمدید ۱ ساله و هشدار انقضا",
+                        badgeFa = "تمدیدها",
+                        icon = Icons.AutoMirrored.Rounded.EventNote,
+                        style = cloudTokens.contractsStyle,
+                        testTag = "hub_card_contracts"
+                    ),
                     HubTileItem(
                         route = "vault",
                         titleFa = "خزانه حساب‌ها",

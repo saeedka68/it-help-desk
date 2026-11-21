@@ -284,5 +284,21 @@ interface CommandDao {
 
     @Query("DELETE FROM ssh_known_hosts")
     suspend fun deleteAllKnownHosts()
+
+    // Contracts & Renewals (Default priority order: nearest expiration first)
+    @Query("SELECT * FROM contracts ORDER BY endDateMillis ASC, updatedAt DESC, title ASC")
+    fun observeAllContracts(): Flow<List<ContractEntity>>
+
+    @Query("SELECT * FROM contracts ORDER BY endDateMillis ASC, updatedAt DESC, title ASC")
+    suspend fun getAllContractsOnce(): List<ContractEntity>
+
+    @Query("SELECT * FROM contracts WHERE id = :id LIMIT 1")
+    suspend fun getContractById(id: String): ContractEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertContract(contract: ContractEntity)
+
+    @Query("DELETE FROM contracts WHERE id = :id")
+    suspend fun deleteContractById(id: String)
 }
 

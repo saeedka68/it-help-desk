@@ -20,6 +20,21 @@ data class Soft3DSectionStyle(
     val gradientEnd: Color
 )
 
+data class ContractToneStyle(
+    val containerColor: Color,
+    val contentColor: Color,
+    val borderColor: Color,
+    val indicatorColor: Color
+)
+
+data class ContractSpectrumTokens(
+    val safe: ContractToneStyle,
+    val caution: ContractToneStyle,
+    val warning: ContractToneStyle,
+    val critical: ContractToneStyle,
+    val expired: ContractToneStyle
+)
+
 data class CloudThemeTokens(
     val isDark: Boolean,
     val backgroundTop: Color,
@@ -37,6 +52,7 @@ data class CloudThemeTokens(
     val navRemoteAccent: Color,
     val navVaultAccent: Color,
     val navManageAccent: Color,
+    val navContractsAccent: Color,
     val menuStyle: Soft3DSectionStyle,
     val favoritesStyle: Soft3DSectionStyle,
     val notesStyle: Soft3DSectionStyle,
@@ -44,8 +60,10 @@ data class CloudThemeTokens(
     val remoteStyle: Soft3DSectionStyle,
     val vaultStyle: Soft3DSectionStyle,
     val manageStyle: Soft3DSectionStyle,
+    val contractsStyle: Soft3DSectionStyle,
     val notePinBg: Color,
-    val notePinText: Color
+    val notePinText: Color,
+    val contractSpectrum: ContractSpectrumTokens
 )
 
 private val LightCloudTokens = CloudThemeTokens(
@@ -65,6 +83,7 @@ private val LightCloudTokens = CloudThemeTokens(
     navRemoteAccent = NavRemoteLight,
     navVaultAccent = NavVaultLight,
     navManageAccent = NavManageLight,
+    navContractsAccent = NavContractsLight,
     menuStyle = Soft3DSectionStyle(NavMenuLight, NavMenuGradientStartLight, NavMenuGradientEndLight),
     favoritesStyle = Soft3DSectionStyle(NavFavoritesLight, NavFavoritesGradientStartLight, NavFavoritesGradientEndLight),
     notesStyle = Soft3DSectionStyle(NavNotesLight, NavNotesGradientStartLight, NavNotesGradientEndLight),
@@ -72,8 +91,16 @@ private val LightCloudTokens = CloudThemeTokens(
     remoteStyle = Soft3DSectionStyle(NavRemoteLight, NavRemoteGradientStartLight, NavRemoteGradientEndLight),
     vaultStyle = Soft3DSectionStyle(NavVaultLight, NavVaultGradientStartLight, NavVaultGradientEndLight),
     manageStyle = Soft3DSectionStyle(NavManageLight, NavManageGradientStartLight, NavManageGradientEndLight),
+    contractsStyle = Soft3DSectionStyle(NavContractsLight, NavContractsGradientStartLight, NavContractsGradientEndLight),
     notePinBg = NotesPinBgLight,
-    notePinText = NotesPinLight
+    notePinText = NotesPinLight,
+    contractSpectrum = ContractSpectrumTokens(
+        safe = ContractToneStyle(ContractSafeBgLight, ContractSafeTextLight, ContractSafeBorderLight, ContractSafeIndicatorLight),
+        caution = ContractToneStyle(ContractCautionBgLight, ContractCautionTextLight, ContractCautionBorderLight, ContractCautionIndicatorLight),
+        warning = ContractToneStyle(ContractWarningBgLight, ContractWarningTextLight, ContractWarningBorderLight, ContractWarningIndicatorLight),
+        critical = ContractToneStyle(ContractCriticalBgLight, ContractCriticalTextLight, ContractCriticalBorderLight, ContractCriticalIndicatorLight),
+        expired = ContractToneStyle(ContractExpiredBgLight, ContractExpiredTextLight, ContractExpiredBorderLight, ContractExpiredIndicatorLight)
+    )
 )
 
 private val DarkCloudTokens = CloudThemeTokens(
@@ -93,6 +120,7 @@ private val DarkCloudTokens = CloudThemeTokens(
     navRemoteAccent = NavRemoteDark,
     navVaultAccent = NavVaultDark,
     navManageAccent = NavManageDark,
+    navContractsAccent = NavContractsDark,
     menuStyle = Soft3DSectionStyle(NavMenuDark, NavMenuGradientStartDark, NavMenuGradientEndDark),
     favoritesStyle = Soft3DSectionStyle(NavFavoritesDark, NavFavoritesGradientStartDark, NavFavoritesGradientEndDark),
     notesStyle = Soft3DSectionStyle(NavNotesDark, NavNotesGradientStartDark, NavNotesGradientEndDark),
@@ -100,8 +128,16 @@ private val DarkCloudTokens = CloudThemeTokens(
     remoteStyle = Soft3DSectionStyle(NavRemoteDark, NavRemoteGradientStartDark, NavRemoteGradientEndDark),
     vaultStyle = Soft3DSectionStyle(NavVaultDark, NavVaultGradientStartDark, NavVaultGradientEndDark),
     manageStyle = Soft3DSectionStyle(NavManageDark, NavManageGradientStartDark, NavManageGradientEndDark),
+    contractsStyle = Soft3DSectionStyle(NavContractsDark, NavContractsGradientStartDark, NavContractsGradientEndDark),
     notePinBg = NotesPinBgDark,
-    notePinText = NotesPinDark
+    notePinText = NotesPinDark,
+    contractSpectrum = ContractSpectrumTokens(
+        safe = ContractToneStyle(ContractSafeBgDark, ContractSafeTextDark, ContractSafeBorderDark, ContractSafeIndicatorDark),
+        caution = ContractToneStyle(ContractCautionBgDark, ContractCautionTextDark, ContractCautionBorderDark, ContractCautionIndicatorDark),
+        warning = ContractToneStyle(ContractWarningBgDark, ContractWarningTextDark, ContractWarningBorderDark, ContractWarningIndicatorDark),
+        critical = ContractToneStyle(ContractCriticalBgDark, ContractCriticalTextDark, ContractCriticalBorderDark, ContractCriticalIndicatorDark),
+        expired = ContractToneStyle(ContractExpiredBgDark, ContractExpiredTextDark, ContractExpiredBorderDark, ContractExpiredIndicatorDark)
+    )
 )
 
 val LocalCloudTokens = staticCompositionLocalOf { LightCloudTokens }

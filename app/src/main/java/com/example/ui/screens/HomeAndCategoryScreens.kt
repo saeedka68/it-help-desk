@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.Star
@@ -83,11 +84,13 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
 import com.example.data.local.AttachmentEntity
 import com.example.data.local.CommandCategoryEntity
+import com.example.data.local.CommandDraftDto
 import com.example.data.local.CommandItemEntity
 import com.example.ui.HomeFilter
 import com.example.ui.MainUiState
@@ -101,6 +104,9 @@ import com.example.ui.theme.LocalCloudTokens
 @Composable
 fun HomeScreen(
     uiState: MainUiState,
+    latestCommandDraft: CommandDraftDto? = null,
+    onRestoreCommandDraft: (CommandDraftDto) -> Unit = {},
+    onDismissCommandDraft: (String) -> Unit = {},
     onSearchQueryChange: (String) -> Unit,
     onSelectFilter: (HomeFilter) -> Unit,
     onCategoryClick: (String) -> Unit,
@@ -418,6 +424,68 @@ fun HomeScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
+                    // Optional Auto-Draft recovery banner
+                    latestCommandDraft?.let { draft ->
+                        item(span = { GridItemSpan(columns) }) {
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("commands_banner_draft_card")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Restore,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "پیش‌نویس ذخیره‌نشده دستور",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        val snippet = draft.titleFa.ifBlank { draft.command }.trim()
+                                        if (snippet.isNotEmpty()) {
+                                            Text(
+                                                text = snippet,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    TextButton(
+                                        onClick = { onRestoreCommandDraft(draft) },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("commands_banner_restore_draft")
+                                    ) {
+                                        Text("ادامه و بازیابی", fontWeight = FontWeight.Bold)
+                                    }
+                                    IconButton(
+                                        onClick = { onDismissCommandDraft(draft.targetKey) },
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "حذف پیش‌نویس"
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     // Hero Info & Quick Actions Banner
                     item(span = { GridItemSpan(columns) }) {
                         HeroMenuBanner(

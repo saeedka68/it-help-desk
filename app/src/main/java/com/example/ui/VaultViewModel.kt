@@ -39,6 +39,11 @@ sealed interface VaultSyncUiState {
     data class Error(val messageFa: String, val rolledBack: Boolean = false) : VaultSyncUiState
 }
 
+data class VaultEditorSession(
+    val editingEntry: VaultEntryEntity? = null,
+    val initialPlainPassword: String = ""
+)
+
 data class VaultUiState(
     val isUnlocked: Boolean = false,
     val authErrorMessage: String? = null,
@@ -52,7 +57,8 @@ data class VaultUiState(
     val settings: AppSettings = AppSettings(),
     val hasVaultSnapshot: Boolean = false,
     val syncState: VaultSyncUiState = VaultSyncUiState.Idle,
-    val pendingCsvTable: ParsedCsvTable? = null
+    val pendingCsvTable: ParsedCsvTable? = null,
+    val editorSession: VaultEditorSession? = null
 ) {
     val availableCategories: List<String>
         get() = entries
@@ -101,6 +107,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     private val clipboardCopiedTitle = MutableStateFlow("")
     private val syncState = MutableStateFlow<VaultSyncUiState>(VaultSyncUiState.Idle)
     private val pendingCsvTable = MutableStateFlow<ParsedCsvTable?>(null)
+    private val editorSession = MutableStateFlow<VaultEditorSession?>(null)
 
     private var clipboardClearJob: Job? = null
     private var lastCopiedSecretValue: String? = null
@@ -128,7 +135,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         clipboardCopiedTitle,
         preferences.settingsFlow,
         syncState,
-        pendingCsvTable
+        pendingCsvTable,
+        editorSession
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val entries = values[3] as List<VaultEntryEntity>
@@ -149,13 +157,26 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             settings = settings,
             hasVaultSnapshot = repository.hasVaultSnapshot() || settings.lastVaultSnapshotAt > 0L,
             syncState = values[10] as VaultSyncUiState,
-            pendingCsvTable = values[11] as ParsedCsvTable?
+            pendingCsvTable = values[11] as ParsedCsvTable?,
+            editorSession = values[12] as VaultEditorSession?
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = VaultUiState()
     )
+
+    fun openNewVaultEditor() {
+        editorSession.value = VaultEditorSession(editingEntry = null, initialPlainPassword = "")
+    }
+
+    fun openEditVaultEditor(entry: VaultEntryEntity, plainPassword: String) {
+        editorSession.value = VaultEditorSession(editingEntry = entry, initialPlainPassword = plainPassword)
+    }
+
+    fun closeVaultEditor() {
+        editorSession.value = null
+    }
 
     fun onUnlockSucceeded() {
         authErrorMessage.value = null
@@ -172,6 +193,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         isUnlocked.value = false
         revealedPasswords.value = emptyMap()
         pendingCsvTable.value = null
+        editorSession.value = null
     }
 
     fun updateSearchQuery(query: String) {

@@ -1,0 +1,296 @@
+package com.example
+
+import android.content.Context
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedDispatcherOwner
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.local.CommandCategoryEntity
+import com.example.data.local.CommandItemEntity
+import com.example.data.local.DraftAttachmentDto
+import com.example.data.local.DraftStorage
+import com.example.data.local.NoteEntity
+import com.example.data.local.SavedAttachmentFile
+import com.example.ui.CommandEditorFormState
+import com.example.ui.NoteEditorFormState
+import com.example.ui.screens.CommandEditorScreen
+import com.example.ui.screens.NoteEditorScreen
+import com.example.ui.theme.ITCommandsTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class EditorDraftAndExitTest {
+
+    @get:Rule
+    val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun `note hasUnsavedChanges accurately detects create and edit diffs`() {
+        val freshNew = NoteEditorFormState.fromNote(
+            editingNote = null,
+            initialLinkedCategoryId = "cat_net",
+            initialLinkedCommandId = "cmd_1"
+        )
+        assertFalse(freshNew.hasUnsavedChanges)
+
+        val typedNew = freshNew.copy(content = "بررسی پینگ گیت‌وی")
+        assertTrue(typedNew.hasUnsavedChanges)
+        assertFalse(typedNew.copy(content = "   ").hasUnsavedChanges)
+
+        val existing = NoteEntity(
+            id = "n1",
+            title = "DNS داخلی",
+            content = "10.0.0.2",
+            tag = "شبکه",
+            linkedCategoryId = "cat_net",
+            linkedCategoryTitleSnapshot = "شبکه",
+            linkedCommandId = null,
+            linkedCommandTitleSnapshot = "",
+            isPinned = false,
+            updatedAt = 200L
+        )
+        val editForm = NoteEditorFormState.fromNote(existing)
+        assertFalse(editForm.hasUnsavedChanges)
+
+        val editedTitle = editForm.copy(title = "DNS داخلی جدید")
+        assertTrue(editedTitle.hasUnsavedChanges)
+        assertFalse(editedTitle.copy(title = "DNS داخلی").hasUnsavedChanges)
+
+        val pinnedToggle = editForm.copy(isPinned = true)
+        assertTrue(pinnedToggle.hasUnsavedChanges)
+    }
+
+    @Test
+    fun `command hasUnsavedChanges detects code changes and deferred attachment deletions`() {
+        val cats = listOf(
+            CommandCategoryEntity(
+                id = "cat1",
+                titleFa = "شبکه",
+                subtitleFa = "توضیح",
+                iconKey = "network",
+                accentHex = 0xFF1565C0L,
+                sortOrder = 1,
+                isCustom = false
+            )
+        )
+        val newCmd = CommandEditorFormState.fromCommand(
+            editingCommand = null,
+            initialCategoryId = "cat1",
+            categories = cats
+        )
+        assertFalse(newCmd.hasUnsavedChanges)
+        assertTrue(newCmd.copy(command = "ipconfig /flushdns").hasUnsavedChanges)
+        assertTrue(newCmd.copy(requiresAdmin = false).hasUnsavedChanges)
+
+        val existingCmd = CommandItemEntity(
+            id = "c1",
+            categoryId = "cat1",
+            command = "ping 8.8.8.8",
+            titleFa = "تست پینگ",
+            descriptionFa = "بررسی اتصال",
+            notesFa = "",
+            shellType = "CMD",
+            requiresAdmin = false,
+            isFavorite = false,
+            isCustom = true,
+            lastCopiedAt = 0L,
+            copyCount = 0,
+            sortOrder = 1
+        )
+        val editForm = CommandEditorFormState.fromCommand(existingCmd, "cat1", cats)
+        assertFalse(editForm.hasUnsavedChanges)
+        assertTrue(editForm.copy(pendingDeleteAttachmentIds = setOf("att_1")).hasUnsavedChanges)
+    }
+
+    @Test
+    fun `draft storage persists, restores, and cleans up note and command auto-drafts`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val draftFile = File(context.filesDir, "editor_drafts.json")
+        if (draftFile.exists()) draftFile.delete()
+
+        val tempAttachment = File(context.filesDir, "draft_temp_attach.txt").apply {
+            writeText("test attachment")
+        }
+
+        val storage = DraftStorage(context)
+        val noteForm = NoteEditorFormState.fromNote(null).copy(
+            title = "پیش‌نویس یادداشت",
+            content = "متن مهم ذخیره‌نشده",
+            selectedTagPreset = "__CUSTOM__",
+            customTagInput = "فایروال"
+        )
+        storage.saveNoteDraft(noteForm.toDraftDto(12345L))
+
+        val cmdForm = CommandEditorFormState.fromCommand(null, "cat1", emptyList()).copy(
+            titleFa = "دستور پیش‌نویس",
+            command = "netstat -ano",
+            pendingFiles = listOf(
+                SavedAttachmentFile(
+                    id = "att_temp",
+                    fileName = "draft_temp_attach.txt",
+                    mimeType = "text/plain",
+                    localPath = tempAttachment.absolutePath,
+                    sizeBytes = tempAttachment.length(),
+                    isImage = false
+                )
+            )
+        )
+        storage.saveCommandDraft(cmdForm.toDraftDto(23456L))
+
+        // Simulate fresh app restart
+        val reloaded = DraftStorage(context)
+        val restoredNoteDraft = reloaded.getNoteDraft(DraftStorage.KEY_NEW)
+        val restoredCmdDraft = reloaded.getCommandDraft(DraftStorage.KEY_NEW)
+        assertNotNull(restoredNoteDraft)
+        assertNotNull(restoredCmdDraft)
+        assertEquals("پیش‌نویس یادداشت", restoredNoteDraft!!.title)
+        assertEquals("فایروال", restoredNoteDraft.customTagInput)
+        assertEquals("netstat -ano", restoredCmdDraft!!.command)
+
+        val restoredNoteForm = NoteEditorFormState.fromNote(null, recoveryDraft = restoredNoteDraft)
+            .let { it.withRestoredDraft(it.availableRecoveryDraft!!) }
+        assertEquals("متن مهم ذخیره‌نشده", restoredNoteForm.content)
+
+        // Clear note draft and clear command draft with file cleanup
+        reloaded.clearNoteDraft(DraftStorage.KEY_NEW)
+        reloaded.clearCommandDraft(DraftStorage.KEY_NEW, deletePendingAttachmentFiles = true)
+
+        assertNull(reloaded.getNoteDraft(DraftStorage.KEY_NEW))
+        assertNull(reloaded.getCommandDraft(DraftStorage.KEY_NEW))
+        assertFalse(tempAttachment.exists())
+        assertTrue(DraftAttachmentDto.fromSavedAttachmentFile(cmdForm.pendingFiles.first()).fileName == "draft_temp_attach.txt")
+    }
+
+    @Test
+    fun `note editor blocks top-back and system-back with unsaved changes dialog`() {
+        var formState by mutableStateOf(NoteEditorFormState.fromNote(null))
+        var cleanExitCount = 0
+        var discardExitCount = 0
+
+        composeRule.setContent {
+            ITCommandsTheme {
+                NoteEditorScreen(
+                    form = formState,
+                    draftSavedAt = null,
+                    categories = emptyList(),
+                    commands = emptyList(),
+                    onUpdateForm = { transform -> formState = transform(formState) },
+                    onRestoreDraft = {},
+                    onDismissDraft = {},
+                    onNavigateBackClean = { cleanExitCount++ },
+                    onDiscardAndExit = { discardExitCount++ },
+                    onSave = { _, _ -> }
+                )
+            }
+        }
+
+        // Empty form exits cleanly on TopAppBar back without dialog
+        composeRule.onNodeWithTag("note_editor_top_back").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, cleanExitCount)
+        assertEquals(0, discardExitCount)
+
+        // Type unsaved text
+        composeRule.onNodeWithTag("input_note_content").performTextInput("تغییرات جدید تست")
+        composeRule.waitForIdle()
+        assertTrue(formState.hasUnsavedChanges)
+
+        // TopAppBar back opens discard warning dialog
+        composeRule.onNodeWithTag("note_editor_top_back").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("note_stay_continue_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("note_discard_exit_btn").assertIsDisplayed()
+
+        // Choose "ماندن و ادامه" -> keeps text and stays open
+        composeRule.onNodeWithTag("note_stay_continue_btn").performClick()
+        composeRule.waitForIdle()
+        assertEquals(0, discardExitCount)
+        assertEquals("تغییرات جدید تست", formState.content)
+
+        // System Back gesture / button triggers the same discard dialog
+        composeRule.runOnUiThread {
+            (composeRule.activity as OnBackPressedDispatcherOwner).onBackPressedDispatcher.onBackPressed()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("note_discard_exit_btn").assertIsDisplayed()
+
+        // Choose "خروج بدون ذخیره" -> triggers discard callback
+        composeRule.onNodeWithTag("note_discard_exit_btn").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, discardExitCount)
+    }
+
+    @Test
+    fun `command editor intercepts top-back with two-option discard dialog`() {
+        val cats = listOf(
+            CommandCategoryEntity(
+                id = "cat1",
+                titleFa = "شبکه",
+                subtitleFa = "دستورات شبکه",
+                iconKey = "network",
+                accentHex = 0xFF1565C0L,
+                sortOrder = 1,
+                isCustom = false
+            )
+        )
+        var formState by mutableStateOf(
+            CommandEditorFormState.fromCommand(
+                editingCommand = null,
+                initialCategoryId = "cat1",
+                categories = cats
+            )
+        )
+        var discardCount = 0
+
+        composeRule.setContent {
+            ITCommandsTheme {
+                CommandEditorScreen(
+                    form = formState,
+                    draftSavedAt = null,
+                    categories = cats,
+                    onUpdateForm = { transform -> formState = transform(formState) },
+                    onAddPendingAttachment = {},
+                    onRemoveAttachment = {},
+                    onRestoreDraft = {},
+                    onDismissDraft = {},
+                    onNavigateBackClean = {},
+                    onDiscardAndExit = { discardCount++ },
+                    onSave = { _, _ -> }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("input_command_code").performTextInput("tracert 1.1.1.1")
+        composeRule.waitForIdle()
+        assertTrue(formState.hasUnsavedChanges)
+
+        composeRule.onNodeWithTag("command_editor_top_back").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("ماندن و ادامه").assertIsDisplayed()
+        composeRule.onNodeWithText("خروج بدون ذخیره").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("command_discard_exit_btn").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, discardCount)
+    }
+}

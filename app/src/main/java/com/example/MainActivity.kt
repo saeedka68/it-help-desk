@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.EventNote
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Lan
@@ -53,6 +54,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,10 +79,12 @@ import androidx.navigation.navArgument
 import com.example.data.OnlineUpdateResult
 import com.example.data.local.AttachmentEntity
 import com.example.data.local.AttachmentStorage
-import com.example.data.local.CommandCategoryEntity
 import com.example.data.local.CommandItemEntity
 import com.example.data.local.NoteEntity
-import com.example.data.local.VaultEntryEntity
+import com.example.data.local.PersianCalendarUtils
+import com.example.data.worker.ContractReminderWorker
+import com.example.ui.ContractViewModel
+import com.example.ui.ContractsUiState
 import com.example.ui.GitHubPushUiState
 import com.example.ui.MainViewModel
 import com.example.ui.RemoteUiState
@@ -96,13 +100,15 @@ import com.example.ui.components.SkyCloudBackdrop
 import com.example.ui.components.TextFileViewerDialog
 import com.example.ui.screens.CategoryDetailScreen
 import com.example.ui.screens.CategoryEditorSheet
-import com.example.ui.screens.CommandEditorSheet
+import com.example.ui.screens.CommandEditorScreen
+import com.example.ui.screens.ContractEditorDialog
+import com.example.ui.screens.ContractsScreen
 import com.example.ui.screens.CsvImportMappingDialog
 import com.example.ui.screens.FavoritesAndRecentScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.HubDashboardScreen
 import com.example.ui.screens.IpToolsScreen
-import com.example.ui.screens.NoteEditorSheet
+import com.example.ui.screens.NoteEditorScreen
 import com.example.ui.screens.NotesScreen
 import com.example.ui.screens.ParameterBuilderSheet
 import com.example.ui.screens.SshRdpScreen
@@ -119,11 +125,14 @@ const val ROUTE_HUB = "hub"
 const val ROUTE_MENU = "menu"
 const val ROUTE_FAVORITES = "favorites"
 const val ROUTE_NOTES = "notes"
+const val ROUTE_CONTRACTS = "contracts"
 const val ROUTE_VAULT = "vault"
 const val ROUTE_IP_TOOLS = "ip_tools"
 const val ROUTE_SSH_RDP = "ssh_rdp"
 const val ROUTE_MANAGE = "manage"
 const val ROUTE_CATEGORY_DETAIL = "category_detail/{categoryId}"
+const val ROUTE_NOTE_EDITOR = "note_editor"
+const val ROUTE_COMMAND_EDITOR = "command_editor"
 
 private tailrec fun Context.findFragmentActivity(): FragmentActivity? = when (this) {
     is FragmentActivity -> this
@@ -139,9 +148,11 @@ class MainActivity : FragmentActivity() {
             val viewModel: MainViewModel = viewModel()
             val vaultViewModel: VaultViewModel = viewModel()
             val remoteViewModel: RemoteViewModel = viewModel()
+            val contractViewModel: ContractViewModel = viewModel()
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val vaultUiState by vaultViewModel.uiState.collectAsStateWithLifecycle()
             val remoteUiState by remoteViewModel.uiState.collectAsStateWithLifecycle()
+            val contractUiState by contractViewModel.uiState.collectAsStateWithLifecycle()
             val ipToolsState by viewModel.ipToolsState.collectAsStateWithLifecycle()
             val updateState by viewModel.updateUiState.collectAsStateWithLifecycle()
             val gitHubPushState by viewModel.gitHubPushUiState.collectAsStateWithLifecycle()
@@ -152,9 +163,11 @@ class MainActivity : FragmentActivity() {
                     viewModel = viewModel,
                     vaultViewModel = vaultViewModel,
                     remoteViewModel = remoteViewModel,
+                    contractViewModel = contractViewModel,
                     uiState = uiState,
                     vaultUiState = vaultUiState,
                     remoteUiState = remoteUiState,
+                    contractUiState = contractUiState,
                     ipToolsState = ipToolsState,
                     updateState = updateState,
                     gitHubPushState = gitHubPushState,
@@ -170,9 +183,11 @@ fun ITCommandsApp(
     viewModel: MainViewModel,
     vaultViewModel: VaultViewModel,
     remoteViewModel: RemoteViewModel,
+    contractViewModel: ContractViewModel,
     uiState: com.example.ui.MainUiState,
     vaultUiState: VaultUiState,
     remoteUiState: RemoteUiState,
+    contractUiState: ContractsUiState,
     ipToolsState: com.example.ui.IpToolsUiState,
     updateState: com.example.ui.UpdateUiState,
     gitHubPushState: GitHubPushUiState,
@@ -185,36 +200,68 @@ fun ITCommandsApp(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    // Modal sheet states
-    var showCommandEditor by remember { mutableStateOf(false) }
-    var editingCommand by remember { mutableStateOf<CommandItemEntity?>(null) }
-    var editorInitialCategoryId by remember { mutableStateOf("") }
+    val noteEditorState by viewModel.noteEditorState.collectAsStateWithLifecycle()
+    val commandEditorState by viewModel.commandEditorState.collectAsStateWithLifecycle()
+    val noteDrafts by viewModel.noteDrafts.collectAsStateWithLifecycle()
+    val commandDrafts by viewModel.commandDrafts.collectAsStateWithLifecycle()
+    val noteDraftSavedAt by viewModel.noteDraftSavedAt.collectAsStateWithLifecycle()
+    val commandDraftSavedAt by viewModel.commandDraftSavedAt.collectAsStateWithLifecycle()
 
-    val showCategoryEditorState = remember { mutableStateOf(false) }
-    var showCategoryEditor by showCategoryEditorState
-    var editingCategory by remember { mutableStateOf<CommandCategoryEntity?>(null) }
+    val latestNoteDraft = remember(noteDrafts) { noteDrafts.values.maxByOrNull { it.updatedAt } }
+    val latestCommandDraft = remember(commandDrafts) { commandDrafts.values.maxByOrNull { it.updatedAt } }
 
-    var showNoteEditor by remember { mutableStateOf(false) }
-    var editingNote by remember { mutableStateOf<NoteEntity?>(null) }
-    var noteInitialCategoryId by remember { mutableStateOf<String?>(null) }
-    var noteInitialCommandId by remember { mutableStateOf<String?>(null) }
-
-    var showVaultEditor by remember { mutableStateOf(false) }
-    var editingVaultEntry by remember { mutableStateOf<VaultEntryEntity?>(null) }
-    var editingVaultPlainPassword by remember { mutableStateOf("") }
-    var showVaultSyncSheet by remember { mutableStateOf(false) }
+    // Modal sheet & dialog states (saveable across theme/config changes)
+    var showCategoryEditor by rememberSaveable { mutableStateOf(false) }
+    var editingCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showVaultSyncSheet by rememberSaveable { mutableStateOf(false) }
 
     var parameterTarget by remember { mutableStateOf<Pair<CommandItemEntity, List<String>>?>(null) }
     var deleteCommandTarget by remember { mutableStateOf<CommandItemEntity?>(null) }
     var attachChoiceTarget by remember { mutableStateOf<CommandItemEntity?>(null) }
-    var pendingAttachCommandId by remember { mutableStateOf(AttachmentEntity.GENERAL_LIBRARY_ID) }
+    var pendingAttachCommandId by rememberSaveable { mutableStateOf(AttachmentEntity.GENERAL_LIBRARY_ID) }
     var viewingAttachment by remember { mutableStateOf<AttachmentEntity?>(null) }
 
+    fun safePopBackStack() {
+        viewModel.setHighlightedCommand(null)
+        if (navController.previousBackStackEntry != null) {
+            navController.popBackStack()
+        } else {
+            val popped = navController.popBackStack(ROUTE_HUB, inclusive = false)
+            if (!popped && navController.currentDestination?.route != ROUTE_HUB) {
+                navController.navigate(ROUTE_HUB) {
+                    popUpTo(ROUTE_HUB) { inclusive = false }
+                    launchSingleTop = true
+                }
+            }
+        }
+    }
+
+    fun openNewCommand(categoryId: String = "") {
+        viewModel.openNewCommandEditor(categoryId)
+        navController.navigate(ROUTE_COMMAND_EDITOR) {
+            launchSingleTop = true
+        }
+    }
+
+    fun openEditCommand(cmd: CommandItemEntity) {
+        viewModel.openEditCommandEditor(cmd)
+        navController.navigate(ROUTE_COMMAND_EDITOR) {
+            launchSingleTop = true
+        }
+    }
+
     fun openNewNote(categoryId: String? = null, commandId: String? = null) {
-        editingNote = null
-        noteInitialCategoryId = categoryId
-        noteInitialCommandId = commandId
-        showNoteEditor = true
+        viewModel.openNewNoteEditor(categoryId = categoryId, commandId = commandId)
+        navController.navigate(ROUTE_NOTE_EDITOR) {
+            launchSingleTop = true
+        }
+    }
+
+    fun openEditNote(note: NoteEntity) {
+        viewModel.openEditNoteEditor(note)
+        navController.navigate(ROUTE_NOTE_EDITOR) {
+            launchSingleTop = true
+        }
     }
 
     fun showToastMessage(msg: String) {
@@ -326,6 +373,18 @@ fun ITCommandsApp(
     val showAddCommandFab = currentRoute == ROUTE_MENU || currentRoute?.startsWith("category_detail") == true
     val showAddNoteFab = currentRoute == ROUTE_NOTES
     val showAddVaultFab = currentRoute == ROUTE_VAULT && vaultUiState.isUnlocked
+    val showAddContractFab = currentRoute == ROUTE_CONTRACTS
+
+    // Handle reminder notification deep-link into Contracts & Renewals
+    LaunchedEffect(activity?.intent) {
+        val targetRoute = activity?.intent?.getStringExtra(ContractReminderWorker.EXTRA_TARGET_ROUTE)
+        if (targetRoute == ContractReminderWorker.ROUTE_CONTRACTS_TARGET) {
+            activity.intent.removeExtra(ContractReminderWorker.EXTRA_TARGET_ROUTE)
+            navController.navigate(ROUTE_CONTRACTS) {
+                launchSingleTop = true
+            }
+        }
+    }
 
     // Enable FLAG_SECURE only while Credential Vault tab is displayed to block screenshots & Recent Apps preview.
     DisposableEffect(currentRoute, activity) {
@@ -342,9 +401,12 @@ fun ITCommandsApp(
         }
     }
 
-    // Re-lock Credential Vault when app moves to background (except during CSV SAF picker).
+    // Re-lock Credential Vault & flush Auto-Drafts immediately on background/pause.
     DisposableEffect(lifecycleOwner, activity) {
         val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                viewModel.flushPendingDraftsNow()
+            }
             if (event == Lifecycle.Event.ON_STOP &&
                 activity?.isChangingConfigurations != true &&
                 !vaultViewModel.awaitingExternalPicker
@@ -393,6 +455,7 @@ fun ITCommandsApp(
 
     fun navigateBackToHub() {
         viewModel.setHighlightedCommand(null)
+        if (navController.currentDestination?.route == ROUTE_HUB) return
         val popped = navController.popBackStack(ROUTE_HUB, inclusive = false)
         if (!popped) {
             navController.navigate(ROUTE_HUB) {
@@ -412,9 +475,7 @@ fun ITCommandsApp(
                     ExtendedFloatingActionButton(
                         onClick = {
                             val currentCatId = navBackStackEntry?.arguments?.getString("categoryId").orEmpty()
-                            editingCommand = null
-                            editorInitialCategoryId = currentCatId
-                            showCommandEditor = true
+                            openNewCommand(currentCatId)
                         },
                         icon = {
                             Icon(
@@ -449,11 +510,7 @@ fun ITCommandsApp(
                     )
                 } else if (showAddVaultFab) {
                     ExtendedFloatingActionButton(
-                        onClick = {
-                            editingVaultEntry = null
-                            editingVaultPlainPassword = ""
-                            showVaultEditor = true
-                        },
+                        onClick = { vaultViewModel.openNewVaultEditor() },
                         icon = {
                             Icon(
                                 imageVector = Icons.Rounded.Add,
@@ -468,6 +525,23 @@ fun ITCommandsApp(
                             .shadow(10.dp, RoundedCornerShape(50))
                             .testTag("fab_add_vault")
                     )
+                } else if (showAddContractFab) {
+                    ExtendedFloatingActionButton(
+                        onClick = { contractViewModel.openNewContractEditor() },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "ثبت قرارداد جدید"
+                            )
+                        },
+                        text = { Text("ثبت قرارداد") },
+                        shape = RoundedCornerShape(50),
+                        containerColor = cloudTokens.navContractsAccent,
+                        contentColor = Color.White,
+                        modifier = Modifier
+                            .shadow(10.dp, RoundedCornerShape(50))
+                            .testTag("fab_add_contract")
+                    )
                 }
             }
         ) { innerPadding ->
@@ -480,6 +554,7 @@ fun ITCommandsApp(
                     ROUTE_MENU -> Triple("کاتالوگ دستورات", Icons.Rounded.Terminal, cloudTokens.menuStyle)
                     ROUTE_FAVORITES -> Triple("علاقه‌مندی و پیوست‌ها", Icons.Rounded.Star, cloudTokens.favoritesStyle)
                     ROUTE_NOTES -> Triple("دفترچه یادداشت", Icons.Rounded.StickyNote2, cloudTokens.notesStyle)
+                    ROUTE_CONTRACTS -> Triple("قراردادها و تمدیدها", Icons.AutoMirrored.Rounded.EventNote, cloudTokens.contractsStyle)
                     ROUTE_VAULT -> Triple("خزانه حساب‌ها", Icons.Rounded.Lock, cloudTokens.vaultStyle)
                     ROUTE_IP_TOOLS -> Triple("IP Tools", Icons.Rounded.Lan, cloudTokens.ipToolsStyle)
                     ROUTE_SSH_RDP -> Triple("SSH و Remote Desktop", Icons.Rounded.SettingsRemote, cloudTokens.remoteStyle)
@@ -524,207 +599,307 @@ fun ITCommandsApp(
                             composable(ROUTE_MENU) {
                                 HomeScreen(
                                     uiState = uiState,
+                                    latestCommandDraft = latestCommandDraft,
+                                    onRestoreCommandDraft = { draft ->
+                                        viewModel.openCommandEditorFromDraft(
+                                            draft = draft,
+                                            existingCommands = uiState.allCommands,
+                                            categories = uiState.allCategoriesRaw
+                                        )
+                                        navController.navigate(ROUTE_COMMAND_EDITOR) {
+                                            launchSingleTop = true
+                                        }
+                                    },
+                                    onDismissCommandDraft = viewModel::dismissSavedCommandDraft,
                                     onSearchQueryChange = viewModel::updateSearchQuery,
                                     onSelectFilter = viewModel::selectFilter,
                                     onCategoryClick = { catId ->
                                         viewModel.setHighlightedCommand(null)
-                                        navController.navigate("category_detail/$catId")
+                                        navController.navigate("category_detail/$catId") {
+                                            launchSingleTop = true
+                                        }
                                     },
                                     onOpenOnlineUpdate = { navigateToSection(ROUTE_MANAGE) },
-                                    onOpenAddCommand = {
-                                        editingCommand = null
-                                        editorInitialCategoryId = ""
-                                        showCommandEditor = true
+                                    onOpenAddCommand = { openNewCommand("") },
+                                    onOpenAddCategory = {
+                                        editingCategoryId = null
+                                        showCategoryEditor = true
                                     },
-                                        onOpenAddCategory = {
-                                            editingCategory = null
-                                            showCategoryEditor = true
-                                        },
-                                        onCopyCommand = { cmd ->
-                                            viewModel.markCopied(cmd.id)
-                                            copyToClipboard(cmd.command, "دستور «${cmd.titleFa}» کپی شد")
-                                        },
-                                        onShareCommand = { cmd ->
-                                            shareCommandText("${cmd.titleFa}\n${cmd.command}")
-                                        },
-                                        onToggleFavorite = viewModel::toggleFavorite,
-                                        onEditCommand = { cmd ->
-                                            editingCommand = cmd
-                                            editorInitialCategoryId = cmd.categoryId
-                                            showCommandEditor = true
-                                        },
-                                        onDeleteCommand = { cmd -> deleteCommandTarget = cmd },
-                                        onCustomizeParams = { cmd, params ->
-                                            parameterTarget = cmd to params
-                                        },
-                                        onAttachMedia = { cmd -> attachChoiceTarget = cmd },
-                                        onViewAttachment = ::handleViewAttachment,
-                                        onDeleteAttachment = ::handleDeleteAttachment,
-                                        onAddNoteForCommand = { cmd ->
-                                            openNewNote(categoryId = cmd.categoryId, commandId = cmd.id)
+                                    onCopyCommand = { cmd ->
+                                        viewModel.markCopied(cmd.id)
+                                        copyToClipboard(cmd.command, "دستور «${cmd.titleFa}» کپی شد")
+                                    },
+                                    onShareCommand = { cmd ->
+                                        shareCommandText("${cmd.titleFa}\n${cmd.command}")
+                                    },
+                                    onToggleFavorite = viewModel::toggleFavorite,
+                                    onEditCommand = { cmd -> openEditCommand(cmd) },
+                                    onDeleteCommand = { cmd -> deleteCommandTarget = cmd },
+                                    onCustomizeParams = { cmd, params ->
+                                        parameterTarget = cmd to params
+                                    },
+                                    onAttachMedia = { cmd -> attachChoiceTarget = cmd },
+                                    onViewAttachment = ::handleViewAttachment,
+                                    onDeleteAttachment = ::handleDeleteAttachment,
+                                    onAddNoteForCommand = { cmd ->
+                                        openNewNote(categoryId = cmd.categoryId, commandId = cmd.id)
+                                    }
+                                )
+                            }
+
+                            composable(
+                                route = ROUTE_CATEGORY_DETAIL,
+                                arguments = listOf(navArgument("categoryId") { type = NavType.StringType })
+                            ) { backStackEntry ->
+                                val categoryId = backStackEntry.arguments?.getString("categoryId").orEmpty()
+                                val category = uiState.allCategoriesRaw.find { it.id == categoryId }
+                                val commands = uiState.allCommands.filter { it.categoryId == categoryId }
+
+                                CategoryDetailScreen(
+                                    category = category,
+                                    commands = commands,
+                                    attachmentsByCommandId = uiState.attachmentsByCommandId,
+                                    onBack = { safePopBackStack() },
+                                    onAddCommandInCategory = { catId -> openNewCommand(catId) },
+                                    onDeleteCategory = { cat ->
+                                        viewModel.deleteCategory(cat.id)
+                                        showToastMessage("دسته‌بندی «${cat.titleFa}» حذف شد")
+                                    },
+                                    onCopyCommand = { cmd ->
+                                        viewModel.markCopied(cmd.id)
+                                        copyToClipboard(cmd.command, "دستور «${cmd.titleFa}» کپی شد")
+                                    },
+                                    onShareCommand = { cmd ->
+                                        shareCommandText("${cmd.titleFa}\n${cmd.command}")
+                                    },
+                                    onToggleFavorite = viewModel::toggleFavorite,
+                                    onEditCommand = { cmd -> openEditCommand(cmd) },
+                                    onDeleteCommand = { cmd -> deleteCommandTarget = cmd },
+                                    onCustomizeParams = { cmd, params ->
+                                        parameterTarget = cmd to params
+                                    },
+                                    onAttachMedia = { cmd -> attachChoiceTarget = cmd },
+                                    onViewAttachment = ::handleViewAttachment,
+                                    onDeleteAttachment = ::handleDeleteAttachment,
+                                    highlightedCommandId = uiState.highlightedCommandId,
+                                    onAddNoteForCommand = { cmd ->
+                                        openNewNote(categoryId = cmd.categoryId, commandId = cmd.id)
+                                    },
+                                    onAddNoteForCategory = { cat ->
+                                        openNewNote(categoryId = cat.id, commandId = null)
+                                    }
+                                )
+                            }
+
+                            composable(ROUTE_FAVORITES) {
+                                FavoritesAndRecentScreen(
+                                    uiState = uiState,
+                                    onCopyCommand = { cmd ->
+                                        viewModel.markCopied(cmd.id)
+                                        copyToClipboard(cmd.command, "دستور «${cmd.titleFa}» کپی شد")
+                                    },
+                                    onShareCommand = { cmd ->
+                                        shareCommandText("${cmd.titleFa}\n${cmd.command}")
+                                    },
+                                    onToggleFavorite = viewModel::toggleFavorite,
+                                    onEditCommand = { cmd -> openEditCommand(cmd) },
+                                    onDeleteCommand = { cmd -> deleteCommandTarget = cmd },
+                                    onCustomizeParams = { cmd, params ->
+                                        parameterTarget = cmd to params
+                                    },
+                                    onAttachMedia = { cmd -> attachChoiceTarget = cmd },
+                                    onUploadGeneralPhoto = {
+                                        pendingAttachCommandId = AttachmentEntity.GENERAL_LIBRARY_ID
+                                        photoPickerLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    },
+                                    onUploadGeneralFile = {
+                                        pendingAttachCommandId = AttachmentEntity.GENERAL_LIBRARY_ID
+                                        filePickerLauncher.launch(arrayOf("*/*"))
+                                    },
+                                    onViewAttachment = ::handleViewAttachment,
+                                    onDeleteAttachment = ::handleDeleteAttachment,
+                                    onAddNoteForCommand = { cmd ->
+                                        openNewNote(categoryId = cmd.categoryId, commandId = cmd.id)
+                                    }
+                                )
+                            }
+
+                            composable(ROUTE_NOTES) {
+                                NotesScreen(
+                                    uiState = uiState,
+                                    latestNoteDraft = latestNoteDraft,
+                                    onRestoreNoteDraft = { draft ->
+                                        viewModel.openNoteEditorFromDraft(draft, uiState.allNotes)
+                                        navController.navigate(ROUTE_NOTE_EDITOR) {
+                                            launchSingleTop = true
                                         }
-                                    )
-                                }
-
-                                composable(
-                                    route = ROUTE_CATEGORY_DETAIL,
-                                    arguments = listOf(navArgument("categoryId") { type = NavType.StringType })
-                                ) { backStackEntry ->
-                                    val categoryId = backStackEntry.arguments?.getString("categoryId").orEmpty()
-                                    val category = uiState.allCategoriesRaw.find { it.id == categoryId }
-                                    val commands = uiState.allCommands.filter { it.categoryId == categoryId }
-
-                                    CategoryDetailScreen(
-                                        category = category,
-                                        commands = commands,
-                                        attachmentsByCommandId = uiState.attachmentsByCommandId,
-                                        onBack = {
-                                            viewModel.setHighlightedCommand(null)
-                                            navController.popBackStack()
-                                        },
-                                        onAddCommandInCategory = { catId ->
-                                            editingCommand = null
-                                            editorInitialCategoryId = catId
-                                            showCommandEditor = true
-                                        },
-                                        onDeleteCategory = { cat ->
-                                            viewModel.deleteCategory(cat.id)
-                                            showToastMessage("دسته‌بندی «${cat.titleFa}» حذف شد")
-                                        },
-                                        onCopyCommand = { cmd ->
-                                            viewModel.markCopied(cmd.id)
-                                            copyToClipboard(cmd.command, "دستور «${cmd.titleFa}» کپی شد")
-                                        },
-                                        onShareCommand = { cmd ->
-                                            shareCommandText("${cmd.titleFa}\n${cmd.command}")
-                                        },
-                                        onToggleFavorite = viewModel::toggleFavorite,
-                                        onEditCommand = { cmd ->
-                                            editingCommand = cmd
-                                            editorInitialCategoryId = cmd.categoryId
-                                            showCommandEditor = true
-                                        },
-                                        onDeleteCommand = { cmd -> deleteCommandTarget = cmd },
-                                        onCustomizeParams = { cmd, params ->
-                                            parameterTarget = cmd to params
-                                        },
-                                        onAttachMedia = { cmd -> attachChoiceTarget = cmd },
-                                        onViewAttachment = ::handleViewAttachment,
-                                        onDeleteAttachment = ::handleDeleteAttachment,
-                                        highlightedCommandId = uiState.highlightedCommandId,
-                                        onAddNoteForCommand = { cmd ->
-                                            openNewNote(categoryId = cmd.categoryId, commandId = cmd.id)
-                                        },
-                                        onAddNoteForCategory = { cat ->
-                                            openNewNote(categoryId = cat.id, commandId = null)
+                                    },
+                                    onDismissNoteDraft = viewModel::dismissSavedNoteDraft,
+                                    onSearchQueryChange = viewModel::updateNoteSearchQuery,
+                                    onSelectTagFilter = viewModel::selectNoteTagFilter,
+                                    onTogglePinnedFilter = viewModel::toggleNotePinnedFilter,
+                                    onToggleLinkedFilter = viewModel::toggleNoteLinkedFilter,
+                                    onClearFilters = viewModel::clearNoteFilters,
+                                    onAddNote = { openNewNote() },
+                                    onEditNote = { note -> openEditNote(note) },
+                                    onTogglePin = viewModel::toggleNotePinned,
+                                    onCopyNote = { note ->
+                                        copyToClipboard("${note.title}\n${note.content}", "متن یادداشت کپی شد")
+                                    },
+                                    onDeleteNote = { note ->
+                                        viewModel.deleteNote(note.id)
+                                        showToastMessage("یادداشت «${note.title}» حذف شد")
+                                    },
+                                    onOpenLinkedCategory = { catId ->
+                                        viewModel.setHighlightedCommand(null)
+                                        navController.navigate("category_detail/$catId") {
+                                            launchSingleTop = true
                                         }
-                                    )
-                                }
-
-                                composable(ROUTE_FAVORITES) {
-                                    FavoritesAndRecentScreen(
-                                        uiState = uiState,
-                                        onCopyCommand = { cmd ->
-                                            viewModel.markCopied(cmd.id)
-                                            copyToClipboard(cmd.command, "دستور «${cmd.titleFa}» کپی شد")
-                                        },
-                                        onShareCommand = { cmd ->
-                                            shareCommandText("${cmd.titleFa}\n${cmd.command}")
-                                        },
-                                        onToggleFavorite = viewModel::toggleFavorite,
-                                        onEditCommand = { cmd ->
-                                            editingCommand = cmd
-                                            editorInitialCategoryId = cmd.categoryId
-                                            showCommandEditor = true
-                                        },
-                                        onDeleteCommand = { cmd -> deleteCommandTarget = cmd },
-                                        onCustomizeParams = { cmd, params ->
-                                            parameterTarget = cmd to params
-                                        },
-                                        onAttachMedia = { cmd -> attachChoiceTarget = cmd },
-                                        onUploadGeneralPhoto = {
-                                            pendingAttachCommandId = AttachmentEntity.GENERAL_LIBRARY_ID
-                                            photoPickerLauncher.launch(
-                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                            )
-                                        },
-                                        onUploadGeneralFile = {
-                                            pendingAttachCommandId = AttachmentEntity.GENERAL_LIBRARY_ID
-                                            filePickerLauncher.launch(arrayOf("*/*"))
-                                        },
-                                        onViewAttachment = ::handleViewAttachment,
-                                        onDeleteAttachment = ::handleDeleteAttachment,
-                                        onAddNoteForCommand = { cmd ->
-                                            openNewNote(categoryId = cmd.categoryId, commandId = cmd.id)
+                                    },
+                                    onOpenLinkedCommand = { cmd ->
+                                        viewModel.setHighlightedCommand(cmd.id)
+                                        navController.navigate("category_detail/${cmd.categoryId}") {
+                                            launchSingleTop = true
                                         }
-                                    )
-                                }
+                                    }
+                                )
+                            }
 
-                                composable(ROUTE_NOTES) {
-                                    NotesScreen(
-                                        uiState = uiState,
-                                        onSearchQueryChange = viewModel::updateNoteSearchQuery,
-                                        onSelectTagFilter = viewModel::selectNoteTagFilter,
-                                        onTogglePinnedFilter = viewModel::toggleNotePinnedFilter,
-                                        onToggleLinkedFilter = viewModel::toggleNoteLinkedFilter,
-                                        onClearFilters = viewModel::clearNoteFilters,
-                                        onAddNote = { openNewNote() },
-                                        onEditNote = { note ->
-                                            editingNote = note
-                                            noteInitialCategoryId = note.linkedCategoryId
-                                            noteInitialCommandId = note.linkedCommandId
-                                            showNoteEditor = true
-                                        },
-                                        onTogglePin = viewModel::toggleNotePinned,
-                                        onCopyNote = { note ->
-                                            copyToClipboard("${note.title}\n${note.content}", "متن یادداشت کپی شد")
-                                        },
-                                        onDeleteNote = { note ->
-                                            viewModel.deleteNote(note.id)
-                                            showToastMessage("یادداشت «${note.title}» حذف شد")
-                                        },
-                                        onOpenLinkedCategory = { catId ->
-                                            viewModel.setHighlightedCommand(null)
-                                            navController.navigate("category_detail/$catId")
-                                        },
-                                        onOpenLinkedCommand = { cmd ->
-                                            viewModel.setHighlightedCommand(cmd.id)
-                                            navController.navigate("category_detail/${cmd.categoryId}")
+                            composable(ROUTE_NOTE_EDITOR) {
+                                val activeForm = noteEditorState
+                                if (activeForm == null) {
+                                    LaunchedEffect(Unit) {
+                                        if (!viewModel.restoreLatestNoteDraftIfEditorMissing()) {
+                                            safePopBackStack()
                                         }
-                                    )
-                                }
-
-                                composable(ROUTE_VAULT) {
-                                    VaultScreen(
-                                        uiState = vaultUiState,
-                                        onRequestUnlock = { triggerVaultUnlock() },
-                                        onOpenDeviceSecuritySettings = {
-                                            VaultBiometricHelper.openDeviceSecuritySettings(context)
+                                    }
+                                    Box(modifier = Modifier.fillMaxSize())
+                                } else {
+                                    NoteEditorScreen(
+                                        form = activeForm,
+                                        draftSavedAt = noteDraftSavedAt,
+                                        categories = uiState.allCategoriesRaw,
+                                        commands = uiState.allCommands,
+                                        onUpdateForm = viewModel::updateNoteEditorForm,
+                                        onRestoreDraft = viewModel::restoreNoteRecoveryDraft,
+                                        onDismissDraft = viewModel::dismissNoteRecoveryDraft,
+                                        onNavigateBackClean = {
+                                            viewModel.closeNoteEditorWithoutChanges()
+                                            safePopBackStack()
                                         },
-                                        onLockNow = {
-                                            vaultViewModel.lockVault()
-                                            showToastMessage("خزانه حساب‌ها قفل شد.")
+                                        onDiscardAndExit = {
+                                            viewModel.discardAndCloseNoteEditor()
+                                            safePopBackStack()
                                         },
-                                        onSearchQueryChange = vaultViewModel::updateSearchQuery,
-                                        onSelectCategory = vaultViewModel::selectCategory,
-                                        onAddEntry = {
-                                            editingVaultEntry = null
-                                            editingVaultPlainPassword = ""
-                                            showVaultEditor = true
-                                        },
-                                        onEditEntry = { entry ->
-                                            vaultViewModel.decryptForEdit(entry) { res ->
-                                                res.onSuccess { plain ->
-                                                    editingVaultEntry = entry
-                                                    editingVaultPlainPassword = plain
-                                                    showVaultEditor = true
-                                                }.onFailure { err ->
-                                                    showToastMessage(
-                                                        err.localizedMessage ?: "خطا در رمزگشایی رمز حساب."
-                                                    )
-                                                }
+                                        onSave = { catSnap, cmdSnap ->
+                                            viewModel.saveActiveNote(
+                                                linkedCategoryTitleSnapshot = catSnap,
+                                                linkedCommandTitleSnapshot = cmdSnap
+                                            ) { isNew ->
+                                                safePopBackStack()
+                                                showToastMessage(if (isNew) "یادداشت جدید ذخیره شد" else "تغییرات یادداشت ذخیره شد")
                                             }
+                                        }
+                                    )
+                                }
+                            }
+
+                            composable(ROUTE_COMMAND_EDITOR) {
+                                val activeForm = commandEditorState
+                                if (activeForm == null) {
+                                    LaunchedEffect(Unit) {
+                                        if (!viewModel.restoreLatestCommandDraftIfEditorMissing()) {
+                                            safePopBackStack()
+                                        }
+                                    }
+                                    Box(modifier = Modifier.fillMaxSize())
+                                } else {
+                                    CommandEditorScreen(
+                                        form = activeForm,
+                                        draftSavedAt = commandDraftSavedAt,
+                                        categories = uiState.allCategoriesRaw,
+                                        existingAttachments = activeForm.editingCommandId?.let {
+                                            uiState.attachmentsByCommandId[it].orEmpty()
+                                        }.orEmpty(),
+                                        onUpdateForm = viewModel::updateCommandEditorForm,
+                                        onAddPendingAttachment = viewModel::addPendingCommandAttachment,
+                                        onRemoveAttachment = viewModel::removeCommandAttachmentInEditor,
+                                        onViewAttachment = ::handleViewAttachment,
+                                        onRestoreDraft = viewModel::restoreCommandRecoveryDraft,
+                                        onDismissDraft = viewModel::dismissCommandRecoveryDraft,
+                                        onNavigateBackClean = {
+                                            viewModel.closeCommandEditorWithoutChanges()
+                                            safePopBackStack()
                                         },
+                                        onDiscardAndExit = {
+                                            viewModel.discardAndCloseCommandEditor()
+                                            safePopBackStack()
+                                        },
+                                        onSave = { catId, finalShell ->
+                                            viewModel.saveActiveCommand(
+                                                categoryId = catId,
+                                                finalShell = finalShell
+                                            ) { isNew ->
+                                                safePopBackStack()
+                                                showToastMessage(if (isNew) "دستور جدید اضافه شد" else "تغییرات دستور ذخیره شد")
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+
+                            composable(ROUTE_CONTRACTS) {
+                                ContractsScreen(
+                                    uiState = contractUiState,
+                                    onRefreshNow = contractViewModel::refreshNow,
+                                    onSearchQueryChange = contractViewModel::updateSearchQuery,
+                                    onSelectFilterChip = contractViewModel::selectFilterChip,
+                                    onSelectCategoryFilter = contractViewModel::selectCategoryFilter,
+                                    onAddContract = contractViewModel::openNewContractEditor,
+                                    onEditContract = contractViewModel::openEditContractEditor,
+                                    onRenewOneYear = { item ->
+                                        contractViewModel.renewContractOneYear(item.contract.id) { updated ->
+                                            if (updated != null) {
+                                                val nextDate = PersianCalendarUtils.formatJalaliNumeric(updated.endDateMillis)
+                                                showToastMessage("قرارداد «${updated.title}» تا $nextDate تمدید ۱ ساله شد")
+                                            }
+                                        }
+                                    },
+                                    onDeleteContract = { contract ->
+                                        contractViewModel.deleteContract(contract.id) {
+                                            showToastMessage("قرارداد «${contract.title}» حذف شد")
+                                        }
+                                    }
+                                )
+                            }
+
+                            composable(ROUTE_VAULT) {
+                                VaultScreen(
+                                    uiState = vaultUiState,
+                                    onRequestUnlock = { triggerVaultUnlock() },
+                                    onOpenDeviceSecuritySettings = {
+                                        VaultBiometricHelper.openDeviceSecuritySettings(context)
+                                    },
+                                    onLockNow = {
+                                        vaultViewModel.lockVault()
+                                        showToastMessage("خزانه حساب‌ها قفل شد.")
+                                    },
+                                    onSearchQueryChange = vaultViewModel::updateSearchQuery,
+                                    onSelectCategory = vaultViewModel::selectCategory,
+                                    onAddEntry = { vaultViewModel.openNewVaultEditor() },
+                                    onEditEntry = { entry ->
+                                        vaultViewModel.decryptForEdit(entry) { res ->
+                                            res.onSuccess { plain ->
+                                                vaultViewModel.openEditVaultEditor(entry, plain)
+                                            }.onFailure { err ->
+                                                showToastMessage(
+                                                    err.localizedMessage ?: "خطا در رمزگشایی رمز حساب."
+                                                )
+                                            }
+                                        }
+                                    },
                                         onDeleteEntry = { entry ->
                                             vaultViewModel.deleteVaultEntry(entry.id)
                                             showToastMessage("حساب «${entry.title}» حذف شد.")
@@ -890,13 +1065,9 @@ fun ITCommandsApp(
                                         onPushToGitHubNow = viewModel::pushToGitHubNow,
                                         onClearGitHubToken = viewModel::clearGitHubToken,
                                         onClearGitHubPushState = viewModel::clearGitHubPushState,
-                                        onOpenAddCommand = {
-                                            editingCommand = null
-                                            editorInitialCategoryId = ""
-                                            showCommandEditor = true
-                                        },
+                                        onOpenAddCommand = { openNewCommand("") },
                                         onOpenAddCategory = {
-                                            editingCategory = null
+                                            editingCategoryId = null
                                             showCategoryEditor = true
                                         },
                                         onExportJson = viewModel::exportCatalogJson,
@@ -927,35 +1098,6 @@ fun ITCommandsApp(
         }
 
     // Bottom Sheets & Dialogs
-    if (showCommandEditor) {
-        val currentEditing = editingCommand
-        CommandEditorSheet(
-            categories = uiState.allCategoriesRaw,
-            initialCategoryId = editorInitialCategoryId,
-            editingCommand = currentEditing,
-            existingAttachments = currentEditing?.let { uiState.attachmentsByCommandId[it.id].orEmpty() }.orEmpty(),
-            onViewAttachment = ::handleViewAttachment,
-            onDeleteExistingAttachment = ::handleDeleteAttachment,
-            onDismiss = { showCommandEditor = false },
-            onSave = { existingId, catId, titleFa, cmd, descFa, notesFa, reqAdmin, shellType, pendingFiles ->
-                viewModel.saveCommand(
-                    existingId = existingId,
-                    categoryId = catId,
-                    titleFa = titleFa,
-                    command = cmd,
-                    descriptionFa = descFa,
-                    notesFa = notesFa,
-                    requiresAdmin = reqAdmin,
-                    shellType = shellType,
-                    pendingAttachments = pendingFiles
-                ) {
-                    showCommandEditor = false
-                    showToastMessage(if (existingId == null) "دستور جدید اضافه شد" else "تغییرات دستور ذخیره شد")
-                }
-            }
-        )
-    }
-
     attachChoiceTarget?.let { targetCmd ->
         AddAttachmentChoiceDialog(
             targetTitle = targetCmd.titleFa,
@@ -1006,8 +1148,11 @@ fun ITCommandsApp(
     }
 
     if (showCategoryEditor) {
+        val resolvedEditingCategory = editingCategoryId?.let { id ->
+            uiState.allCategoriesRaw.find { it.id == id }
+        }
         CategoryEditorSheet(
-            editingCategory = editingCategory,
+            editingCategory = resolvedEditingCategory,
             onDismiss = { showCategoryEditor = false },
             onSave = { existingId, titleFa, subtitleFa, iconKey, accentHex ->
                 viewModel.saveCategory(
@@ -1020,45 +1165,37 @@ fun ITCommandsApp(
                     showCategoryEditor = false
                     showToastMessage("دسته‌بندی «$titleFa» ایجاد شد")
                     if (existingId == null) {
-                        navController.navigate("category_detail/$newId")
+                        navController.navigate("category_detail/$newId") {
+                            launchSingleTop = true
+                        }
                     }
                 }
             }
         )
     }
 
-    if (showNoteEditor) {
-        NoteEditorSheet(
-            categories = uiState.allCategoriesRaw,
-            commands = uiState.allCommands,
-            editingNote = editingNote,
-            initialLinkedCategoryId = noteInitialCategoryId,
-            initialLinkedCommandId = noteInitialCommandId,
-            onDismiss = { showNoteEditor = false },
-            onSave = { existingId, title, content, tag, linkedCatId, linkedCatSnap, linkedCmdId, linkedCmdSnap, isPinned ->
-                viewModel.saveNote(
-                    existingId = existingId,
-                    title = title,
-                    content = content,
-                    tag = tag,
-                    linkedCategoryId = linkedCatId,
-                    linkedCategoryTitleSnapshot = linkedCatSnap,
-                    linkedCommandId = linkedCmdId,
-                    linkedCommandTitleSnapshot = linkedCmdSnap,
-                    isPinned = isPinned
-                ) {
-                    showNoteEditor = false
-                    showToastMessage(if (existingId == null) "یادداشت جدید ذخیره شد" else "تغییرات یادداشت ذخیره شد")
+    contractUiState.editorForm?.let { form ->
+        ContractEditorDialog(
+            form = form,
+            onUpdateForm = contractViewModel::updateEditorForm,
+            onDismiss = contractViewModel::closeEditor,
+            onSave = {
+                contractViewModel.saveActiveContract { res ->
+                    res.onSuccess { isNew ->
+                        showToastMessage(if (isNew) "قرارداد جدید ثبت شد" else "تغییرات قرارداد ذخیره شد")
+                    }.onFailure { err ->
+                        showToastMessage(err.localizedMessage ?: "خطا در ثبت قرارداد")
+                    }
                 }
             }
         )
     }
 
-    if (showVaultEditor) {
+    vaultUiState.editorSession?.let { session ->
         VaultEntryEditorSheet(
-            editingEntry = editingVaultEntry,
-            initialPlainPassword = editingVaultPlainPassword,
-            onDismiss = { showVaultEditor = false },
+            editingEntry = session.editingEntry,
+            initialPlainPassword = session.initialPlainPassword,
+            onDismiss = { vaultViewModel.closeVaultEditor() },
             onSave = { existingId, title, category, host, username, plainPassword, notes ->
                 vaultViewModel.saveVaultEntry(
                     existingId = existingId,
@@ -1070,7 +1207,7 @@ fun ITCommandsApp(
                     notes = notes
                 ) { res ->
                     res.onSuccess {
-                        showVaultEditor = false
+                        vaultViewModel.closeVaultEditor()
                         showToastMessage(
                             if (existingId == null) "حساب با رمزنگاری Keystore ذخیره شد" else "تغییرات حساب ذخیره شد"
                         )

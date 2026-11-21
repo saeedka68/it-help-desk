@@ -9,27 +9,37 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Terminal
@@ -43,13 +53,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -57,11 +68,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,35 +81,33 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.example.R
 import com.example.data.local.AttachmentEntity
 import com.example.data.local.AttachmentStorage
 import com.example.data.local.CommandCategoryEntity
 import com.example.data.local.CommandItemEntity
 import com.example.data.local.SavedAttachmentFile
+import com.example.ui.CommandEditorFormState
 import com.example.ui.components.AttachmentPreviewGallery
 import com.example.ui.components.CloudPillButton
 import com.example.ui.components.categoryAccentPalette
 import com.example.ui.components.categoryIconOptions
 import com.example.ui.components.extractCommandPlaceholders
 import com.example.ui.components.shellPromptPrefix
+import com.example.ui.editorPresetShellRunners
 import com.example.ui.theme.CodeTextStyle
 import com.example.ui.theme.TerminalAccent
 import com.example.ui.theme.TerminalBg
 import com.example.ui.theme.TerminalBorder
 import com.example.ui.theme.TerminalText
 import kotlinx.coroutines.launch
-
-private val presetShellRunners = listOf(
-    "CMD",
-    "PowerShell",
-    "Bash / Linux",
-    "Terminal",
-    "Python",
-    "SQL"
-)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -249,129 +258,40 @@ fun ParameterBuilderSheet(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun CommandEditorSheet(
+fun CommandEditorScreen(
+    form: CommandEditorFormState,
+    draftSavedAt: Long?,
     categories: List<CommandCategoryEntity>,
-    initialCategoryId: String,
-    editingCommand: CommandItemEntity?,
     existingAttachments: List<AttachmentEntity> = emptyList(),
+    onUpdateForm: ((CommandEditorFormState) -> CommandEditorFormState) -> Unit,
+    onAddPendingAttachment: (SavedAttachmentFile) -> Unit,
+    onRemoveAttachment: (attachmentId: String) -> Unit,
     onViewAttachment: (AttachmentEntity) -> Unit = {},
-    onDeleteExistingAttachment: (AttachmentEntity) -> Unit = {},
-    onDismiss: () -> Unit,
-    onSave: (
-        existingId: String?,
-        categoryId: String,
-        titleFa: String,
-        command: String,
-        descriptionFa: String,
-        notesFa: String,
-        requiresAdmin: Boolean,
-        shellType: String,
-        pendingAttachments: List<SavedAttachmentFile>
-    ) -> Unit
+    onRestoreDraft: () -> Unit,
+    onDismissDraft: () -> Unit,
+    onNavigateBackClean: () -> Unit,
+    onDiscardAndExit: () -> Unit,
+    onSave: (categoryId: String, finalShell: String) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val initialCategoryIdValue = remember(editingCommand?.id, initialCategoryId, categories) {
-        editingCommand?.categoryId
-            ?: initialCategoryId.ifBlank { categories.firstOrNull()?.id.orEmpty() }
-    }
-    var selectedCategoryId by remember(editingCommand?.id, initialCategoryId) {
-        mutableStateOf(initialCategoryIdValue)
-    }
-    var categoryDropdownExpanded by remember { mutableStateOf(false) }
-    val initialTitleFa = remember(editingCommand?.id) { editingCommand?.titleFa.orEmpty() }
-    val initialCommandText = remember(editingCommand?.id) { editingCommand?.command.orEmpty() }
-    val initialDescriptionFa = remember(editingCommand?.id) { editingCommand?.descriptionFa.orEmpty() }
-    val initialNotesFa = remember(editingCommand?.id) { editingCommand?.notesFa.orEmpty() }
-    val initialRequiresAdmin = remember(editingCommand?.id) { editingCommand?.requiresAdmin ?: true }
 
-    var titleFa by remember(editingCommand?.id) { mutableStateOf(initialTitleFa) }
-    var command by remember(editingCommand?.id) { mutableStateOf(initialCommandText) }
-    var descriptionFa by remember(editingCommand?.id) { mutableStateOf(initialDescriptionFa) }
-    var notesFa by remember(editingCommand?.id) { mutableStateOf(initialNotesFa) }
-    var requiresAdmin by remember(editingCommand?.id) { mutableStateOf(initialRequiresAdmin) }
+    var categoryDropdownExpanded by rememberSaveable { mutableStateOf(false) }
+    var validationError by rememberSaveable { mutableStateOf<String?>(null) }
+    var showDiscardDialog by rememberSaveable { mutableStateOf(false) }
 
-    val initialShell = remember(editingCommand?.id) {
-        editingCommand?.shellType?.trim()?.ifBlank { "Terminal" } ?: "Terminal"
-    }
-    val initialMatch = remember(initialShell) {
-        presetShellRunners.find { it.equals(initialShell, ignoreCase = true) }
-    }
-    var selectedShellPreset by remember(editingCommand?.id) {
-        mutableStateOf(initialMatch ?: "__CUSTOM__")
-    }
-    var customShellInput by remember(editingCommand?.id) {
-        mutableStateOf(if (initialMatch == null) initialShell else "")
-    }
-    var validationError by remember { mutableStateOf<String?>(null) }
-    var showDiscardDialog by remember { mutableStateOf(false) }
-
-    val pendingFiles = remember(editingCommand?.id) { mutableStateListOf<SavedAttachmentFile>() }
-
-    val currentResolvedShell = if (selectedShellPreset == "__CUSTOM__") {
-        customShellInput.trim()
-    } else {
-        selectedShellPreset
-    }
-
-    val hasUnsavedChanges by remember(
-        editingCommand?.id,
-        initialCategoryIdValue,
-        initialTitleFa,
-        initialCommandText,
-        initialDescriptionFa,
-        initialNotesFa,
-        initialRequiresAdmin,
-        initialShell
-    ) {
-        derivedStateOf {
-            if (editingCommand == null) {
-                titleFa.isNotBlank() ||
-                    command.isNotBlank() ||
-                    descriptionFa.isNotBlank() ||
-                    notesFa.isNotBlank() ||
-                    !requiresAdmin ||
-                    selectedCategoryId != initialCategoryIdValue ||
-                    currentResolvedShell != initialShell ||
-                    pendingFiles.isNotEmpty()
-            } else {
-                titleFa != initialTitleFa ||
-                    command != initialCommandText ||
-                    descriptionFa != initialDescriptionFa ||
-                    notesFa != initialNotesFa ||
-                    requiresAdmin != initialRequiresAdmin ||
-                    selectedCategoryId != initialCategoryIdValue ||
-                    currentResolvedShell != initialShell ||
-                    pendingFiles.isNotEmpty()
-            }
-        }
-    }
-
-    val sheetState = rememberModalBottomSheetState(
-        skipPartiallyExpanded = true,
-        confirmValueChange = { targetValue ->
-            if (targetValue == SheetValue.Hidden && hasUnsavedChanges) {
-                showDiscardDialog = true
-                false
-            } else {
-                true
-            }
-        }
-    )
-
-    fun discardAndClose() {
-        pendingFiles.forEach { AttachmentStorage.deleteLocalFile(it.localPath) }
-        pendingFiles.clear()
-        showDiscardDialog = false
-        onDismiss()
-    }
-
-    fun requestClose() {
-        if (hasUnsavedChanges) {
+    fun requestExit() {
+        if (form.hasUnsavedChanges) {
             showDiscardDialog = true
         } else {
-            onDismiss()
+            onNavigateBackClean()
         }
+    }
+
+    // Intercept system Back identically to TopAppBar Back button
+    BackHandler(enabled = !showDiscardDialog) {
+        requestExit()
     }
 
     val pickPhotoLauncher = rememberLauncherForActivityResult(
@@ -380,7 +300,7 @@ fun CommandEditorSheet(
         if (uri != null) {
             scope.launch {
                 AttachmentStorage.copyUriToInternalStorage(context, uri, forceIsImage = true)
-                    .onSuccess { pendingFiles.add(it) }
+                    .onSuccess { onAddPendingAttachment(it) }
                     .onFailure { validationError = "خطا در آپلود تصویر: ${it.localizedMessage}" }
             }
         }
@@ -392,479 +312,627 @@ fun CommandEditorSheet(
         if (uri != null) {
             scope.launch {
                 AttachmentStorage.copyUriToInternalStorage(context, uri, forceIsImage = false)
-                    .onSuccess { pendingFiles.add(it) }
+                    .onSuccess { onAddPendingAttachment(it) }
                     .onFailure { validationError = "خطا در آپلود فایل: ${it.localizedMessage}" }
             }
         }
     }
 
-    val selectedCategory = categories.find { it.id == selectedCategoryId } ?: categories.firstOrNull()
+    val selectedCategory = categories.find { it.id == form.selectedCategoryId } ?: categories.firstOrNull()
 
-    ModalBottomSheet(
-        onDismissRequest = { requestClose() },
-        sheetState = sheetState,
-        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !hasUnsavedChanges),
-        containerColor = MaterialTheme.colorScheme.surface
-    ) {
-        BackHandler(enabled = hasUnsavedChanges) {
-            showDiscardDialog = true
+    fun triggerSave() {
+        val finalShell = if (form.selectedShellPreset == "__CUSTOM__") {
+            form.customShellInput.trim()
+        } else {
+            form.selectedShellPreset
         }
+        when {
+            selectedCategory == null -> validationError = "لطفاً یک دسته‌بندی انتخاب کنید."
+            form.titleFa.isBlank() -> validationError = "عنوان فارسی دستور را وارد کنید."
+            finalShell.isBlank() -> validationError = "نام محیط اجرای دستور (مثل CMD، PowerShell یا Bash) را وارد کنید."
+            form.command.isBlank() -> validationError = "متن دستور را وارد کنید."
+            form.descriptionFa.isBlank() -> validationError = "توضیحات کاربرد دستور را وارد کنید."
+            else -> onSave(selectedCategory.id, finalShell)
+        }
+    }
 
-        if (showDiscardDialog) {
-            AlertDialog(
-                onDismissRequest = { showDiscardDialog = false },
-                title = { Text("خروج بدون ذخیره؟") },
-                text = {
-                    Text(
-                        if (editingCommand == null) {
-                            "دستور جدید هنوز ذخیره نشده است. می‌خواهید بدون ذخیره خارج شوید؟"
-                        } else {
-                            "تغییرات دستور هنوز ذخیره نشده است. می‌خواهید بدون ذخیره خارج شوید؟"
-                        }
-                    )
-                },
-                confirmButton = {
-                    TextButton(
-                        onClick = { discardAndClose() },
-                        modifier = Modifier.testTag("command_discard_exit_btn")
-                    ) {
-                        Text("خروج بدون ذخیره", color = MaterialTheme.colorScheme.error)
+    if (showDiscardDialog) {
+        AlertDialog(
+            onDismissRequest = { showDiscardDialog = false },
+            title = { Text("خروج بدون ذخیره؟") },
+            text = {
+                Text(
+                    if (form.editingCommandId == null) {
+                        "دستور جدید هنوز ذخیره نشده است. می‌خواهید بدون ذخیره خارج شوید؟ با خروج بدون ذخیره، پیش‌نویس موقت نیز حذف می‌شود."
+                    } else {
+                        "تغییرات دستور هنوز ذخیره نشده است. می‌خواهید بدون ذخیره خارج شوید؟ با خروج بدون ذخیره، پیش‌نویس موقت نیز حذف می‌شود."
                     }
-                },
-                dismissButton = {
-                    TextButton(
-                        onClick = { showDiscardDialog = false },
-                        modifier = Modifier.testTag("command_stay_continue_btn")
-                    ) {
-                        Text("ماندن و ادامه")
-                    }
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDiscardDialog = false
+                        onDiscardAndExit()
+                    },
+                    modifier = Modifier.testTag("command_discard_exit_btn")
+                ) {
+                    Text("خروج بدون ذخیره", color = MaterialTheme.colorScheme.error)
                 }
-            )
-        }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showDiscardDialog = false },
+                    modifier = Modifier.testTag("command_stay_continue_btn")
+                ) {
+                    Text("ماندن و ادامه")
+                }
+            }
+        )
+    }
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp)
-                .navigationBarsPadding(),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        containerColor = Color.Transparent,
+        contentWindowInsets = WindowInsets(0.dp),
+        topBar = {
+            Surface(
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                shadowElevation = 4.dp
             ) {
-                Text(
-                    text = if (editingCommand == null) "افزودن دستور جدید" else "ویرایش و تکمیل دستور",
-                    style = MaterialTheme.typography.titleLarge
-                )
-                IconButton(
-                    onClick = { requestClose() },
-                    modifier = Modifier.minimumInteractiveComponentSize()
-                ) {
-                    Icon(Icons.Rounded.Close, contentDescription = "بستن")
-                }
-            }
-
-            // Category picker
-            Box(modifier = Modifier.fillMaxWidth()) {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .minimumInteractiveComponentSize()
-                        .clickable { categoryDropdownExpanded = true }
-                        .testTag("command_category_selector")
-                ) {
-                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-                        Text(
-                            text = "دسته‌بندی",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = selectedCategory?.titleFa ?: "انتخاب دسته‌بندی",
-                            style = MaterialTheme.typography.bodyLarge
-                        )
-                    }
-                }
-                DropdownMenu(
-                    expanded = categoryDropdownExpanded,
-                    onDismissRequest = { categoryDropdownExpanded = false }
-                ) {
-                    categories.forEach { cat ->
-                        DropdownMenuItem(
-                            text = { Text(cat.titleFa) },
-                            onClick = {
-                                selectedCategoryId = cat.id
-                                categoryDropdownExpanded = false
-                            }
-                        )
-                    }
-                }
-            }
-
-            OutlinedTextField(
-                value = titleFa,
-                onValueChange = {
-                    titleFa = it
-                    validationError = null
-                },
-                label = { Text("عنوان فارسی دستور *") },
-                placeholder = { Text("مثال: پاک‌سازی حافظه پنهان DNS") },
-                singleLine = true,
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("input_command_title")
-            )
-
-            // Execution environment (Shell / Runner) selector
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "محیط اجرا (Shell / ابزار اجرا) *",
-                    style = MaterialTheme.typography.labelLarge
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    presetShellRunners.forEach { runner ->
-                        val isSelected = selectedShellPreset == runner
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
-                            ),
+                TopAppBar(
+                    windowInsets = WindowInsets(0.dp),
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color.Transparent
+                    ),
+                    navigationIcon = {
+                        IconButton(
+                            onClick = { requestExit() },
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(50))
-                                .clickable {
-                                    selectedShellPreset = runner
-                                    validationError = null
-                                }
-                                .testTag("shell_chip_$runner")
+                                .testTag("command_editor_top_back")
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Terminal,
-                                    contentDescription = null,
-                                    tint = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Text(
-                                    text = runner,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = stringResource(R.string.cd_back)
+                            )
+                        }
+                    },
+                    title = {
+                        Column {
+                            Text(
+                                text = if (form.editingCommandId == null) "افزودن دستور جدید" else "ویرایش و تکمیل دستور",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (form.hasUnsavedChanges) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    if (draftSavedAt != null) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CheckCircle,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Text(
+                                            text = "پیش‌نویس خودکار ذخیره شد",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "در حال ذخیره پیش‌نویس...",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
                             }
                         }
-                    }
-
-                    val isCustomSelected = selectedShellPreset == "__CUSTOM__"
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = if (isCustomSelected) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.surfaceVariant,
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = if (isCustomSelected) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
-                        ),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(50))
-                            .clickable {
-                                selectedShellPreset = "__CUSTOM__"
-                                validationError = null
-                            }
-                            .testTag("shell_chip_custom")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    },
+                    actions = {
+                        TextButton(
+                            onClick = { triggerSave() },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("command_editor_top_save")
                         ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Save,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = "سایر (دلخواه)",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (isCustomSelected) MaterialTheme.colorScheme.onTertiary else MaterialTheme.colorScheme.onSurfaceVariant
+                                text = "ذخیره",
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
+                )
+            }
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .imePadding()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            form.availableRecoveryDraft?.let { recovery ->
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("command_recovery_draft_banner")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Restore,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "پیش‌نویس ذخیره‌نشده دستور یافت شد",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        val previewText = recovery.titleFa.ifBlank { recovery.command }.trim()
+                        if (previewText.isNotEmpty()) {
+                            Text(
+                                text = "متن پیش‌نویس: $previewText",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CloudPillButton(
+                                text = "بازیابی پیش‌نویس",
+                                icon = Icons.Rounded.Restore,
+                                isCompact = true,
+                                onClick = {
+                                    validationError = null
+                                    onRestoreDraft()
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("command_restore_draft_btn")
+                            )
+                            TextButton(
+                                onClick = onDismissDraft,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("command_dismiss_draft_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("حذف پیش‌نویس", color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
                 }
+            }
 
-                if (selectedShellPreset == "__CUSTOM__") {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // Category picker
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .clickable { categoryDropdownExpanded = true }
+                                .testTag("command_category_selector")
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                                Text(
+                                    text = "دسته‌بندی",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = selectedCategory?.titleFa ?: "انتخاب دسته‌بندی",
+                                    style = MaterialTheme.typography.bodyLarge
+                                )
+                            }
+                        }
+                        DropdownMenu(
+                            expanded = categoryDropdownExpanded,
+                            onDismissRequest = { categoryDropdownExpanded = false }
+                        ) {
+                            categories.forEach { cat ->
+                                DropdownMenuItem(
+                                    text = { Text(cat.titleFa) },
+                                    onClick = {
+                                        onUpdateForm { it.copy(selectedCategoryId = cat.id) }
+                                        categoryDropdownExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+
                     OutlinedTextField(
-                        value = customShellInput,
-                        onValueChange = {
-                            customShellInput = it
+                        value = form.titleFa,
+                        onValueChange = { newVal ->
                             validationError = null
+                            onUpdateForm { it.copy(titleFa = newVal) }
                         },
-                        label = { Text("نام محیط اجرای دلخواه *") },
-                        placeholder = { Text("مثال: Docker، Cisco IOS، MikroTik، Git Bash") },
+                        label = { Text("عنوان فارسی دستور *") },
+                        placeholder = { Text("مثال: پاک‌سازی حافظه پنهان DNS") },
                         singleLine = true,
                         shape = RoundedCornerShape(18.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("input_custom_shell")
+                            .testTag("input_command_title")
                     )
-                }
-            }
 
-            val resolvedShell = if (selectedShellPreset == "__CUSTOM__") customShellInput.trim() else selectedShellPreset
-            val commandPlaceholder = when (resolvedShell.lowercase()) {
-                "cmd" -> "ipconfig /flushdns"
-                "powershell" -> "Clear-DnsClientCache"
-                "bash / linux" -> "sudo systemctl status nginx"
-                "python" -> "python3 -m http.server 8080"
-                "sql" -> "SELECT * FROM users;"
-                else -> "ping 8.8.8.8"
-            }
-
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                OutlinedTextField(
-                    value = command,
-                    onValueChange = {
-                        command = it
-                        validationError = null
-                    },
-                    label = { Text("متن دستور (Command) *") },
-                    placeholder = { Text(commandPlaceholder) },
-                    trailingIcon = {
-                        if (command.isNotEmpty()) {
-                            IconButton(
-                                onClick = { command = "" },
-                                modifier = Modifier.minimumInteractiveComponentSize()
-                            ) {
-                                Icon(Icons.Rounded.Clear, contentDescription = "پاک کردن دستور")
-                            }
-                        }
-                    },
-                    textStyle = CodeTextStyle,
-                    minLines = 2,
-                    maxLines = 4,
-                    shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("input_command_code")
-                )
-            }
-
-            val detectedParams = remember(command) { extractCommandPlaceholders(command) }
-            if (detectedParams.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Tune,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.tertiary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = "پارامترها:",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.tertiary
-                    )
-                    detectedParams.forEach { param ->
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.tertiaryContainer
+                    // Execution environment (Shell / Runner) selector
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "محیط اجرا (Shell / ابزار اجرا) *",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = "<$param>",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
-                }
-            }
+                            editorPresetShellRunners.forEach { runner ->
+                                val isSelected = form.selectedShellPreset == runner
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                                    border = BorderStroke(
+                                        width = 1.dp,
+                                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                                    ),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(50))
+                                        .clickable {
+                                            validationError = null
+                                            onUpdateForm { it.copy(selectedShellPreset = runner) }
+                                        }
+                                        .testTag("shell_chip_$runner")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Terminal,
+                                            contentDescription = null,
+                                            tint = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = runner,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
 
-            OutlinedTextField(
-                value = descriptionFa,
-                onValueChange = {
-                    descriptionFa = it
-                    validationError = null
-                },
-                label = { Text("توضیحات فارسی کاربرد *") },
-                placeholder = { Text("توضیح دهید این دستور چه کاری انجام می‌دهد") },
-                minLines = 2,
-                maxLines = 4,
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("input_command_desc")
-            )
-
-            OutlinedTextField(
-                value = notesFa,
-                onValueChange = { notesFa = it },
-                label = { Text("نکته یا هشدار تکمیلی (اختیاری)") },
-                placeholder = { Text("مثلاً: از <Username> برای مقداردهی تعاملی استفاده کنید") },
-                minLines = 1,
-                maxLines = 3,
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("input_command_notes")
-            )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "نیاز به اجرای دستور با دسترسی مدیر (Administrator / sudo)",
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Switch(
-                    checked = requiresAdmin,
-                    onCheckedChange = { requiresAdmin = it }
-                )
-            }
-
-            // Upload & Preview Attachments Section
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "آپلود و پیوست عکس یا فایل (اختیاری)",
-                    style = MaterialTheme.typography.labelLarge
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    CloudPillButton(
-                        text = "آپلود عکس",
-                        icon = Icons.Rounded.Image,
-                        isCompact = true,
-                        onClick = {
-                            pickPhotoLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("editor_upload_photo_btn")
-                    )
-                    CloudPillButton(
-                        text = "آپلود فایل",
-                        icon = Icons.Rounded.UploadFile,
-                        isCompact = true,
-                        containerColor = MaterialTheme.colorScheme.secondary,
-                        onClick = { pickFileLauncher.launch(arrayOf("*/*")) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("editor_upload_file_btn")
-                    )
-                }
-
-                val combinedAttachments = remember(existingAttachments, pendingFiles.toList()) {
-                    existingAttachments + pendingFiles.map { file ->
-                        AttachmentEntity(
-                            id = file.id,
-                            commandId = editingCommand?.id.orEmpty(),
-                            fileName = file.fileName,
-                            mimeType = file.mimeType,
-                            localPath = file.localPath,
-                            sizeBytes = file.sizeBytes,
-                            isImage = file.isImage
-                        )
-                    }
-                }
-                if (combinedAttachments.isNotEmpty()) {
-                    AttachmentPreviewGallery(
-                        attachments = combinedAttachments,
-                        onViewAttachment = onViewAttachment,
-                        onDeleteAttachment = { att ->
-                            val pendingMatch = pendingFiles.find { it.id == att.id }
-                            if (pendingMatch != null) {
-                                AttachmentStorage.deleteLocalFile(pendingMatch.localPath)
-                                pendingFiles.remove(pendingMatch)
-                            } else {
-                                onDeleteExistingAttachment(att)
+                            val isCustomSelected = form.selectedShellPreset == "__CUSTOM__"
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (isCustomSelected) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = if (isCustomSelected) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable {
+                                        validationError = null
+                                        onUpdateForm { it.copy(selectedShellPreset = "__CUSTOM__") }
+                                    }
+                                    .testTag("shell_chip_custom")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "سایر (دلخواه)",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (isCustomSelected) MaterialTheme.colorScheme.onTertiary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
+
+                        if (form.selectedShellPreset == "__CUSTOM__") {
+                            OutlinedTextField(
+                                value = form.customShellInput,
+                                onValueChange = { newVal ->
+                                    validationError = null
+                                    onUpdateForm { it.copy(customShellInput = newVal) }
+                                },
+                                label = { Text("نام محیط اجرای دلخواه *") },
+                                placeholder = { Text("مثال: Docker، Cisco IOS، MikroTik، Git Bash") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(18.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("input_custom_shell")
+                            )
+                        }
+                    }
+
+                    val resolvedShell = form.currentResolvedShell
+                    val commandPlaceholder = when (resolvedShell.lowercase()) {
+                        "cmd" -> "ipconfig /flushdns"
+                        "powershell" -> "Clear-DnsClientCache"
+                        "bash / linux" -> "sudo systemctl status nginx"
+                        "python" -> "python3 -m http.server 8080"
+                        "sql" -> "SELECT * FROM users;"
+                        else -> "ping 8.8.8.8"
+                    }
+
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        OutlinedTextField(
+                            value = form.command,
+                            onValueChange = { newVal ->
+                                validationError = null
+                                onUpdateForm { it.copy(command = newVal) }
+                            },
+                            label = { Text("متن دستور (Command) *") },
+                            placeholder = { Text(commandPlaceholder) },
+                            trailingIcon = {
+                                if (form.command.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = { onUpdateForm { it.copy(command = "") } },
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Icon(Icons.Rounded.Clear, contentDescription = "پاک کردن دستور")
+                                    }
+                                }
+                            },
+                            textStyle = CodeTextStyle,
+                            minLines = 3,
+                            maxLines = 6,
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("input_command_code")
+                        )
+                    }
+
+                    val detectedParams = remember(form.command) { extractCommandPlaceholders(form.command) }
+                    if (detectedParams.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "پارامترها:",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.tertiary
+                            )
+                            detectedParams.forEach { param ->
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = MaterialTheme.colorScheme.tertiaryContainer
+                                ) {
+                                    Text(
+                                        text = "<$param>",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = form.descriptionFa,
+                        onValueChange = { newVal ->
+                            validationError = null
+                            onUpdateForm { it.copy(descriptionFa = newVal) }
+                        },
+                        label = { Text("توضیحات فارسی کاربرد *") },
+                        placeholder = { Text("توضیح دهید این دستور چه کاری انجام می‌دهد") },
+                        minLines = 2,
+                        maxLines = 5,
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("input_command_desc")
+                    )
+
+                    OutlinedTextField(
+                        value = form.notesFa,
+                        onValueChange = { newVal ->
+                            onUpdateForm { it.copy(notesFa = newVal) }
+                        },
+                        label = { Text("نکته یا هشدار تکمیلی (اختیاری)") },
+                        placeholder = { Text("مثلاً: از <Username> برای مقداردهی تعاملی استفاده کنید") },
+                        minLines = 1,
+                        maxLines = 4,
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("input_command_notes")
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "نیاز به اجرای دستور با دسترسی مدیر (Administrator / sudo)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Switch(
+                            checked = form.requiresAdmin,
+                            onCheckedChange = { checked ->
+                                onUpdateForm { it.copy(requiresAdmin = checked) }
+                            }
+                        )
+                    }
+
+                    // Upload & Preview Attachments Section (deferred commit/delete until Save)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "آپلود و پیوست عکس یا فایل (اختیاری)",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CloudPillButton(
+                                text = "آپلود عکس",
+                                icon = Icons.Rounded.Image,
+                                isCompact = true,
+                                onClick = {
+                                    pickPhotoLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("editor_upload_photo_btn")
+                            )
+                            CloudPillButton(
+                                text = "آپلود فایل",
+                                icon = Icons.Rounded.UploadFile,
+                                isCompact = true,
+                                containerColor = MaterialTheme.colorScheme.secondary,
+                                onClick = { pickFileLauncher.launch(arrayOf("*/*")) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("editor_upload_file_btn")
+                            )
+                        }
+
+                        val visibleExisting = remember(existingAttachments, form.pendingDeleteAttachmentIds) {
+                            existingAttachments.filterNot { it.id in form.pendingDeleteAttachmentIds }
+                        }
+                        val combinedAttachments = remember(visibleExisting, form.pendingFiles) {
+                            visibleExisting + form.pendingFiles.map { file ->
+                                AttachmentEntity(
+                                    id = file.id,
+                                    commandId = form.editingCommandId.orEmpty(),
+                                    fileName = file.fileName,
+                                    mimeType = file.mimeType,
+                                    localPath = file.localPath,
+                                    sizeBytes = file.sizeBytes,
+                                    isImage = file.isImage
+                                )
+                            }
+                        }
+                        if (combinedAttachments.isNotEmpty()) {
+                            AttachmentPreviewGallery(
+                                attachments = combinedAttachments,
+                                onViewAttachment = onViewAttachment,
+                                onDeleteAttachment = { att ->
+                                    onRemoveAttachment(att.id)
+                                }
+                            )
+                        }
+                    }
+
+                    if (validationError != null) {
+                        Text(
+                            text = validationError.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+
+                    CloudPillButton(
+                        text = if (form.editingCommandId == null) "ذخیره و افزودن دستور" else "ثبت تغییرات دستور",
+                        icon = Icons.Rounded.Save,
+                        onClick = { triggerSave() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("save_command_button")
                     )
                 }
             }
-
-            if (validationError != null) {
-                Text(
-                    text = validationError.orEmpty(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
-                )
-            }
-
-            CloudPillButton(
-                text = if (editingCommand == null) "ذخیره و افزودن دستور" else "ثبت تغییرات دستور",
-                icon = Icons.Rounded.Save,
-                onClick = {
-                    val finalShell = if (selectedShellPreset == "__CUSTOM__") {
-                        customShellInput.trim()
-                    } else {
-                        selectedShellPreset
-                    }
-                    when {
-                        selectedCategory == null -> validationError = "لطفاً یک دسته‌بندی انتخاب کنید."
-                        titleFa.isBlank() -> validationError = "عنوان فارسی دستور را وارد کنید."
-                        finalShell.isBlank() -> validationError = "نام محیط اجرای دستور (مثل CMD، PowerShell یا Bash) را وارد کنید."
-                        command.isBlank() -> validationError = "متن دستور را وارد کنید."
-                        descriptionFa.isBlank() -> validationError = "توضیحات کاربرد دستور را وارد کنید."
-                        else -> onSave(
-                            editingCommand?.id,
-                            selectedCategory.id,
-                            titleFa,
-                            command,
-                            descriptionFa,
-                            notesFa,
-                            requiresAdmin,
-                            finalShell,
-                            pendingFiles.toList()
-                        )
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("save_command_button")
-            )
+            Spacer(modifier = Modifier.height(24.dp))
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CategoryEditorSheet(
     editingCategory: CommandCategoryEntity?,
@@ -877,19 +945,20 @@ fun CategoryEditorSheet(
         accentHex: Long
     ) -> Unit
 ) {
-    val initialTitle = remember(editingCategory?.id) { editingCategory?.titleFa.orEmpty() }
-    val initialSubtitle = remember(editingCategory?.id) { editingCategory?.subtitleFa.orEmpty() }
-    val initialIcon = remember(editingCategory?.id) { editingCategory?.iconKey ?: "custom" }
-    val initialAccent = remember(editingCategory?.id) { editingCategory?.accentHex ?: 0xFF1565C0L }
+    val entityKey = editingCategory?.id ?: "new"
+    val initialTitle = remember(entityKey) { editingCategory?.titleFa.orEmpty() }
+    val initialSubtitle = remember(entityKey) { editingCategory?.subtitleFa.orEmpty() }
+    val initialIcon = remember(entityKey) { editingCategory?.iconKey ?: "custom" }
+    val initialAccent = remember(entityKey) { editingCategory?.accentHex ?: 0xFF1565C0L }
 
-    var titleFa by remember(editingCategory?.id) { mutableStateOf(initialTitle) }
-    var subtitleFa by remember(editingCategory?.id) { mutableStateOf(initialSubtitle) }
-    var selectedIconKey by remember(editingCategory?.id) { mutableStateOf(initialIcon) }
-    var selectedAccentHex by remember(editingCategory?.id) { mutableLongStateOf(initialAccent) }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
-    var showDiscardDialog by remember { mutableStateOf(false) }
+    var titleFa by rememberSaveable(entityKey) { mutableStateOf(initialTitle) }
+    var subtitleFa by rememberSaveable(entityKey) { mutableStateOf(initialSubtitle) }
+    var selectedIconKey by rememberSaveable(entityKey) { mutableStateOf(initialIcon) }
+    var selectedAccentHex by rememberSaveable(entityKey) { mutableLongStateOf(initialAccent) }
+    var errorMsg by rememberSaveable(entityKey) { mutableStateOf<String?>(null) }
+    var showDiscardDialog by rememberSaveable(entityKey) { mutableStateOf(false) }
 
-    val hasUnsavedChanges by remember(editingCategory?.id, initialTitle, initialSubtitle, initialIcon, initialAccent) {
+    val hasUnsavedChanges by remember(entityKey, initialTitle, initialSubtitle, initialIcon, initialAccent) {
         derivedStateOf {
             if (editingCategory == null) {
                 titleFa.isNotBlank() ||
@@ -905,18 +974,6 @@ fun CategoryEditorSheet(
         }
     }
 
-    val sheetState = rememberModalBottomSheetState(
-        skipPartiallyExpanded = true,
-        confirmValueChange = { targetValue ->
-            if (targetValue == SheetValue.Hidden && hasUnsavedChanges) {
-                showDiscardDialog = true
-                false
-            } else {
-                true
-            }
-        }
-    )
-
     fun requestClose() {
         if (hasUnsavedChanges) {
             showDiscardDialog = true
@@ -925,16 +982,14 @@ fun CategoryEditorSheet(
         }
     }
 
-    ModalBottomSheet(
+    Dialog(
         onDismissRequest = { requestClose() },
-        sheetState = sheetState,
-        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !hasUnsavedChanges),
-        containerColor = MaterialTheme.colorScheme.surface
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = true,
+            decorFitsSystemWindows = false
+        )
     ) {
-        BackHandler(enabled = hasUnsavedChanges) {
-            showDiscardDialog = true
-        }
-
         if (showDiscardDialog) {
             AlertDialog(
                 onDismissRequest = { showDiscardDialog = false },
@@ -945,179 +1000,211 @@ fun CategoryEditorSheet(
                         onClick = {
                             showDiscardDialog = false
                             onDismiss()
-                        }
+                        },
+                        modifier = Modifier.testTag("category_discard_exit_btn")
                     ) {
                         Text("خروج بدون ذخیره", color = MaterialTheme.colorScheme.error)
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showDiscardDialog = false }) {
+                    TextButton(
+                        onClick = { showDiscardDialog = false },
+                        modifier = Modifier.testTag("category_stay_continue_btn")
+                    ) {
                         Text("ماندن و ادامه")
                     }
                 }
             )
         }
 
-        Column(
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp)
-                .navigationBarsPadding(),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.48f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { requestClose() },
+            contentAlignment = Alignment.BottomCenter
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+            Surface(
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 8.dp,
+                shadowElevation = 16.dp,
+                modifier = Modifier
+                    .widthIn(max = 600.dp)
+                    .fillMaxWidth()
+                    .heightIn(max = 680.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { /* Consume sheet click so scrim isn't triggered */ }
             ) {
-                Text(
-                    text = if (editingCategory == null) "افزودن دسته‌بندی جدید" else "ویرایش دسته‌بندی",
-                    style = MaterialTheme.typography.titleLarge
-                )
-                IconButton(
-                    onClick = { requestClose() },
-                    modifier = Modifier.minimumInteractiveComponentSize()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .imePadding()
+                        .padding(horizontal = 20.dp, vertical = 18.dp)
+                        .navigationBarsPadding(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Icon(Icons.Rounded.Close, contentDescription = "بستن")
-                }
-            }
-
-            OutlinedTextField(
-                value = titleFa,
-                onValueChange = {
-                    titleFa = it
-                    errorMsg = null
-                },
-                label = { Text("نام دسته‌بندی (فارسی) *") },
-                placeholder = { Text("مثال: مجازی‌سازی و Hyper-V") },
-                singleLine = true,
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("input_category_title")
-            )
-
-            OutlinedTextField(
-                value = subtitleFa,
-                onValueChange = { subtitleFa = it },
-                label = { Text("توضیح کوتاه") },
-                placeholder = { Text("مثال: مدیریت ماشین‌های مجازی و سوییچ شبکه") },
-                singleLine = true,
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("input_category_subtitle")
-            )
-
-            Text(
-                text = "رنگ سایه دکمه ابری:",
-                style = MaterialTheme.typography.labelLarge
-            )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                categoryAccentPalette.forEach { hex ->
-                    val isSelected = selectedAccentHex == hex
-                    Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(Color(hex))
-                            .border(
-                                width = if (isSelected) 3.dp else 1.dp,
-                                color = if (isSelected) MaterialTheme.colorScheme.onSurface else Color.White.copy(alpha = 0.5f),
-                                shape = CircleShape
-                            )
-                            .clickable { selectedAccentHex = hex },
-                        contentAlignment = Alignment.Center
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        if (isSelected) {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = "انتخاب شده",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                }
-            }
-
-            Text(
-                text = "آیکون دسته‌بندی:",
-                style = MaterialTheme.typography.labelLarge
-            )
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                categoryIconOptions.forEach { opt ->
-                    val isSelected = selectedIconKey == opt.key
-                    val accent = Color(selectedAccentHex)
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = if (isSelected) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
-                        border = BorderStroke(
-                            width = if (isSelected) 1.5.dp else 0.8.dp,
-                            color = if (isSelected) accent else MaterialTheme.colorScheme.outline
-                        ),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clickable { selectedIconKey = opt.key }
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        Text(
+                            text = if (editingCategory == null) "افزودن دسته‌بندی جدید" else "ویرایش دسته‌بندی",
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                        IconButton(
+                            onClick = { requestClose() },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("category_editor_close_btn")
                         ) {
-                            Icon(
-                                imageVector = opt.icon,
-                                contentDescription = opt.labelFa,
-                                tint = if (isSelected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Text(
-                                text = opt.labelFa,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (isSelected) accent else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Icon(Icons.Rounded.Close, contentDescription = "بستن")
                         }
                     }
+
+                    OutlinedTextField(
+                        value = titleFa,
+                        onValueChange = {
+                            titleFa = it
+                            errorMsg = null
+                        },
+                        label = { Text("نام دسته‌بندی (فارسی) *") },
+                        placeholder = { Text("مثال: مجازی‌سازی و Hyper-V") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("input_category_title")
+                    )
+
+                    OutlinedTextField(
+                        value = subtitleFa,
+                        onValueChange = { subtitleFa = it },
+                        label = { Text("توضیح کوتاه") },
+                        placeholder = { Text("مثال: مدیریت ماشین‌های مجازی و سوییچ شبکه") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("input_category_subtitle")
+                    )
+
+                    Text(
+                        text = "رنگ سایه دکمه ابری:",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        categoryAccentPalette.forEach { hex ->
+                            val isSelected = selectedAccentHex == hex
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(hex))
+                                    .border(
+                                        width = if (isSelected) 3.dp else 1.dp,
+                                        color = if (isSelected) MaterialTheme.colorScheme.onSurface else Color.White.copy(alpha = 0.5f),
+                                        shape = CircleShape
+                                    )
+                                    .clickable { selectedAccentHex = hex },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = "انتخاب شده",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "آیکون دسته‌بندی:",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        categoryIconOptions.forEach { opt ->
+                            val isSelected = selectedIconKey == opt.key
+                            val accent = Color(selectedAccentHex)
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (isSelected) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(
+                                    width = if (isSelected) 1.5.dp else 0.8.dp,
+                                    color = if (isSelected) accent else MaterialTheme.colorScheme.outline
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clickable { selectedIconKey = opt.key }
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = opt.icon,
+                                        contentDescription = opt.labelFa,
+                                        tint = if (isSelected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Text(
+                                        text = opt.labelFa,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isSelected) accent else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (errorMsg != null) {
+                        Text(
+                            text = errorMsg.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+
+                    CloudPillButton(
+                        text = if (editingCategory == null) "ایجاد دسته‌بندی ابری" else "ذخیره دسته‌بندی",
+                        icon = Icons.Rounded.Save,
+                        containerColor = Color(selectedAccentHex),
+                        onClick = {
+                            if (titleFa.isBlank()) {
+                                errorMsg = "نام دسته‌بندی را وارد کنید."
+                            } else {
+                                onSave(editingCategory?.id, titleFa, subtitleFa, selectedIconKey, selectedAccentHex)
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("save_category_button")
+                    )
                 }
             }
-
-            if (errorMsg != null) {
-                Text(
-                    text = errorMsg.orEmpty(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
-                )
-            }
-
-            CloudPillButton(
-                text = if (editingCategory == null) "ایجاد دسته‌بندی ابری" else "ذخیره دسته‌بندی",
-                icon = Icons.Rounded.Save,
-                containerColor = Color(selectedAccentHex),
-                onClick = {
-                    if (titleFa.isBlank()) {
-                        errorMsg = "نام دسته‌بندی را وارد کنید."
-                    } else {
-                        onSave(editingCategory?.id, titleFa, subtitleFa, selectedIconKey, selectedAccentHex)
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("save_category_button")
-            )
         }
     }
 }

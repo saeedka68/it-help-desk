@@ -16,7 +16,10 @@ import com.example.data.local.AttachmentEntity
 import com.example.data.local.AttachmentStorage
 import com.example.data.local.CatalogSnapshotStorage
 import com.example.data.local.CommandCategoryEntity
+import com.example.data.local.CommandDraftDto
 import com.example.data.local.CommandItemEntity
+import com.example.data.local.DraftStorage
+import com.example.data.local.NoteDraftDto
 import com.example.data.local.NoteEntity
 import com.example.data.local.SavedAttachmentFile
 import com.example.data.network.BlacklistCheckResult
@@ -32,8 +35,11 @@ import com.example.data.network.WhoisLookupResult
 import com.example.data.remote.RemoteManifestDto
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -253,9 +259,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _launchUpdatePrompt = MutableStateFlow<OnlineUpdateResult.UpdateAvailable?>(null)
     val launchUpdatePrompt: StateFlow<OnlineUpdateResult.UpdateAvailable?> = _launchUpdatePrompt.asStateFlow()
 
+    private val draftStorage = DraftStorage(application)
+
+    private val _noteEditorState = MutableStateFlow<NoteEditorFormState?>(null)
+    val noteEditorState: StateFlow<NoteEditorFormState?> = _noteEditorState.asStateFlow()
+
+    private val _commandEditorState = MutableStateFlow<CommandEditorFormState?>(null)
+    val commandEditorState: StateFlow<CommandEditorFormState?> = _commandEditorState.asStateFlow()
+
+    private val _noteDrafts = MutableStateFlow<Map<String, NoteDraftDto>>(emptyMap())
+    val noteDrafts: StateFlow<Map<String, NoteDraftDto>> = _noteDrafts.asStateFlow()
+
+    private val _commandDrafts = MutableStateFlow<Map<String, CommandDraftDto>>(emptyMap())
+    val commandDrafts: StateFlow<Map<String, CommandDraftDto>> = _commandDrafts.asStateFlow()
+
+    private val _noteDraftSavedAt = MutableStateFlow<Long?>(null)
+    val noteDraftSavedAt: StateFlow<Long?> = _noteDraftSavedAt.asStateFlow()
+
+    private val _commandDraftSavedAt = MutableStateFlow<Long?>(null)
+    val commandDraftSavedAt: StateFlow<Long?> = _commandDraftSavedAt.asStateFlow()
+
     private var launchCheckAttempted = false
     private var launchUpdateDismissed = false
     private var autoPushJob: Job? = null
+    private var noteDraftSaveJob: Job? = null
+    private var commandDraftSaveJob: Job? = null
     private var deviceIpJob: Job? = null
     private var pingJob: Job? = null
     private var dnsJob: Job? = null
@@ -272,6 +300,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             preferences = prefs,
             snapshotStorage = snapshotStorage
         )
+
+        val initialDrafts = draftStorage.loadBundle()
+        _noteDrafts.value = initialDrafts.noteDrafts
+        _commandDrafts.value = initialDrafts.commandDrafts
 
         viewModelScope.launch {
             repository.ensureSeeded()
@@ -1187,6 +1219,352 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearBlacklistResult() {
         _ipToolsState.update { it.copy(blacklistResult = null, blacklistError = null) }
+    }
+    // endregion
+
+    // region Note & Command Editor State + Auto-Draft Lifecycle
+    fun openNewNoteEditor(categoryId: String? = null, commandId: String? = null) {
+        val targetKey = DraftStorage.KEY_NEW
+        val existingDraft = _noteDrafts.value[targetKey] ?: draftStorage.getNoteDraft(targetKey)
+        _noteDraftSavedAt.value = null
+        _noteEditorState.value = NoteEditorFormState.fromNote(
+            editingNote = null,
+            initialLinkedCategoryId = categoryId,
+            initialLinkedCommandId = commandId,
+            recoveryDraft = existingDraft
+        )
+    }
+
+    fun openEditNoteEditor(note: NoteEntity) {
+        val targetKey = DraftStorage.editKey(note.id)
+        val existingDraft = _noteDrafts.value[targetKey] ?: draftStorage.getNoteDraft(targetKey)
+        _noteDraftSavedAt.value = null
+        _noteEditorState.value = NoteEditorFormState.fromNote(
+            editingNote = note,
+            recoveryDraft = existingDraft
+        )
+    }
+
+    fun openNoteEditorFromDraft(draft: NoteDraftDto, existingNotes: List<NoteEntity>) {
+        val note = draft.editingNoteId?.let { id -> existingNotes.find { it.id == id } }
+        val base = NoteEditorFormState.fromNote(
+            editingNote = note,
+            recoveryDraft = null
+        )
+        _noteDraftSavedAt.value = draft.updatedAt.takeIf { it > 0L }
+        _noteEditorState.value = base.withRestoredDraft(draft)
+    }
+
+    fun restoreLatestNoteDraftIfEditorMissing(): Boolean {
+        if (_noteEditorState.value != null) return true
+        val latest = _noteDrafts.value.values.maxByOrNull { it.updatedAt }
+            ?: draftStorage.getLatestNoteDraft()
+            ?: return false
+        openNoteEditorFromDraft(latest, uiState.value.allNotes)
+        return true
+    }
+
+    fun restoreNoteRecoveryDraft() {
+        val current = _noteEditorState.value ?: return
+        val draft = current.availableRecoveryDraft ?: return
+        _noteEditorState.value = current.withRestoredDraft(draft)
+        _noteDraftSavedAt.value = draft.updatedAt.takeIf { it > 0L }
+    }
+
+    fun dismissNoteRecoveryDraft() {
+        val current = _noteEditorState.value ?: return
+        val targetKey = current.targetKey
+        _noteEditorState.value = current.copy(availableRecoveryDraft = null)
+        viewModelScope.launch(Dispatchers.IO) {
+            val bundle = draftStorage.clearNoteDraft(targetKey)
+            _noteDrafts.value = bundle.noteDrafts
+        }
+    }
+
+    fun dismissSavedNoteDraft(targetKey: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val bundle = draftStorage.clearNoteDraft(targetKey)
+            _noteDrafts.value = bundle.noteDrafts
+        }
+    }
+
+    fun updateNoteEditorForm(transform: (NoteEditorFormState) -> NoteEditorFormState) {
+        val current = _noteEditorState.value ?: return
+        val updated = transform(current)
+        _noteEditorState.value = updated
+        scheduleNoteAutoDraftSave(updated)
+    }
+
+    private fun scheduleNoteAutoDraftSave(form: NoteEditorFormState) {
+        noteDraftSaveJob?.cancel()
+        if (!form.hasUnsavedChanges) return
+        noteDraftSaveJob = viewModelScope.launch {
+            delay(400L)
+            persistNoteDraftNow(form)
+        }
+    }
+
+    private suspend fun persistNoteDraftNow(form: NoteEditorFormState) {
+        if (!form.hasUnsavedChanges) return
+        val now = System.currentTimeMillis()
+        val draft = form.toDraftDto(now)
+        val bundle = withContext(NonCancellable + Dispatchers.IO) {
+            draftStorage.saveNoteDraft(draft)
+        }
+        _noteDrafts.value = bundle.noteDrafts
+        _noteDraftSavedAt.value = now
+    }
+
+    fun saveActiveNote(
+        linkedCategoryTitleSnapshot: String,
+        linkedCommandTitleSnapshot: String,
+        onDone: (isNew: Boolean) -> Unit
+    ) {
+        val form = _noteEditorState.value ?: return
+        noteDraftSaveJob?.cancel()
+        val isNew = form.editingNoteId == null
+        val targetKey = form.targetKey
+        viewModelScope.launch {
+            repository.saveNote(
+                existingId = form.editingNoteId,
+                title = form.title,
+                content = form.content,
+                tag = form.resolvedTag,
+                linkedCategoryId = form.linkedCategoryId,
+                linkedCategoryTitleSnapshot = linkedCategoryTitleSnapshot,
+                linkedCommandId = form.linkedCommandId,
+                linkedCommandTitleSnapshot = linkedCommandTitleSnapshot,
+                isPinned = form.isPinned
+            )
+            val bundle = withContext(Dispatchers.IO) {
+                draftStorage.clearNoteDraft(targetKey)
+            }
+            _noteDrafts.value = bundle.noteDrafts
+            _noteDraftSavedAt.value = null
+            _noteEditorState.value = null
+            onDone(isNew)
+        }
+    }
+
+    fun discardAndCloseNoteEditor() {
+        val form = _noteEditorState.value
+        noteDraftSaveJob?.cancel()
+        _noteDraftSavedAt.value = null
+        _noteEditorState.value = null
+        if (form != null) {
+            viewModelScope.launch(NonCancellable + Dispatchers.IO) {
+                val bundle = draftStorage.clearNoteDraft(form.targetKey)
+                _noteDrafts.value = bundle.noteDrafts
+            }
+        }
+    }
+
+    fun closeNoteEditorWithoutChanges() {
+        noteDraftSaveJob?.cancel()
+        _noteDraftSavedAt.value = null
+        _noteEditorState.value = null
+    }
+
+    fun openNewCommandEditor(categoryId: String = "") {
+        val targetKey = DraftStorage.KEY_NEW
+        val existingDraft = _commandDrafts.value[targetKey] ?: draftStorage.getCommandDraft(targetKey)
+        val categories = uiState.value.allCategoriesRaw
+        _commandDraftSavedAt.value = null
+        _commandEditorState.value = CommandEditorFormState.fromCommand(
+            editingCommand = null,
+            initialCategoryId = categoryId,
+            categories = categories,
+            recoveryDraft = existingDraft
+        )
+    }
+
+    fun openEditCommandEditor(cmd: CommandItemEntity) {
+        val targetKey = DraftStorage.editKey(cmd.id)
+        val existingDraft = _commandDrafts.value[targetKey] ?: draftStorage.getCommandDraft(targetKey)
+        val categories = uiState.value.allCategoriesRaw
+        _commandDraftSavedAt.value = null
+        _commandEditorState.value = CommandEditorFormState.fromCommand(
+            editingCommand = cmd,
+            initialCategoryId = cmd.categoryId,
+            categories = categories,
+            recoveryDraft = existingDraft
+        )
+    }
+
+    fun openCommandEditorFromDraft(
+        draft: CommandDraftDto,
+        existingCommands: List<CommandItemEntity>,
+        categories: List<CommandCategoryEntity>
+    ) {
+        val cmd = draft.editingCommandId?.let { id -> existingCommands.find { it.id == id } }
+        val base = CommandEditorFormState.fromCommand(
+            editingCommand = cmd,
+            initialCategoryId = draft.selectedCategoryId,
+            categories = categories,
+            recoveryDraft = null
+        )
+        _commandDraftSavedAt.value = draft.updatedAt.takeIf { it > 0L }
+        _commandEditorState.value = base.withRestoredDraft(draft, categories)
+    }
+
+    fun restoreLatestCommandDraftIfEditorMissing(): Boolean {
+        if (_commandEditorState.value != null) return true
+        val latest = _commandDrafts.value.values.maxByOrNull { it.updatedAt }
+            ?: draftStorage.getLatestCommandDraft()
+            ?: return false
+        openCommandEditorFromDraft(latest, uiState.value.allCommands, uiState.value.allCategoriesRaw)
+        return true
+    }
+
+    fun restoreCommandRecoveryDraft() {
+        val current = _commandEditorState.value ?: return
+        val draft = current.availableRecoveryDraft ?: return
+        _commandEditorState.value = current.withRestoredDraft(draft, uiState.value.allCategoriesRaw)
+        _commandDraftSavedAt.value = draft.updatedAt.takeIf { it > 0L }
+    }
+
+    fun dismissCommandRecoveryDraft() {
+        val current = _commandEditorState.value ?: return
+        val targetKey = current.targetKey
+        _commandEditorState.value = current.copy(availableRecoveryDraft = null)
+        viewModelScope.launch(Dispatchers.IO) {
+            val bundle = draftStorage.clearCommandDraft(targetKey, deletePendingAttachmentFiles = true)
+            _commandDrafts.value = bundle.commandDrafts
+        }
+    }
+
+    fun dismissSavedCommandDraft(targetKey: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val bundle = draftStorage.clearCommandDraft(targetKey, deletePendingAttachmentFiles = true)
+            _commandDrafts.value = bundle.commandDrafts
+        }
+    }
+
+    fun updateCommandEditorForm(transform: (CommandEditorFormState) -> CommandEditorFormState) {
+        val current = _commandEditorState.value ?: return
+        val updated = transform(current)
+        _commandEditorState.value = updated
+        scheduleCommandAutoDraftSave(updated)
+    }
+
+    fun addPendingCommandAttachment(file: SavedAttachmentFile) {
+        updateCommandEditorForm { it.copy(pendingFiles = it.pendingFiles + file) }
+    }
+
+    fun removeCommandAttachmentInEditor(attachmentId: String) {
+        val current = _commandEditorState.value ?: return
+        val pendingMatch = current.pendingFiles.find { it.id == attachmentId }
+        if (pendingMatch != null) {
+            AttachmentStorage.deleteLocalFile(pendingMatch.localPath)
+            updateCommandEditorForm { state ->
+                state.copy(pendingFiles = state.pendingFiles.filterNot { it.id == attachmentId })
+            }
+        } else {
+            updateCommandEditorForm { state ->
+                state.copy(pendingDeleteAttachmentIds = state.pendingDeleteAttachmentIds + attachmentId)
+            }
+        }
+    }
+
+    private fun scheduleCommandAutoDraftSave(form: CommandEditorFormState) {
+        commandDraftSaveJob?.cancel()
+        if (!form.hasUnsavedChanges) return
+        commandDraftSaveJob = viewModelScope.launch {
+            delay(400L)
+            persistCommandDraftNow(form)
+        }
+    }
+
+    private suspend fun persistCommandDraftNow(form: CommandEditorFormState) {
+        if (!form.hasUnsavedChanges) return
+        val now = System.currentTimeMillis()
+        val draft = form.toDraftDto(now)
+        val bundle = withContext(NonCancellable + Dispatchers.IO) {
+            draftStorage.saveCommandDraft(draft)
+        }
+        _commandDrafts.value = bundle.commandDrafts
+        _commandDraftSavedAt.value = now
+    }
+
+    fun saveActiveCommand(
+        categoryId: String,
+        finalShell: String,
+        onDone: (isNew: Boolean) -> Unit
+    ) {
+        val form = _commandEditorState.value ?: return
+        commandDraftSaveJob?.cancel()
+        val isNew = form.editingCommandId == null
+        val targetKey = form.targetKey
+        val deleteIds = form.pendingDeleteAttachmentIds.toList()
+        val pendingFiles = form.pendingFiles.toList()
+        viewModelScope.launch {
+            val savedId = repository.saveCommand(
+                existingId = form.editingCommandId,
+                categoryId = categoryId,
+                titleFa = form.titleFa,
+                command = form.command,
+                descriptionFa = form.descriptionFa,
+                notesFa = form.notesFa,
+                requiresAdmin = form.requiresAdmin,
+                shellType = finalShell
+            )
+            pendingFiles.forEach { file ->
+                repository.saveAttachment(savedId, file)
+            }
+            deleteIds.forEach { attId ->
+                repository.deleteAttachment(attId)
+            }
+            val bundle = withContext(NonCancellable + Dispatchers.IO) {
+                draftStorage.clearCommandDraft(targetKey, deletePendingAttachmentFiles = false)
+            }
+            _commandDrafts.value = bundle.commandDrafts
+            _commandDraftSavedAt.value = null
+            _commandEditorState.value = null
+            scheduleAutoPushIfEnabled("افزودن/ویرایش دستور «${form.titleFa}»")
+            onDone(isNew)
+        }
+    }
+
+    fun discardAndCloseCommandEditor() {
+        val form = _commandEditorState.value
+        commandDraftSaveJob?.cancel()
+        _commandDraftSavedAt.value = null
+        _commandEditorState.value = null
+        if (form != null) {
+            form.pendingFiles.forEach { AttachmentStorage.deleteLocalFile(it.localPath) }
+            viewModelScope.launch(NonCancellable + Dispatchers.IO) {
+                val bundle = draftStorage.clearCommandDraft(form.targetKey, deletePendingAttachmentFiles = true)
+                _commandDrafts.value = bundle.commandDrafts
+            }
+        }
+    }
+
+    fun closeCommandEditorWithoutChanges() {
+        commandDraftSaveJob?.cancel()
+        _commandDraftSavedAt.value = null
+        _commandEditorState.value = null
+    }
+
+    fun flushPendingDraftsNow() {
+        val noteForm = _noteEditorState.value
+        val commandForm = _commandEditorState.value
+        noteDraftSaveJob?.cancel()
+        commandDraftSaveJob?.cancel()
+        if (noteForm == null && commandForm == null) return
+        viewModelScope.launch(NonCancellable + Dispatchers.IO) {
+            if (noteForm != null && noteForm.hasUnsavedChanges) {
+                val now = System.currentTimeMillis()
+                val bundle = draftStorage.saveNoteDraft(noteForm.toDraftDto(now))
+                _noteDrafts.value = bundle.noteDrafts
+                _noteDraftSavedAt.value = now
+            }
+            if (commandForm != null && commandForm.hasUnsavedChanges) {
+                val now = System.currentTimeMillis()
+                val bundle = draftStorage.saveCommandDraft(commandForm.toDraftDto(now))
+                _commandDrafts.value = bundle.commandDrafts
+                _commandDraftSavedAt.value = now
+            }
+        }
     }
     // endregion
 }

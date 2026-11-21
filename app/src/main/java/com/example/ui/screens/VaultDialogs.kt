@@ -1,20 +1,25 @@
 package com.example.ui.screens
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -39,10 +44,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -53,6 +56,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,6 +70,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.local.AppSettings
 import com.example.data.local.CsvVaultParser
 import com.example.data.local.MappedCsvVaultRow
@@ -106,25 +112,26 @@ fun VaultEntryEditorSheet(
 ) {
     val cloudTokens = LocalCloudTokens.current
     val accent = cloudTokens.navVaultAccent
+    val entityKey = editingEntry?.id ?: "new"
 
-    val initTitle = remember(editingEntry?.id) { editingEntry?.title.orEmpty() }
-    val initCat = remember(editingEntry?.id) { editingEntry?.category.orEmpty() }
-    val initHost = remember(editingEntry?.id) { editingEntry?.host.orEmpty() }
-    val initUser = remember(editingEntry?.id) { editingEntry?.username.orEmpty() }
-    val initPass = remember(editingEntry?.id, initialPlainPassword) { initialPlainPassword }
-    val initNotes = remember(editingEntry?.id) { editingEntry?.notes.orEmpty() }
+    val initTitle = remember(entityKey) { editingEntry?.title.orEmpty() }
+    val initCat = remember(entityKey) { editingEntry?.category.orEmpty() }
+    val initHost = remember(entityKey) { editingEntry?.host.orEmpty() }
+    val initUser = remember(entityKey) { editingEntry?.username.orEmpty() }
+    val initPass = remember(entityKey, initialPlainPassword) { initialPlainPassword }
+    val initNotes = remember(entityKey) { editingEntry?.notes.orEmpty() }
 
-    var title by remember(editingEntry?.id) { mutableStateOf(initTitle) }
-    var category by remember(editingEntry?.id) { mutableStateOf(initCat) }
-    var host by remember(editingEntry?.id) { mutableStateOf(initHost) }
-    var username by remember(editingEntry?.id) { mutableStateOf(initUser) }
-    var password by remember(editingEntry?.id, initialPlainPassword) { mutableStateOf(initPass) }
-    var notes by remember(editingEntry?.id) { mutableStateOf(initNotes) }
-    var passwordVisible by remember { mutableStateOf(false) }
-    var validationError by remember { mutableStateOf<String?>(null) }
-    var showDiscardDialog by remember { mutableStateOf(false) }
+    var title by rememberSaveable(entityKey) { mutableStateOf(initTitle) }
+    var category by rememberSaveable(entityKey) { mutableStateOf(initCat) }
+    var host by rememberSaveable(entityKey) { mutableStateOf(initHost) }
+    var username by rememberSaveable(entityKey) { mutableStateOf(initUser) }
+    var password by remember(entityKey, initialPlainPassword) { mutableStateOf(initPass) }
+    var notes by rememberSaveable(entityKey) { mutableStateOf(initNotes) }
+    var passwordVisible by rememberSaveable(entityKey) { mutableStateOf(false) }
+    var validationError by rememberSaveable(entityKey) { mutableStateOf<String?>(null) }
+    var showDiscardDialog by rememberSaveable(entityKey) { mutableStateOf(false) }
 
-    val hasUnsavedChanges by remember(editingEntry?.id, initTitle, initCat, initHost, initUser, initPass, initNotes) {
+    val hasUnsavedChanges by remember(entityKey, initTitle, initCat, initHost, initUser, initPass, initNotes) {
         derivedStateOf {
             title != initTitle ||
                 category != initCat ||
@@ -135,78 +142,97 @@ fun VaultEntryEditorSheet(
         }
     }
 
-    val sheetState = rememberModalBottomSheetState(
-        skipPartiallyExpanded = true,
-        confirmValueChange = { targetValue ->
-            if (targetValue == SheetValue.Hidden && hasUnsavedChanges) {
-                showDiscardDialog = true
-                false
-            } else {
-                true
-            }
-        }
-    )
-
     fun requestClose() {
         if (hasUnsavedChanges) showDiscardDialog = true else onDismiss()
     }
 
-    ModalBottomSheet(
+    Dialog(
         onDismissRequest = { requestClose() },
-        sheetState = sheetState,
-        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !hasUnsavedChanges),
-        containerColor = MaterialTheme.colorScheme.surface
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = true,
+            decorFitsSystemWindows = false
+        )
     ) {
-        BackHandler(enabled = hasUnsavedChanges) {
-            showDiscardDialog = true
-        }
-
         if (showDiscardDialog) {
             AlertDialog(
                 onDismissRequest = { showDiscardDialog = false },
                 title = { Text("خروج بدون ذخیره؟") },
-                text = { Text("تغییرات حساب کاربری هنوز ذخیره نشده است. خارج می‌شوید؟") },
+                text = { Text("تغییرات حساب کاربری هنوز ذخیره نشده است. می‌خواهید بدون ذخیره خارج شوید؟") },
                 confirmButton = {
                     TextButton(
                         onClick = {
                             showDiscardDialog = false
                             onDismiss()
-                        }
+                        },
+                        modifier = Modifier.testTag("vault_discard_exit_btn")
                     ) {
                         Text("خروج بدون ذخیره", color = MaterialTheme.colorScheme.error)
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showDiscardDialog = false }) {
-                        Text("ادامه ویرایش")
+                    TextButton(
+                        onClick = { showDiscardDialog = false },
+                        modifier = Modifier.testTag("vault_stay_continue_btn")
+                    ) {
+                        Text("ماندن و ادامه")
                     }
                 }
             )
         }
 
-        Column(
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp)
-                .navigationBarsPadding(),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.48f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { requestClose() },
+            contentAlignment = Alignment.BottomCenter
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+            Surface(
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 8.dp,
+                shadowElevation = 16.dp,
+                modifier = Modifier
+                    .widthIn(max = 600.dp)
+                    .fillMaxWidth()
+                    .heightIn(max = 680.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { /* Consume inner clicks */ }
             ) {
-                Text(
-                    text = if (editingEntry == null) "افزودن حساب جدید" else "ویرایش حساب خزانه",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
-                IconButton(onClick = { requestClose() }) {
-                    Icon(imageVector = Icons.Rounded.Close, contentDescription = "بستن")
-                }
-            }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .imePadding()
+                        .padding(horizontal = 20.dp, vertical = 18.dp)
+                        .navigationBarsPadding(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = if (editingEntry == null) "افزودن حساب جدید" else "ویرایش حساب خزانه",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        IconButton(
+                            onClick = { requestClose() },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("vault_editor_close_btn")
+                        ) {
+                            Icon(imageVector = Icons.Rounded.Close, contentDescription = "بستن")
+                        }
+                    }
 
             OutlinedTextField(
                 value = title,
@@ -344,21 +370,23 @@ fun VaultEntryEditorSheet(
                 )
             }
 
-            CloudPillButton(
-                text = if (editingEntry == null) "ذخیره در خزانه" else "ثبت تغییرات",
-                icon = Icons.Rounded.Save,
-                containerColor = accent,
-                onClick = {
-                    if (title.trim().isEmpty()) {
-                        validationError = "عنوان حساب نمی‌تواند خالی باشد."
-                        return@CloudPillButton
-                    }
-                    onSave(editingEntry?.id, title, category, host, username, password, notes)
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("vault_editor_save_btn")
-            )
+                    CloudPillButton(
+                        text = if (editingEntry == null) "ذخیره در خزانه" else "ثبت تغییرات",
+                        icon = Icons.Rounded.Save,
+                        containerColor = accent,
+                        onClick = {
+                            if (title.trim().isEmpty()) {
+                                validationError = "عنوان حساب نمی‌تواند خالی باشد."
+                                return@CloudPillButton
+                            }
+                            onSave(editingEntry?.id, title, category, host, username, password, notes)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("vault_editor_save_btn")
+                    )
+                }
+            }
         }
     }
 }
