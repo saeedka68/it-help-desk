@@ -20,12 +20,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.EventAvailable
@@ -53,6 +55,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -71,6 +74,7 @@ import com.example.data.local.PersianCalendarUtils
 import com.example.ui.ContractEditorFormState
 import com.example.ui.ContractPriorityEngine
 import com.example.ui.theme.LocalCloudTokens
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -82,6 +86,8 @@ fun ContractEditorDialog(
     onSave: () -> Unit
 ) {
     val cloudTokens = LocalCloudTokens.current
+    val scope = rememberCoroutineScope()
+    val formScrollState = rememberScrollState()
     var showDiscardDialog by rememberSaveable { mutableStateOf(false) }
     var pickingStartDate by rememberSaveable { mutableStateOf(false) }
     var pickingEndDate by rememberSaveable { mutableStateOf(false) }
@@ -102,6 +108,15 @@ fun ContractEditorDialog(
             showDiscardDialog = true
         } else {
             onDismiss()
+        }
+    }
+
+    fun attemptSave() {
+        hasAttemptedSubmit = true
+        if (validation.isValid && !isSaving) {
+            onSave()
+        } else if (validation.titleError != null) {
+            scope.launch { formScrollState.animateScrollTo(0) }
         }
     }
 
@@ -201,26 +216,63 @@ fun ContractEditorDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 20.dp, end = 12.dp, top = 14.dp, bottom = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                            .padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = if (form.isEditing) "ویرایش قرارداد" else "ثبت قرارداد جدید",
                             style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
-                        IconButton(
-                            onClick = { if (!isSaving) requestClose() },
-                            enabled = !isSaving,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("contract_editor_close_btn")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "بستن فرم قرارداد"
-                            )
+                            val greenTone = cloudTokens.contractSpectrum.safe
+                            Surface(
+                                shape = CircleShape,
+                                color = greenTone.containerColor,
+                                border = BorderStroke(1.2.dp, greenTone.borderColor)
+                            ) {
+                                IconButton(
+                                    onClick = { attemptSave() },
+                                    enabled = !isSaving,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("contract_header_save_btn")
+                                ) {
+                                    if (isSaving) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = greenTone.contentColor
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = if (form.isEditing) "ذخیره تغییرات" else "ذخیره قرارداد",
+                                            tint = greenTone.contentColor,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            IconButton(
+                                onClick = { if (!isSaving) requestClose() },
+                                enabled = !isSaving,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("contract_editor_close_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "بستن فرم قرارداد"
+                                )
+                            }
                         }
                     }
 
@@ -231,7 +283,7 @@ fun ContractEditorDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f, fill = false)
-                            .verticalScroll(rememberScrollState())
+                            .verticalScroll(formScrollState)
                             .padding(horizontal = 20.dp, vertical = 14.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -609,12 +661,7 @@ fun ContractEditorDialog(
                                     Text("انصراف")
                                 }
                                 Button(
-                                    onClick = {
-                                        hasAttemptedSubmit = true
-                                        if (validation.isValid && !isSaving) {
-                                            onSave()
-                                        }
-                                    },
+                                    onClick = { attemptSave() },
                                     enabled = !isSaving,
                                     modifier = Modifier
                                         .weight(1.6f)

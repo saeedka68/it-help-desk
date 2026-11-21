@@ -376,4 +376,45 @@ class ContractsAndRenewalsTest {
         assertFalse(reminderValidation.isValid)
         assertTrue(reminderValidation.reminderError!!.contains("۳۶۵"))
     }
+
+    @Test
+    fun `contract editor top header green checkmark validates and saves beside close button`() {
+        val now = System.currentTimeMillis()
+        var form by mutableStateOf<ContractEditorFormState?>(
+            ContractEditorFormState.fromContract(null, now)
+        )
+        var saveCalledCount = 0
+
+        composeRule.setContent {
+            ITCommandsTheme(themeMode = ThemeMode.DARK) {
+                form?.let { active ->
+                    ContractEditorDialog(
+                        form = active,
+                        onUpdateForm = { transform -> form = form?.let(transform) },
+                        onDismiss = { form = null },
+                        onSave = {
+                            saveCalledCount++
+                            form = null
+                        }
+                    )
+                }
+            }
+        }
+
+        // Top green checkmark and close (X) are both clearly displayed side-by-side
+        composeRule.onNodeWithTag("contract_header_save_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("contract_editor_close_btn").assertIsDisplayed()
+
+        // Tapping green checkmark when title is empty blocks save and displays Persian error
+        composeRule.onNodeWithTag("contract_header_save_btn").performClick()
+        composeRule.onNodeWithTag("contract_validation_error_banner").assertIsDisplayed()
+        assertEquals(0, saveCalledCount)
+
+        // Entering valid title and tapping green checkmark triggers save and closes dialog
+        composeRule.onNodeWithTag("contract_input_title").performTextInput("قرارداد پشتیبانی سرور")
+        composeRule.onNodeWithTag("contract_header_save_btn").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, saveCalledCount)
+        assertEquals(null, form)
+    }
 }
