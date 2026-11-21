@@ -21,18 +21,23 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +60,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -70,6 +76,7 @@ import com.example.ui.theme.LocalCloudTokens
 @Composable
 fun ContractEditorDialog(
     form: ContractEditorFormState,
+    isSaving: Boolean = false,
     onUpdateForm: ((ContractEditorFormState) -> ContractEditorFormState) -> Unit,
     onDismiss: () -> Unit,
     onSave: () -> Unit
@@ -78,7 +85,17 @@ fun ContractEditorDialog(
     var showDiscardDialog by rememberSaveable { mutableStateOf(false) }
     var pickingStartDate by rememberSaveable { mutableStateOf(false) }
     var pickingEndDate by rememberSaveable { mutableStateOf(false) }
-    var validationError by rememberSaveable { mutableStateOf<String?>(null) }
+    var hasAttemptedSubmit by rememberSaveable(form.editingContractId) { mutableStateOf(false) }
+    val validation = remember(
+        form.title,
+        form.startDateMillis,
+        form.endDateMillis,
+        form.autoNotify,
+        form.reminderDaysText
+    ) {
+        ContractPriorityEngine.validateForm(form)
+    }
+    val visibleValidationError = if (hasAttemptedSubmit) validation.firstError else null
 
     fun requestClose() {
         if (form.hasUnsavedChanges) {
@@ -179,15 +196,12 @@ fun ContractEditorDialog(
                 tonalElevation = 8.dp,
                 shadowElevation = 16.dp
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 20.dp, vertical = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    // 1. Pinned Top Header
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 20.dp, end = 12.dp, top = 14.dp, bottom = 10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -197,7 +211,8 @@ fun ContractEditorDialog(
                             fontWeight = FontWeight.Bold
                         )
                         IconButton(
-                            onClick = { requestClose() },
+                            onClick = { if (!isSaving) requestClose() },
+                            enabled = !isSaving,
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .testTag("contract_editor_close_btn")
@@ -209,33 +224,34 @@ fun ContractEditorDialog(
                         }
                     }
 
-                    validationError?.let { err ->
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.errorContainer
-                        ) {
-                            Text(
-                                text = err,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                            )
-                        }
-                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
 
-                    OutlinedTextField(
-                        value = form.title,
-                        onValueChange = { v ->
-                            validationError = null
-                            onUpdateForm { it.copy(title = v) }
-                        },
-                        label = { Text("عنوان قرارداد *") },
-                        placeholder = { Text("مثال: پشتیبانی فایروال و شبکه مرکزی") },
-                        singleLine = true,
+                    // 2. Scrollable Form Body (never pushes Save bar off-screen or under keyboard)
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("contract_input_title")
-                    )
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        val showTitleError = hasAttemptedSubmit && validation.titleError != null
+                        OutlinedTextField(
+                            value = form.title,
+                            onValueChange = { v -> onUpdateForm { it.copy(title = v) } },
+                            label = { Text("عنوان قرارداد *") },
+                            placeholder = { Text("مثال: پشتیبانی فایروال و شبکه مرکزی") },
+                            isError = showTitleError,
+                            supportingText = if (showTitleError) {
+                                { Text(validation.titleError.orEmpty()) }
+                            } else {
+                                null
+                            },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("contract_input_title")
+                        )
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -331,6 +347,7 @@ fun ContractEditorDialog(
                             }
                         }
 
+                        val showDateError = hasAttemptedSubmit && validation.dateError != null
                         Surface(
                             modifier = Modifier
                                 .weight(1f)
@@ -338,8 +355,15 @@ fun ContractEditorDialog(
                                 .clickable { pickingEndDate = true }
                                 .testTag("contract_pick_end_date"),
                             shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                            border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary)
+                            color = if (showDateError) {
+                                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+                            } else {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                            },
+                            border = BorderStroke(
+                                1.2.dp,
+                                if (showDateError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                            )
                         ) {
                             Column(
                                 modifier = Modifier.padding(12.dp),
@@ -352,13 +376,13 @@ fun ContractEditorDialog(
                                     Icon(
                                         imageVector = Icons.Rounded.EventAvailable,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
+                                        tint = if (showDateError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Text(
                                         text = "تاریخ اتمام (شمسی) *",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
+                                        color = if (showDateError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                                     )
                                 }
                                 Text(
@@ -369,6 +393,15 @@ fun ContractEditorDialog(
                                 )
                             }
                         }
+                    }
+
+                    if (hasAttemptedSubmit && validation.dateError != null) {
+                        Text(
+                            text = validation.dateError.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
                     }
 
                     // Quick End Date Presets from Start Date
@@ -404,7 +437,14 @@ fun ContractEditorDialog(
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                        border = BorderStroke(
+                            0.8.dp,
+                            if (hasAttemptedSubmit && validation.reminderError != null) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+                            }
+                        )
                     ) {
                         Column(
                             modifier = Modifier
@@ -434,7 +474,11 @@ fun ContractEditorDialog(
                                             fontWeight = FontWeight.SemiBold
                                         )
                                         Text(
-                                            text = "اعلان پس‌زمینه از ${form.reminderDaysBefore} روز مانده به اتمام",
+                                            text = if (form.autoNotify) {
+                                                "اعلان پس‌زمینه از ${form.reminderDaysBefore} روز مانده به اتمام"
+                                            } else {
+                                                "یادآوری پس‌زمینه برای این قرارداد خاموش است"
+                                            },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -455,12 +499,45 @@ fun ContractEditorDialog(
                                 ) {
                                     listOf(7, 15, 30, 60, 90).forEach { days ->
                                         FilterChip(
-                                            selected = form.reminderDaysBefore == days,
-                                            onClick = { onUpdateForm { it.copy(reminderDaysBefore = days) } },
+                                            selected = form.reminderDaysText.trim() == days.toString(),
+                                            onClick = {
+                                                onUpdateForm {
+                                                    it.copy(
+                                                        reminderDaysBefore = days,
+                                                        reminderDaysText = days.toString()
+                                                    )
+                                                }
+                                            },
                                             label = { Text("$days روز قبل", style = MaterialTheme.typography.labelSmall) }
                                         )
                                     }
                                 }
+
+                                val showReminderError = hasAttemptedSubmit && validation.reminderError != null
+                                OutlinedTextField(
+                                    value = form.reminderDaysText,
+                                    onValueChange = { raw ->
+                                        val digitsOnly = raw.filter { it.isDigit() }.take(4)
+                                        onUpdateForm {
+                                            it.copy(
+                                                reminderDaysText = digitsOnly,
+                                                reminderDaysBefore = digitsOnly.toIntOrNull() ?: it.reminderDaysBefore
+                                            )
+                                        }
+                                    },
+                                    label = { Text("تعداد روز یادآوری قبل از اتمام (۰ تا ۳۶۵)") },
+                                    singleLine = true,
+                                    isError = showReminderError,
+                                    supportingText = if (showReminderError) {
+                                        { Text(validation.reminderError.orEmpty()) }
+                                    } else {
+                                        null
+                                    },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("contract_input_reminder_days")
+                                )
                             }
                         }
                     }
@@ -475,36 +552,99 @@ fun ContractEditorDialog(
                             .fillMaxWidth()
                             .testTag("contract_input_notes")
                     )
+                    }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    // 3. Pinned Sticky Bottom Bar (always accessible above keyboard & scroll)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                    Surface(
+                        color = cloudTokens.cloudSurfaceElevated,
+                        tonalElevation = 4.dp
                     ) {
-                        OutlinedButton(
-                            onClick = { requestClose() },
+                        Column(
                             modifier = Modifier
-                                .weight(1f)
-                                .minimumInteractiveComponentSize()
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text("انصراف")
-                        }
-                        Button(
-                            onClick = {
-                                if (form.title.trim().isEmpty()) {
-                                    validationError = "لطفاً عنوان قرارداد را وارد کنید."
-                                } else {
-                                    onSave()
+                            visibleValidationError?.let { err ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.errorContainer,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("contract_validation_error_banner")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ErrorOutline,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = err,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onErrorContainer
+                                        )
+                                    }
                                 }
-                            },
-                            modifier = Modifier
-                                .weight(1.4f)
-                                .minimumInteractiveComponentSize()
-                                .testTag("contract_save_btn")
-                        ) {
-                            Text(if (form.isEditing) "ذخیره تغییرات" else "ثبت قرارداد")
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedButton(
+                                    onClick = { if (!isSaving) requestClose() },
+                                    enabled = !isSaving,
+                                    modifier = Modifier
+                                        .weight(0.9f)
+                                        .minimumInteractiveComponentSize()
+                                ) {
+                                    Text("انصراف")
+                                }
+                                Button(
+                                    onClick = {
+                                        hasAttemptedSubmit = true
+                                        if (validation.isValid && !isSaving) {
+                                            onSave()
+                                        }
+                                    },
+                                    enabled = !isSaving,
+                                    modifier = Modifier
+                                        .weight(1.6f)
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("contract_save_btn")
+                                ) {
+                                    if (isSaving) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.onPrimary
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("در حال ذخیره...")
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Save,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = if (form.isEditing) "ذخیره تغییرات" else "ذخیره قرارداد",
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
-                    Spacer(modifier = Modifier.height(6.dp))
                 }
             }
         }

@@ -1177,12 +1177,13 @@ fun ITCommandsApp(
     contractUiState.editorForm?.let { form ->
         ContractEditorDialog(
             form = form,
+            isSaving = contractUiState.isSaving,
             onUpdateForm = contractViewModel::updateEditorForm,
             onDismiss = contractViewModel::closeEditor,
             onSave = {
                 contractViewModel.saveActiveContract { res ->
                     res.onSuccess { isNew ->
-                        showToastMessage(if (isNew) "قرارداد جدید ثبت شد" else "تغییرات قرارداد ذخیره شد")
+                        showToastMessage(if (isNew) "قرارداد جدید با موفقیت ذخیره شد" else "تغییرات قرارداد ذخیره شد")
                     }.onFailure { err ->
                         showToastMessage(err.localizedMessage ?: "خطا در ثبت قرارداد")
                     }

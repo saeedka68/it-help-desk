@@ -60,6 +60,7 @@ data class ContractEditorFormState(
     val startDateMillis: Long,
     val endDateMillis: Long,
     val reminderDaysBefore: Int = 30,
+    val reminderDaysText: String = reminderDaysBefore.toString(),
     val autoNotify: Boolean = true,
     val notes: String = "",
     val initialTitle: String = "",
@@ -82,7 +83,7 @@ data class ContractEditorFormState(
                 contractCode != initialContractCode ||
                 startDateMillis != initialStartDateMillis ||
                 endDateMillis != initialEndDateMillis ||
-                reminderDaysBefore != initialReminderDaysBefore ||
+                reminderDaysText != initialReminderDaysBefore.toString() ||
                 autoNotify != initialAutoNotify ||
                 notes != initialNotes
         } else {
@@ -93,7 +94,7 @@ data class ContractEditorFormState(
                 notes.isNotBlank() ||
                 startDateMillis != initialStartDateMillis ||
                 endDateMillis != initialEndDateMillis ||
-                reminderDaysBefore != initialReminderDaysBefore ||
+                reminderDaysText != initialReminderDaysBefore.toString() ||
                 !autoNotify
         }
 
@@ -121,6 +122,7 @@ data class ContractEditorFormState(
                     startDateMillis = contract.startDateMillis,
                     endDateMillis = contract.endDateMillis,
                     reminderDaysBefore = contract.reminderDaysBefore,
+                    reminderDaysText = contract.reminderDaysBefore.toString(),
                     autoNotify = contract.autoNotify,
                     notes = contract.notes,
                     initialTitle = contract.title,
@@ -138,6 +140,15 @@ data class ContractEditorFormState(
     }
 }
 
+data class ContractFormValidation(
+    val titleError: String? = null,
+    val dateError: String? = null,
+    val reminderError: String? = null
+) {
+    val firstError: String? get() = titleError ?: dateError ?: reminderError
+    val isValid: Boolean get() = firstError == null
+}
+
 data class ContractsUiState(
     val allItemsSorted: List<ContractDisplayItem> = emptyList(),
     val visibleItems: List<ContractDisplayItem> = emptyList(),
@@ -147,6 +158,7 @@ data class ContractsUiState(
     val selectedFilterChip: ContractFilterChip = ContractFilterChip.ALL,
     val selectedCategoryFilter: String = "",
     val editorForm: ContractEditorFormState? = null,
+    val isSaving: Boolean = false,
     val isLoading: Boolean = true
 )
 
@@ -206,6 +218,34 @@ object ContractPriorityEngine {
             safeCount = items.count { it.remainingDays > 90 }
         )
     }
+
+    fun validateForm(form: ContractEditorFormState): ContractFormValidation {
+        val titleError = if (form.title.trim().isEmpty()) {
+            "عنوان قرارداد نمی‌تواند خالی باشد. لطفاً عنوان را وارد کنید."
+        } else {
+            null
+        }
+        val dateError = if (PersianCalendarUtils.daysUntil(form.endDateMillis, form.startDateMillis) < 0) {
+            "تاریخ اتمام قرارداد نمی‌تواند قبل از تاریخ شروع باشد."
+        } else {
+            null
+        }
+        val reminderError = if (form.autoNotify) {
+            val parsed = form.reminderDaysText.trim().toIntOrNull()
+            when {
+                parsed == null -> "تعداد روز یادآوری را به‌صورت عدد معتبر وارد کنید."
+                parsed !in 0..365 -> "تعداد روز یادآوری باید بین ۰ تا ۳۶۵ روز باشد."
+                else -> null
+            }
+        } else {
+            null
+        }
+        return ContractFormValidation(
+            titleError = titleError,
+            dateError = dateError,
+            reminderError = reminderError
+        )
+    }
 }
 
 class ContractViewModel(application: Application) : AndroidViewModel(application) {
@@ -218,6 +258,7 @@ class ContractViewModel(application: Application) : AndroidViewModel(application
     private val selectedFilterFlow = MutableStateFlow(ContractFilterChip.ALL)
     private val selectedCategoryFlow = MutableStateFlow("")
     private val editorFormFlow = MutableStateFlow<ContractEditorFormState?>(null)
+    private val isSavingFlow = MutableStateFlow(false)
     private val refreshTickFlow = MutableStateFlow(System.currentTimeMillis())
 
     init {
@@ -230,6 +271,7 @@ class ContractViewModel(application: Application) : AndroidViewModel(application
         selectedFilterFlow,
         selectedCategoryFlow,
         editorFormFlow,
+        isSavingFlow,
         refreshTickFlow
     ) { values ->
         @Suppress("UNCHECKED_CAST")
@@ -238,7 +280,8 @@ class ContractViewModel(application: Application) : AndroidViewModel(application
         val filterChip = values[2] as ContractFilterChip
         val categoryFilter = values[3] as String
         val editor = values[4] as ContractEditorFormState?
-        val nowMillis = values[5] as Long
+        val saving = values[5] as Boolean
+        val nowMillis = values[6] as Long
 
         val sortedAll = ContractPriorityEngine.toSortedDisplayItems(rawContracts, nowMillis)
         val summary = ContractPriorityEngine.computeSummary(sortedAll)
@@ -276,6 +319,7 @@ class ContractViewModel(application: Application) : AndroidViewModel(application
             selectedFilterChip = filterChip,
             selectedCategoryFilter = categoryFilter,
             editorForm = editor,
+            isSaving = saving,
             isLoading = false
         )
     }.stateIn(
@@ -317,35 +361,55 @@ class ContractViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun saveActiveContract(onResult: (Result<Boolean>) -> Unit) {
+        if (isSavingFlow.value) return
         val form = editorFormFlow.value ?: return
-        val cleanTitle = form.title.trim()
-        if (cleanTitle.isEmpty()) {
-            onResult(Result.failure(IllegalArgumentException("عنوان قرارداد نمی‌تواند خالی باشد.")))
+        val validation = ContractPriorityEngine.validateForm(form)
+        validation.firstError?.let { msg ->
+            onResult(Result.failure(IllegalArgumentException(msg)))
             return
         }
-        val reminderDays = form.reminderDaysBefore.coerceIn(0, 365)
+        val cleanTitle = form.title.trim()
+        val reminderDays = if (form.autoNotify) {
+            form.reminderDaysText.trim().toIntOrNull()?.coerceIn(0, 365) ?: 30
+        } else {
+            form.reminderDaysBefore.coerceIn(0, 365)
+        }
+        isSavingFlow.value = true
         viewModelScope.launch {
-            val now = System.currentTimeMillis()
-            val existing = form.editingContractId?.let { repository.getContractById(it) }
-            val entity = ContractEntity(
-                id = existing?.id ?: "contract_${UUID.randomUUID()}",
-                title = cleanTitle,
-                partyOrVendor = form.partyOrVendor.trim(),
-                category = form.category.trim(),
-                contractCode = form.contractCode.trim(),
-                startDateMillis = form.startDateMillis,
-                endDateMillis = form.endDateMillis,
-                reminderDaysBefore = reminderDays,
-                autoNotify = form.autoNotify,
-                notes = form.notes.trim(),
-                createdAt = existing?.createdAt ?: now,
-                updatedAt = now
-            )
-            repository.upsertContract(entity)
-            refreshTickFlow.value = now
-            editorFormFlow.value = null
-            ContractNotificationScheduler.triggerImmediateCheck(getApplication())
-            onResult(Result.success(existing == null))
+            try {
+                val now = System.currentTimeMillis()
+                val existing = form.editingContractId?.let { repository.getContractById(it) }
+                val entity = ContractEntity(
+                    id = existing?.id ?: "contract_${UUID.randomUUID()}",
+                    title = cleanTitle,
+                    partyOrVendor = form.partyOrVendor.trim(),
+                    category = form.category.trim(),
+                    contractCode = form.contractCode.trim(),
+                    startDateMillis = form.startDateMillis,
+                    endDateMillis = form.endDateMillis,
+                    reminderDaysBefore = reminderDays,
+                    autoNotify = form.autoNotify,
+                    notes = form.notes.trim(),
+                    createdAt = existing?.createdAt ?: now,
+                    updatedAt = now
+                )
+                repository.upsertContract(entity)
+                refreshTickFlow.value = now
+                editorFormFlow.value = null
+                ContractNotificationScheduler.triggerImmediateCheck(getApplication())
+                onResult(Result.success(existing == null))
+            } catch (t: Throwable) {
+                onResult(
+                    Result.failure(
+                        IllegalStateException(
+                            "خطا در ذخیره‌سازی قرارداد در دیتابیس. لطفاً دوباره تلاش کنید.",
+                            t
+                        )
+                    )
+                )
+            } finally {
+                isSavingFlow.value = false
+            }
         }
     }
 

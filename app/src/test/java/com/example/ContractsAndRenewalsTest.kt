@@ -321,4 +321,59 @@ class ContractsAndRenewalsTest {
         composeRule.onNodeWithTag("contract_discard_confirm_btn").performClick()
         assertTrue(dismissed)
     }
+
+    @Test
+    fun `contract editor keeps Save Contract button sticky and shows Persian validation errors`() {
+        val now = System.currentTimeMillis()
+        var form by mutableStateOf<ContractEditorFormState?>(
+            ContractEditorFormState.fromContract(null, now)
+        )
+        var saveCalledCount = 0
+
+        composeRule.setContent {
+            ITCommandsTheme(themeMode = ThemeMode.LIGHT) {
+                form?.let { active ->
+                    ContractEditorDialog(
+                        form = active,
+                        onUpdateForm = { transform -> form = form?.let(transform) },
+                        onDismiss = { form = null },
+                        onSave = { saveCalledCount++ }
+                    )
+                }
+            }
+        }
+
+        // Save button is immediately visible at launch without scrolling
+        composeRule.onNodeWithTag("contract_save_btn").assertIsDisplayed()
+        composeRule.onNodeWithText("ذخیره قرارداد").assertIsDisplayed()
+
+        // Clicking save with blank title shows clear Persian error without calling onSave
+        composeRule.onNodeWithTag("contract_save_btn").performClick()
+        composeRule.onNodeWithTag("contract_validation_error_banner").assertIsDisplayed()
+        assertEquals(0, saveCalledCount)
+
+        // Enter title, but set invalid endDate before startDate -> validation blocks save
+        composeRule.onNodeWithTag("contract_input_title").performTextInput("سرویس بکاپ ابری")
+        form = form?.copy(
+            endDateMillis = PersianCalendarUtils.addDaysToMillis(form!!.startDateMillis, -5)
+        )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("contract_save_btn").performClick()
+        composeRule.onNodeWithTag("contract_validation_error_banner").assertIsDisplayed()
+        assertEquals(0, saveCalledCount)
+
+        // Fix endDate -> Save succeeds immediately
+        form = form?.copy(
+            endDateMillis = PersianCalendarUtils.addDaysToMillis(form!!.startDateMillis, 180)
+        )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("contract_save_btn").performClick()
+        assertEquals(1, saveCalledCount)
+
+        // Check validation helper for out-of-range reminder days
+        val invalidReminderForm = form!!.copy(autoNotify = true, reminderDaysText = "500")
+        val reminderValidation = ContractPriorityEngine.validateForm(invalidReminderForm)
+        assertFalse(reminderValidation.isValid)
+        assertTrue(reminderValidation.reminderError!!.contains("۳۶۵"))
+    }
 }
