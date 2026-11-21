@@ -163,3 +163,26 @@ data class ContractEntity(
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 )
+
+@Entity(
+    tableName = "topology_maps",
+    indices = [
+        Index(value = ["category"]),
+        Index(value = ["updatedAt"])
+    ]
+)
+data class TopologyMapEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val category: String = "",
+    val filePath: String,
+    val fileType: String, // "IMAGE" or "PDF"
+    val description: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+) {
+    companion object {
+        const val FILE_TYPE_IMAGE = "IMAGE"
+        const val FILE_TYPE_PDF = "PDF"
+    }
+}

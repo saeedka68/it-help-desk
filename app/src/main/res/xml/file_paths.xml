@@ -3,6 +3,9 @@
     <files-path
         name="attachments"
         path="attachments/" />
+    <files-path
+        name="topologies"
+        path="topologies/" />
     <cache-path
         name="rdp_exports"
         path="rdp_exports/" />

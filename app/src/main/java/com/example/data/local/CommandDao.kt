@@ -300,5 +300,21 @@ interface CommandDao {
 
     @Query("DELETE FROM contracts WHERE id = :id")
     suspend fun deleteContractById(id: String)
+
+    // Network Topology Maps
+    @Query("SELECT * FROM topology_maps ORDER BY updatedAt DESC, title ASC")
+    fun observeAllTopologyMaps(): Flow<List<TopologyMapEntity>>
+
+    @Query("SELECT * FROM topology_maps ORDER BY updatedAt DESC, title ASC")
+    suspend fun getAllTopologyMapsOnce(): List<TopologyMapEntity>
+
+    @Query("SELECT * FROM topology_maps WHERE id = :id LIMIT 1")
+    suspend fun getTopologyMapById(id: String): TopologyMapEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTopologyMap(topology: TopologyMapEntity)
+
+    @Query("DELETE FROM topology_maps WHERE id = :id")
+    suspend fun deleteTopologyMapById(id: String)
 }
 

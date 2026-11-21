@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.EventNote
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.SettingsRemote
@@ -82,6 +83,7 @@ import com.example.data.local.AttachmentStorage
 import com.example.data.local.CommandItemEntity
 import com.example.data.local.NoteEntity
 import com.example.data.local.PersianCalendarUtils
+import com.example.data.local.TopologyStorage
 import com.example.data.worker.ContractReminderWorker
 import com.example.ui.ContractViewModel
 import com.example.ui.ContractsUiState
@@ -89,6 +91,8 @@ import com.example.ui.GitHubPushUiState
 import com.example.ui.MainViewModel
 import com.example.ui.RemoteUiState
 import com.example.ui.RemoteViewModel
+import com.example.ui.TopologyUiState
+import com.example.ui.TopologyViewModel
 import com.example.ui.VaultAuthAvailability
 import com.example.ui.VaultBiometricHelper
 import com.example.ui.VaultUiState
@@ -98,6 +102,7 @@ import com.example.ui.components.HubReturnBar
 import com.example.ui.components.ImageViewerDialog
 import com.example.ui.components.SkyCloudBackdrop
 import com.example.ui.components.TextFileViewerDialog
+import com.example.ui.components.TopologyViewerDialog
 import com.example.ui.screens.CategoryDetailScreen
 import com.example.ui.screens.CategoryEditorSheet
 import com.example.ui.screens.CommandEditorScreen
@@ -112,6 +117,8 @@ import com.example.ui.screens.NoteEditorScreen
 import com.example.ui.screens.NotesScreen
 import com.example.ui.screens.ParameterBuilderSheet
 import com.example.ui.screens.SshRdpScreen
+import com.example.ui.screens.TopologyEditorDialog
+import com.example.ui.screens.TopologyScreen
 import com.example.ui.screens.UpdateAndManageScreen
 import com.example.ui.screens.VaultEntryEditorSheet
 import com.example.ui.screens.VaultGitHubSyncSheet
@@ -126,6 +133,7 @@ const val ROUTE_MENU = "menu"
 const val ROUTE_FAVORITES = "favorites"
 const val ROUTE_NOTES = "notes"
 const val ROUTE_CONTRACTS = "contracts"
+const val ROUTE_TOPOLOGY = "topology"
 const val ROUTE_VAULT = "vault"
 const val ROUTE_IP_TOOLS = "ip_tools"
 const val ROUTE_SSH_RDP = "ssh_rdp"
@@ -149,10 +157,12 @@ class MainActivity : FragmentActivity() {
             val vaultViewModel: VaultViewModel = viewModel()
             val remoteViewModel: RemoteViewModel = viewModel()
             val contractViewModel: ContractViewModel = viewModel()
+            val topologyViewModel: TopologyViewModel = viewModel()
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val vaultUiState by vaultViewModel.uiState.collectAsStateWithLifecycle()
             val remoteUiState by remoteViewModel.uiState.collectAsStateWithLifecycle()
             val contractUiState by contractViewModel.uiState.collectAsStateWithLifecycle()
+            val topologyUiState by topologyViewModel.uiState.collectAsStateWithLifecycle()
             val ipToolsState by viewModel.ipToolsState.collectAsStateWithLifecycle()
             val updateState by viewModel.updateUiState.collectAsStateWithLifecycle()
             val gitHubPushState by viewModel.gitHubPushUiState.collectAsStateWithLifecycle()
@@ -164,10 +174,12 @@ class MainActivity : FragmentActivity() {
                     vaultViewModel = vaultViewModel,
                     remoteViewModel = remoteViewModel,
                     contractViewModel = contractViewModel,
+                    topologyViewModel = topologyViewModel,
                     uiState = uiState,
                     vaultUiState = vaultUiState,
                     remoteUiState = remoteUiState,
                     contractUiState = contractUiState,
+                    topologyUiState = topologyUiState,
                     ipToolsState = ipToolsState,
                     updateState = updateState,
                     gitHubPushState = gitHubPushState,
@@ -184,10 +196,12 @@ fun ITCommandsApp(
     vaultViewModel: VaultViewModel,
     remoteViewModel: RemoteViewModel,
     contractViewModel: ContractViewModel,
+    topologyViewModel: TopologyViewModel,
     uiState: com.example.ui.MainUiState,
     vaultUiState: VaultUiState,
     remoteUiState: RemoteUiState,
     contractUiState: ContractsUiState,
+    topologyUiState: TopologyUiState,
     ipToolsState: com.example.ui.IpToolsUiState,
     updateState: com.example.ui.UpdateUiState,
     gitHubPushState: GitHubPushUiState,
@@ -220,6 +234,7 @@ fun ITCommandsApp(
     var attachChoiceTarget by remember { mutableStateOf<CommandItemEntity?>(null) }
     var pendingAttachCommandId by rememberSaveable { mutableStateOf(AttachmentEntity.GENERAL_LIBRARY_ID) }
     var viewingAttachment by remember { mutableStateOf<AttachmentEntity?>(null) }
+    var viewingTopologyId by rememberSaveable { mutableStateOf<String?>(null) }
 
     fun safePopBackStack() {
         viewModel.setHighlightedCommand(null)
@@ -351,6 +366,16 @@ fun ITCommandsApp(
         }
     }
 
+    val topologyFilePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            topologyViewModel.attachPickedDocumentUri(uri) { err ->
+                showToastMessage(err)
+            }
+        }
+    }
+
     fun handleViewAttachment(attachment: AttachmentEntity) {
         if (attachment.isImage || AttachmentStorage.isTextPreviewable(attachment.fileName, attachment.mimeType)) {
             viewingAttachment = attachment
@@ -374,6 +399,7 @@ fun ITCommandsApp(
     val showAddNoteFab = currentRoute == ROUTE_NOTES
     val showAddVaultFab = currentRoute == ROUTE_VAULT && vaultUiState.isUnlocked
     val showAddContractFab = currentRoute == ROUTE_CONTRACTS
+    val showAddTopologyFab = currentRoute == ROUTE_TOPOLOGY
 
     // Handle reminder notification deep-link into Contracts & Renewals
     LaunchedEffect(activity?.intent) {
@@ -542,6 +568,23 @@ fun ITCommandsApp(
                             .shadow(10.dp, RoundedCornerShape(50))
                             .testTag("fab_add_contract")
                     )
+                } else if (showAddTopologyFab) {
+                    ExtendedFloatingActionButton(
+                        onClick = { topologyViewModel.openNewTopologyEditor() },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "افزودن نقشه توپولوژی"
+                            )
+                        },
+                        text = { Text("افزودن نقشه") },
+                        shape = RoundedCornerShape(50),
+                        containerColor = cloudTokens.navTopologyAccent,
+                        contentColor = Color.White,
+                        modifier = Modifier
+                            .shadow(10.dp, RoundedCornerShape(50))
+                            .testTag("fab_add_topology")
+                    )
                 }
             }
         ) { innerPadding ->
@@ -555,6 +598,7 @@ fun ITCommandsApp(
                     ROUTE_FAVORITES -> Triple("علاقه‌مندی و پیوست‌ها", Icons.Rounded.Star, cloudTokens.favoritesStyle)
                     ROUTE_NOTES -> Triple("دفترچه یادداشت", Icons.Rounded.StickyNote2, cloudTokens.notesStyle)
                     ROUTE_CONTRACTS -> Triple("قراردادها و تمدیدها", Icons.AutoMirrored.Rounded.EventNote, cloudTokens.contractsStyle)
+                    ROUTE_TOPOLOGY -> Triple("توپولوژی شبکه", Icons.Rounded.Hub, cloudTokens.topologyStyle)
                     ROUTE_VAULT -> Triple("خزانه حساب‌ها", Icons.Rounded.Lock, cloudTokens.vaultStyle)
                     ROUTE_IP_TOOLS -> Triple("IP Tools", Icons.Rounded.Lan, cloudTokens.ipToolsStyle)
                     ROUTE_SSH_RDP -> Triple("SSH و Remote Desktop", Icons.Rounded.SettingsRemote, cloudTokens.remoteStyle)
@@ -875,6 +919,31 @@ fun ITCommandsApp(
                                 )
                             }
 
+                            composable(ROUTE_TOPOLOGY) {
+                                TopologyScreen(
+                                    uiState = topologyUiState,
+                                    onSearchQueryChange = topologyViewModel::updateSearchQuery,
+                                    onSelectTypeFilter = topologyViewModel::selectTypeFilter,
+                                    onSelectCategoryFilter = topologyViewModel::selectCategoryFilter,
+                                    onAddTopology = topologyViewModel::openNewTopologyEditor,
+                                    onOpenViewer = { map -> viewingTopologyId = map.id },
+                                    onEditTopology = topologyViewModel::openEditTopologyEditor,
+                                    onShareTopology = { map ->
+                                        TopologyStorage.shareTopologyFile(context, map).onFailure {
+                                            showToastMessage(it.localizedMessage ?: "خطا در اشتراک‌گذاری نقشه")
+                                        }
+                                    },
+                                    onDeleteTopology = { map ->
+                                        topologyViewModel.deleteTopology(map.id) {
+                                            if (viewingTopologyId == map.id) {
+                                                viewingTopologyId = null
+                                            }
+                                            showToastMessage("نقشه «${map.title}» و فایل آن حذف شدند")
+                                        }
+                                    }
+                                )
+                            }
+
                             composable(ROUTE_VAULT) {
                                 VaultScreen(
                                     uiState = vaultUiState,
@@ -1186,6 +1255,60 @@ fun ITCommandsApp(
                         showToastMessage(if (isNew) "قرارداد جدید با موفقیت ذخیره شد" else "تغییرات قرارداد ذخیره شد")
                     }.onFailure { err ->
                         showToastMessage(err.localizedMessage ?: "خطا در ثبت قرارداد")
+                    }
+                }
+            }
+        )
+    }
+
+    val activeViewingTopology = viewingTopologyId?.let { id ->
+        topologyUiState.allMaps.find { it.id == id }
+    }
+    if (activeViewingTopology != null) {
+        TopologyViewerDialog(
+            topologyMap = activeViewingTopology,
+            onDismiss = { viewingTopologyId = null },
+            onEdit = { map ->
+                topologyViewModel.openEditTopologyEditor(map)
+            },
+            onShare = { map ->
+                TopologyStorage.shareTopologyFile(context, map).onFailure {
+                    showToastMessage(it.localizedMessage ?: "خطا در اشتراک‌گذاری نقشه")
+                }
+            },
+            onDelete = { map ->
+                topologyViewModel.deleteTopology(map.id) {
+                    viewingTopologyId = null
+                    showToastMessage("نقشه «${map.title}» و فایل آن حذف شدند")
+                }
+            }
+        )
+    }
+
+    topologyUiState.editorForm?.let { form ->
+        TopologyEditorDialog(
+            form = form,
+            isPickingFile = topologyUiState.isPickingFile,
+            isSaving = topologyUiState.isSaving,
+            onUpdateForm = topologyViewModel::updateEditorForm,
+            onPickDocument = {
+                topologyFilePickerLauncher.launch(
+                    arrayOf("image/png", "image/jpeg", "image/webp", "application/pdf")
+                )
+            },
+            onDismissAndCleanup = topologyViewModel::closeEditorAndDiscardUnsavedTempFiles,
+            onSave = {
+                topologyViewModel.saveActiveTopology { res ->
+                    res.onSuccess { saved ->
+                        showToastMessage(
+                            if (form.isEditing) {
+                                "تغییرات نقشه «${saved.title}» ذخیره شد"
+                            } else {
+                                "نقشه «${saved.title}» با موفقیت ذخیره شد"
+                            }
+                        )
+                    }.onFailure { err ->
+                        showToastMessage(err.localizedMessage ?: "خطا در ذخیره نقشه")
                     }
                 }
             }

@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.rounded.EventNote
 import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.LightMode
@@ -200,6 +201,15 @@ fun HubDashboardScreen(
                         icon = Icons.Rounded.SettingsRemote,
                         style = cloudTokens.remoteStyle,
                         testTag = "hub_card_ssh_rdp"
+                    ),
+                    HubTileItem(
+                        route = "topology",
+                        titleFa = "توپولوژی شبکه",
+                        subtitleFa = "مدیریت نقشه‌های شبکه، دیاگرام‌ها و فایل‌های PDF با زوم چندلمسی",
+                        badgeFa = "توپولوژی",
+                        icon = Icons.Rounded.Hub,
+                        style = cloudTokens.topologyStyle,
+                        testTag = "hub_card_topology"
                     )
                 )
             ),
@@ -258,7 +268,9 @@ fun HubDashboardScreen(
 
         LazyVerticalGrid(
             columns = GridCells.Fixed(columns),
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("hub_dashboard_grid"),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
