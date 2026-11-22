@@ -1,9 +1,9 @@
 {
-  "catalogVersion": "1.0.1",
+  "catalogVersion": "1.0.2",
   "minAppVersionCode": 1,
   "latestAppVersionCode": 117,
   "latestAppVersionName": "1.0.17",
-  "changelogFa": "به‌روزرسانی خودکار از IT Toolkit (42 دستور در 11 دسته)",
+  "changelogFa": "افزودن/ویرایش دستور «مشاهده ip در لینوکس»",
   "categories": [
     {
       "id": "cat_1",
@@ -556,6 +556,17 @@
       "shellType": "PowerShell",
       "requiresAdmin": true,
       "sortOrder": 2
+    },
+    {
+      "id": "custom_cmd_c1b36f2f",
+      "categoryId": "cat_2",
+      "command": "ip -br addr یا ip a",
+      "titleFa": "مشاهده ip در لینوکس",
+      "descriptionFa": "· مشاهده IP و اطلاعات اینترفیس‌ها: در لینوکس",
+      "notesFa": "",
+      "shellType": "Bash / Linux",
+      "requiresAdmin": true,
+      "sortOrder": 1042
     }
   ]
 }
