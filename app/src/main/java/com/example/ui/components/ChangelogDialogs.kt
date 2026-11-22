@@ -259,6 +259,18 @@ fun WhatsNewAfterUpdateDialog(
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f)
+                ) {
+                    Text(
+                        text = "ویژگی‌ها و تغییرات جدید همین نسخه",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                    )
+                }
                 if (entry.releaseDateFa.isNotBlank()) {
                     Text(
                         text = "تاریخ انتشار: ${entry.releaseDateFa}",

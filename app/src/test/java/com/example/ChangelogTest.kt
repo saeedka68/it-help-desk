@@ -5,10 +5,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.AppChangelogEntryDto
 import com.example.data.local.AppPreferences
@@ -19,13 +24,13 @@ import com.example.ui.UpdateUiState
 import com.example.ui.components.ChangelogHistoryDialog
 import com.example.ui.components.WhatsNewAfterUpdateDialog
 import com.example.ui.screens.UpdateAndManageScreen
+import com.example.ui.screens.HubDashboardScreen
 import com.example.ui.theme.ITCommandsTheme
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -58,6 +63,20 @@ class ChangelogTest {
         )
         assertEquals(BuildConfig.VERSION_CODE, currentEntry.versionCode)
         assertTrue(currentEntry.features.isNotEmpty())
+
+        // Unlisted newer versionCode must NEVER copy older version items or dates
+        val unlistedNewEntry = ChangelogRepository.resolveEntryForVersion(
+            entries = entries,
+            versionCode = 999,
+            versionName = "9.9.9"
+        )
+        assertEquals(999, unlistedNewEntry.versionCode)
+        assertEquals("", unlistedNewEntry.releaseDateFa)
+        assertTrue(unlistedNewEntry.improvements.isEmpty())
+        assertTrue(unlistedNewEntry.fixes.isEmpty())
+        assertFalse(
+            unlistedNewEntry.features.any { it.contains("نسخه پایه جعبه ابزار") }
+        )
 
         assertNull(ChangelogRepository.parseChangelogJson(""))
         assertNull(ChangelogRepository.parseChangelogJson("{not valid json"))
@@ -100,11 +119,12 @@ class ChangelogTest {
     }
 
     @Test
-    fun settingsChangelogCard_opensChangelogDialog_inLightMode_andHandlesEmptyListInDarkMode() {
+    fun settingsChangelogCard_andComprehensiveCatalogButton_workInLightAndDarkMode() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val loadedEntries = ChangelogRepository.loadChangelogEntries(context)
 
         var showDialog by mutableStateOf(false)
+        var catalogOpened by mutableStateOf(false)
         var entriesState by mutableStateOf(loadedEntries)
         var themeState by mutableStateOf(ThemeMode.LIGHT)
 
@@ -131,7 +151,8 @@ class ChangelogTest {
                     onResetDefaults = {},
                     onCopyText = { _, _ -> },
                     onShowMessage = {},
-                    onOpenChangelog = { showDialog = true }
+                    onOpenChangelog = { showDialog = true },
+                    onOpenCatalog = { catalogOpened = true }
                 )
 
                 if (showDialog) {
@@ -145,7 +166,21 @@ class ChangelogTest {
             }
         }
 
-        composeRule.onNodeWithTag("settings_changelog_card").assertIsDisplayed().performClick()
+        // Verify Comprehensive Catalog button in About section works in Light mode
+        composeRule.onNodeWithTag("settings_lazy_list")
+            .performScrollToNode(hasTestTag("about_comprehensive_catalog_btn"))
+            .performTouchInput { swipeUp() }
+            .performTouchInput { swipeUp() }
+        composeRule.onNodeWithTag("about_comprehensive_catalog_btn")
+            .assertIsDisplayed()
+            .performClick()
+        assertTrue(catalogOpened)
+
+        composeRule.onNodeWithTag("settings_lazy_list")
+            .performScrollToNode(hasTestTag("settings_changelog_card"))
+        composeRule.onNodeWithTag("settings_changelog_card")
+            .assertIsDisplayed()
+            .performClick()
         composeRule.onNodeWithTag("changelog_history_dialog").assertIsDisplayed()
         composeRule.onNodeWithText("نسخه فعلی").assertIsDisplayed()
         composeRule.onNodeWithText("ویژگی‌های جدید").assertIsDisplayed()
@@ -162,23 +197,21 @@ class ChangelogTest {
     }
 
     @Test
-    fun whatsNewAfterUpdateDialog_handlesConfirmAndViewAllActions() {
+    fun whatsNewAfterUpdateDialog_showsOnlyCurrentVersionChanges_andHandlesActions() {
         var confirmed = false
         var viewedAll = false
-        val sampleEntry = AppChangelogEntryDto(
-            versionCode = 2,
-            versionName = "1.0",
-            releaseDateFa = "۱۴۰۴/۰۹/۰۱",
-            headlineFa = "نسخه جدید آماده است",
-            features = listOf("افزودن بخش تغییرات نسخه‌ها"),
-            improvements = listOf("بهبود خوانایی تم تیره و روشن"),
-            fixes = listOf("رفع خطای نمایشگر")
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val entries = ChangelogRepository.loadChangelogEntries(context)
+        val currentOnlyEntry = ChangelogRepository.resolveEntryForVersion(
+            entries = entries,
+            versionCode = BuildConfig.VERSION_CODE,
+            versionName = BuildConfig.VERSION_NAME
         )
 
         composeRule.setContent {
             ITCommandsTheme(themeMode = ThemeMode.LIGHT) {
                 WhatsNewAfterUpdateDialog(
-                    entry = sampleEntry,
+                    entry = currentOnlyEntry,
                     onConfirm = { confirmed = true },
                     onViewFullHistory = { viewedAll = true }
                 )
@@ -186,11 +219,39 @@ class ChangelogTest {
         }
 
         composeRule.onNodeWithTag("whats_new_dialog").assertIsDisplayed()
-        composeRule.onNodeWithText("تازه‌های نسخه 1.0").assertIsDisplayed()
+        composeRule.onNodeWithText("تازه‌های نسخه ${BuildConfig.VERSION_NAME}").assertIsDisplayed()
+        composeRule.onNodeWithText("ویژگی‌ها و تغییرات جدید همین نسخه").assertIsDisplayed()
+        // Historical v0.9 headline must NOT appear in the update notice dialog
+        composeRule.onNodeWithText("نسخه پایه جعبه ابزار دستورات، شبکه و امنیت").assertDoesNotExist()
+
         composeRule.onNodeWithTag("whats_new_view_all_btn").performClick()
         assertTrue(viewedAll)
 
         composeRule.onNodeWithTag("whats_new_confirm_btn").performClick()
         assertTrue(confirmed)
+    }
+
+    @Test
+    fun hubAboutDialog_comprehensiveCatalogButton_navigatesToMenuInDarkAndLightMode() {
+        var navigatedRoute by mutableStateOf<String?>(null)
+        var themeState by mutableStateOf(ThemeMode.DARK)
+
+        composeRule.setContent {
+            ITCommandsTheme(themeMode = themeState) {
+                HubDashboardScreen(
+                    catalogVersion = "1.0",
+                    themeMode = themeState,
+                    onNavigateToSection = { route -> navigatedRoute = route },
+                    onCycleThemeMode = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("hub_about_btn").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("hub_about_comprehensive_catalog_btn")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        assertEquals("menu", navigatedRoute)
     }
 }

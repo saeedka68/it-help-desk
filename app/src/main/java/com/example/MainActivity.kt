@@ -1280,6 +1280,7 @@ fun ITCommandsApp(
                                             }
                                         },
                                         onOpenChangelog = { showChangelogDialog = true },
+                                        onOpenCatalog = { navigateToSection(ROUTE_MENU) },
                                         fullBackupState = fullBackupState,
                                         onExportFullBackup = viewModel::exportFullBackupToUri,
                                         onInspectFullBackup = viewModel::inspectBackupArchive,

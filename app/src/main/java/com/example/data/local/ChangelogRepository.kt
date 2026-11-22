@@ -81,12 +81,11 @@ object ChangelogRepository {
         if (exact != null) return exact
 
         val cleanNote = remoteFallbackNote.trim()
-        val latest = entries.firstOrNull()
         return AppChangelogEntryDto(
             versionCode = versionCode,
             versionName = versionName,
-            releaseDateFa = latest?.releaseDateFa.orEmpty(),
-            headlineFa = "به‌روزرسانی جدید برنامه (نسخه $versionName)",
+            releaseDateFa = "",
+            headlineFa = "تغییرات نسخه جدید $versionName",
             features = buildList {
                 if (cleanNote.isNotBlank()) {
                     add(cleanNote)
@@ -94,8 +93,8 @@ object ChangelogRepository {
                     add("این نسخه با قابلیت‌های جدید، بهبود سرعت و ارتقای پایداری آماده استفاده است.")
                 }
             },
-            improvements = latest?.improvements?.take(2).orEmpty(),
-            fixes = latest?.fixes?.take(2).orEmpty()
+            improvements = emptyList(),
+            fixes = emptyList()
         )
     }
 
@@ -106,19 +105,23 @@ object ChangelogRepository {
                 versionCode = 2,
                 versionName = "1.0",
                 releaseDateFa = "۱۴۰۴/۰۹/۰۱",
-                headlineFa = "بخش توپولوژی شبکه، قراردادهای شمسی و تغییرات نسخه‌ها",
+                headlineFa = "اسکنر پورت TCP، چک‌لیست‌های عملیاتی، مخاطبین، بکاپ کامل و زوم پیشرفته توپولوژی",
                 features = buildList {
                     if (cleanRemote.isNotBlank()) add(cleanRemote)
-                    add("افزودن بخش «توپولوژی شبکه» با نگهداری آفلاین تصاویر و اسناد PDF و زوم چندلمسی")
-                    add("افزودن بخش «قراردادها و تمدیدها» با تقویم شمسی و هشدار سررسید")
-                    add("افزودن بخش «تغییرات نسخه‌ها» و نمایش خلاصه تازه‌ها پس از آپدیت")
+                    add("بزرگ‌نمایی واقعی تا ۱۵ برابر و رندر باکیفیت نواحی تصویر و PDF در نمایشگر تمام‌صفحه «توپولوژی شبکه» همراه با دکمه‌های کنترل زوم")
+                    add("افزودن ابزار «اسکن سریع پورت TCP» در بخش ابزارهای IP با قابلیت لغو آنی، پورت‌های سفارشی و کپی تک‌ضرب نتایج")
+                    add("افزودن بخش «چک‌لیست‌ها و رانبوک‌های عملیاتی» با پیشرفت زنده، ذخیره خودکار در دیتابیس و دکمه «بازنشانی مراحل»")
+                    add("افزودن «دفترچه مخاطبین و ارجاع اضطراری» همراه با جستجو، فیلتر برچسب و تماس یا کپی تک‌ضرب")
+                    add("افزودن «پشتیبان‌گیری و بازیابی کامل محلی (ZIP)» برای تمام جداول برنامه و فایل‌های توپولوژی")
+                    add("افزودن بخش «قراردادها و تمدیدها» با تقویم شمسی کامل و بخش «تغییرات نسخه‌ها» با نمایش خلاصه تازه‌های نسخه جدید")
                 },
                 improvements = listOf(
-                    "پیش‌نویس خودکار (Auto-Draft) و هشدار خروج برای جلوگیری از از بین رفتن متن‌ها",
-                    "خوانایی بهینه در هر دو حالت Light Mode و Dark Mode"
+                    "دسترسی مستقیم به «کاتالوگ جامع» و لینک ارتباطی تلگرام توسعه‌دهنده در بخش «درباره نرم افزار»",
+                    "ذخیره خودکار پیش‌نویس (Auto-Draft)، دکمه تیک سبز ثبت سریع و کنتراست بهینه در Light و Dark Mode"
                 ),
                 fixes = listOf(
-                    "مدیریت امن حافظه در نمایشگر PDF و پایداری بیشتر فرم‌ها"
+                    "حذف افت کیفیت و تاری در بزرگ‌نمایی نقشه‌های توپولوژی و محدودسازی دقیق جابه‌جایی تا لبه‌های تصویر",
+                    "مدیریت ایمن حافظه برای فایل‌های تصویری و PDF حجیم و جلوگیری از کرش در لینک‌های خارجی و فایل‌های بکاپ"
                 )
             ),
             AppChangelogEntryDto(
