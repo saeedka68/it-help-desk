@@ -1,9 +1,9 @@
 {
-  "catalogVersion": "1.0.2",
+  "catalogVersion": "1.0.3",
   "minAppVersionCode": 1,
   "latestAppVersionCode": 117,
   "latestAppVersionName": "1.0.17",
-  "changelogFa": "افزودن/ویرایش دستور «مشاهده ip در لینوکس»",
+  "changelogFa": "افزودن/ویرایش دستور «تست»",
   "categories": [
     {
       "id": "cat_1",
@@ -567,6 +567,17 @@
       "shellType": "Bash / Linux",
       "requiresAdmin": true,
       "sortOrder": 1042
+    },
+    {
+      "id": "custom_cmd_23d7ce7b",
+      "categoryId": "cat_1",
+      "command": "تست",
+      "titleFa": "تست",
+      "descriptionFa": "تست",
+      "notesFa": "",
+      "shellType": "Terminal",
+      "requiresAdmin": true,
+      "sortOrder": 1043
     }
   ]
 }
