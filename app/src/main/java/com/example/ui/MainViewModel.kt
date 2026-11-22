@@ -321,6 +321,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var autoPushJob: Job? = null
     private var noteDraftSaveJob: Job? = null
     private var commandDraftSaveJob: Job? = null
+    private var noteSaveInProgress = false
+    private var commandSaveInProgress = false
     private var deviceIpJob: Job? = null
     private var pingJob: Job? = null
     private var dnsJob: Job? = null
@@ -1594,29 +1596,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         linkedCommandTitleSnapshot: String,
         onDone: (isNew: Boolean) -> Unit
     ) {
+        if (noteSaveInProgress) return
         val form = _noteEditorState.value ?: return
+        noteSaveInProgress = true
         noteDraftSaveJob?.cancel()
         val isNew = form.editingNoteId == null
         val targetKey = form.targetKey
         viewModelScope.launch {
-            repository.saveNote(
-                existingId = form.editingNoteId,
-                title = form.title,
-                content = form.content,
-                tag = form.resolvedTag,
-                linkedCategoryId = form.linkedCategoryId,
-                linkedCategoryTitleSnapshot = linkedCategoryTitleSnapshot,
-                linkedCommandId = form.linkedCommandId,
-                linkedCommandTitleSnapshot = linkedCommandTitleSnapshot,
-                isPinned = form.isPinned
-            )
-            val bundle = withContext(Dispatchers.IO) {
-                draftStorage.clearNoteDraft(targetKey)
+            try {
+                repository.saveNote(
+                    existingId = form.editingNoteId,
+                    title = form.title,
+                    content = form.content,
+                    tag = form.resolvedTag,
+                    linkedCategoryId = form.linkedCategoryId,
+                    linkedCategoryTitleSnapshot = linkedCategoryTitleSnapshot,
+                    linkedCommandId = form.linkedCommandId,
+                    linkedCommandTitleSnapshot = linkedCommandTitleSnapshot,
+                    isPinned = form.isPinned
+                )
+                val bundle = withContext(Dispatchers.IO) {
+                    draftStorage.clearNoteDraft(targetKey)
+                }
+                _noteDrafts.value = bundle.noteDrafts
+                _noteDraftSavedAt.value = null
+                onDone(isNew)
+                _noteEditorState.value = null
+            } finally {
+                noteSaveInProgress = false
             }
-            _noteDrafts.value = bundle.noteDrafts
-            _noteDraftSavedAt.value = null
-            _noteEditorState.value = null
-            onDone(isNew)
         }
     }
 
@@ -1765,37 +1773,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         finalShell: String,
         onDone: (isNew: Boolean) -> Unit
     ) {
+        if (commandSaveInProgress) return
         val form = _commandEditorState.value ?: return
+        commandSaveInProgress = true
         commandDraftSaveJob?.cancel()
         val isNew = form.editingCommandId == null
         val targetKey = form.targetKey
         val deleteIds = form.pendingDeleteAttachmentIds.toList()
         val pendingFiles = form.pendingFiles.toList()
         viewModelScope.launch {
-            val savedId = repository.saveCommand(
-                existingId = form.editingCommandId,
-                categoryId = categoryId,
-                titleFa = form.titleFa,
-                command = form.command,
-                descriptionFa = form.descriptionFa,
-                notesFa = form.notesFa,
-                requiresAdmin = form.requiresAdmin,
-                shellType = finalShell
-            )
-            pendingFiles.forEach { file ->
-                repository.saveAttachment(savedId, file)
+            try {
+                val savedId = repository.saveCommand(
+                    existingId = form.editingCommandId,
+                    categoryId = categoryId,
+                    titleFa = form.titleFa,
+                    command = form.command,
+                    descriptionFa = form.descriptionFa,
+                    notesFa = form.notesFa,
+                    requiresAdmin = form.requiresAdmin,
+                    shellType = finalShell
+                )
+                pendingFiles.forEach { file ->
+                    repository.saveAttachment(savedId, file)
+                }
+                deleteIds.forEach { attId ->
+                    repository.deleteAttachment(attId)
+                }
+                val bundle = withContext(NonCancellable + Dispatchers.IO) {
+                    draftStorage.clearCommandDraft(targetKey, deletePendingAttachmentFiles = false)
+                }
+                _commandDrafts.value = bundle.commandDrafts
+                _commandDraftSavedAt.value = null
+                scheduleAutoPushIfEnabled("افزودن/ویرایش دستور «${form.titleFa}»")
+                onDone(isNew)
+                _commandEditorState.value = null
+            } finally {
+                commandSaveInProgress = false
             }
-            deleteIds.forEach { attId ->
-                repository.deleteAttachment(attId)
-            }
-            val bundle = withContext(NonCancellable + Dispatchers.IO) {
-                draftStorage.clearCommandDraft(targetKey, deletePendingAttachmentFiles = false)
-            }
-            _commandDrafts.value = bundle.commandDrafts
-            _commandDraftSavedAt.value = null
-            _commandEditorState.value = null
-            scheduleAutoPushIfEnabled("افزودن/ویرایش دستور «${form.titleFa}»")
-            onDone(isNew)
         }
     }
 

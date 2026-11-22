@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,7 +63,7 @@ fun FavoritesAndRecentScreen(
     onAddNoteForCommand: (CommandItemEntity) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var selectedTab by remember { mutableStateOf(QuickAccessTab.FAVORITES) }
+    var selectedTab by rememberSaveable { mutableStateOf(QuickAccessTab.FAVORITES) }
     val categoryTitleById = remember(uiState.allCategoriesRaw) {
         uiState.allCategoriesRaw.associate { it.id to it.titleFa }
     }

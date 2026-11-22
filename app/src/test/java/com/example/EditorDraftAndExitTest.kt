@@ -23,7 +23,22 @@ import com.example.ui.CommandEditorFormState
 import com.example.ui.NoteEditorFormState
 import com.example.ui.screens.CommandEditorScreen
 import com.example.ui.screens.NoteEditorScreen
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Modifier
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import com.example.ui.HomeFilter
+import com.example.ui.MainUiState
+import com.example.ui.MainViewModel
+import com.example.ui.screens.FavoritesAndRecentScreen
 import com.example.ui.theme.ITCommandsTheme
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -292,5 +307,250 @@ class EditorDraftAndExitTest {
         composeRule.onNodeWithTag("command_discard_exit_btn").performClick()
         composeRule.waitForIdle()
         assertEquals(1, discardCount)
+    }
+
+    @Test
+    fun `saving new note from notes route preserves active notes route and avoids double-pop to hub`() {
+        var navController: NavHostController? = null
+        var noteEditorState by mutableStateOf<NoteEditorFormState?>(null)
+
+        fun exitEditorRoute(controller: NavHostController, expectedRoute: String) {
+            if (controller.currentDestination?.route != expectedRoute) return
+            if (controller.previousBackStackEntry != null) {
+                controller.popBackStack(expectedRoute, inclusive = true)
+            }
+        }
+
+        composeRule.setContent {
+            val controller = rememberNavController()
+            navController = controller
+            ITCommandsTheme {
+                NavHost(
+                    navController = controller,
+                    startDestination = ROUTE_HUB
+                ) {
+                    composable(ROUTE_HUB) {
+                        Text("Hub Screen")
+                    }
+                    composable(ROUTE_NOTES) {
+                        Text("Notes Active Tab")
+                    }
+                    composable(ROUTE_NOTE_EDITOR) { backStackEntry ->
+                        val activeForm = noteEditorState
+                        if (activeForm == null) {
+                            LaunchedEffect(backStackEntry.id) {
+                                val isCurrentTop = controller.currentBackStackEntry?.id == backStackEntry.id
+                                if (isCurrentTop) {
+                                    exitEditorRoute(controller, ROUTE_NOTE_EDITOR)
+                                }
+                            }
+                            Box(modifier = Modifier.fillMaxSize())
+                        } else {
+                            NoteEditorScreen(
+                                form = activeForm,
+                                draftSavedAt = null,
+                                categories = emptyList(),
+                                commands = emptyList(),
+                                onUpdateForm = { transform -> noteEditorState = transform(activeForm) },
+                                onRestoreDraft = {},
+                                onDismissDraft = {},
+                                onNavigateBackClean = {
+                                    exitEditorRoute(controller, ROUTE_NOTE_EDITOR)
+                                    noteEditorState = null
+                                },
+                                onDiscardAndExit = {
+                                    exitEditorRoute(controller, ROUTE_NOTE_EDITOR)
+                                    noteEditorState = null
+                                },
+                                onSave = { _, _ ->
+                                    exitEditorRoute(controller, ROUTE_NOTE_EDITOR)
+                                    noteEditorState = null
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        composeRule.runOnUiThread {
+            val controller = navController!!
+            controller.navigate(ROUTE_NOTES) { launchSingleTop = true }
+            noteEditorState = NoteEditorFormState.fromNote(null).copy(
+                title = "یادداشت جدید شبکه",
+                content = "محتوای بررسی روتینگ"
+            )
+            controller.navigate(ROUTE_NOTE_EDITOR) { launchSingleTop = true }
+        }
+        composeRule.waitForIdle()
+        assertEquals(ROUTE_NOTE_EDITOR, navController?.currentDestination?.route)
+
+        // Click save and wait for any exit transitions/LaunchedEffects to settle
+        composeRule.onNodeWithTag("note_editor_top_save").performClick()
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(1000L)
+        composeRule.waitForIdle()
+
+        assertEquals(ROUTE_NOTES, navController?.currentDestination?.route)
+        composeRule.onNodeWithText("Notes Active Tab").assertIsDisplayed()
+    }
+
+    @Test
+    fun `saving new command from favorites tab preserves favorites route and inner selected tab`() {
+        val cats = listOf(
+            CommandCategoryEntity(
+                id = "cat1",
+                titleFa = "شبکه",
+                subtitleFa = "دستورات شبکه",
+                iconKey = "network",
+                accentHex = 0xFF1565C0L,
+                sortOrder = 1,
+                isCustom = false
+            )
+        )
+        var navController: NavHostController? = null
+        var commandEditorState by mutableStateOf<CommandEditorFormState?>(null)
+
+        fun exitEditorRoute(controller: NavHostController, expectedRoute: String) {
+            if (controller.currentDestination?.route != expectedRoute) return
+            if (controller.previousBackStackEntry != null) {
+                controller.popBackStack(expectedRoute, inclusive = true)
+            }
+        }
+
+        composeRule.setContent {
+            val controller = rememberNavController()
+            navController = controller
+            ITCommandsTheme {
+                NavHost(
+                    navController = controller,
+                    startDestination = ROUTE_HUB
+                ) {
+                    composable(ROUTE_HUB) {
+                        Text("Hub Screen")
+                    }
+                    composable(ROUTE_FAVORITES) {
+                        FavoritesAndRecentScreen(
+                            uiState = MainUiState(isLoading = false, allCategoriesRaw = cats),
+                            onCopyCommand = {},
+                            onShareCommand = {},
+                            onToggleFavorite = {},
+                            onEditCommand = {},
+                            onDeleteCommand = {},
+                            onCustomizeParams = { _, _ -> }
+                        )
+                    }
+                    composable(ROUTE_COMMAND_EDITOR) { backStackEntry ->
+                        val activeForm = commandEditorState
+                        if (activeForm == null) {
+                            LaunchedEffect(backStackEntry.id) {
+                                val isCurrentTop = controller.currentBackStackEntry?.id == backStackEntry.id
+                                if (isCurrentTop) {
+                                    exitEditorRoute(controller, ROUTE_COMMAND_EDITOR)
+                                }
+                            }
+                            Box(modifier = Modifier.fillMaxSize())
+                        } else {
+                            CommandEditorScreen(
+                                form = activeForm,
+                                draftSavedAt = null,
+                                categories = cats,
+                                onUpdateForm = { transform -> commandEditorState = transform(activeForm) },
+                                onAddPendingAttachment = {},
+                                onRemoveAttachment = {},
+                                onRestoreDraft = {},
+                                onDismissDraft = {},
+                                onNavigateBackClean = {
+                                    exitEditorRoute(controller, ROUTE_COMMAND_EDITOR)
+                                    commandEditorState = null
+                                },
+                                onDiscardAndExit = {
+                                    exitEditorRoute(controller, ROUTE_COMMAND_EDITOR)
+                                    commandEditorState = null
+                                },
+                                onSave = { _, _ ->
+                                    exitEditorRoute(controller, ROUTE_COMMAND_EDITOR)
+                                    commandEditorState = null
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Navigate to Favorites and switch inner tab to MEDIA_FILES ("فایل‌ها")
+        composeRule.runOnUiThread {
+            navController!!.navigate(ROUTE_FAVORITES) { launchSingleTop = true }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("tab_media_files_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("upload_general_photo_btn").assertIsDisplayed()
+
+        // Navigate to Command Editor and save a valid command
+        composeRule.runOnUiThread {
+            commandEditorState = CommandEditorFormState.fromCommand(
+                editingCommand = null,
+                initialCategoryId = "cat1",
+                categories = cats
+            ).copy(
+                titleFa = "تست پورت",
+                command = "Test-NetConnection 10.0.0.1 -Port 443",
+                descriptionFa = "بررسی باز بودن پورت"
+            )
+            navController!!.navigate(ROUTE_COMMAND_EDITOR) { launchSingleTop = true }
+        }
+        composeRule.waitForIdle()
+        assertEquals(ROUTE_COMMAND_EDITOR, navController?.currentDestination?.route)
+
+        composeRule.onNodeWithTag("command_editor_top_save").performClick()
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(1000L)
+        composeRule.waitForIdle()
+
+        // Both route and inner tab ("فایل‌ها") must remain preserved
+        assertEquals(ROUTE_FAVORITES, navController?.currentDestination?.route)
+        composeRule.onNodeWithTag("upload_general_photo_btn").assertIsDisplayed()
+    }
+
+    @Test
+    fun `viewModel saveActiveCommand and saveActiveNote preserve active filters and guard duplicate save`() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val vm = MainViewModel(app)
+        vm.selectFilter(HomeFilter.CUSTOM)
+        vm.selectNoteTagFilter("فوری")
+        vm.toggleNotePinnedFilter()
+
+        vm.openNewNoteEditor(categoryId = null, commandId = null)
+        vm.updateNoteEditorForm {
+            it.copy(title = "یادداشت تستی پایدار", content = "محتوای تستی")
+        }
+        var noteDoneCount = 0
+        vm.saveActiveNote("", "") { noteDoneCount++ }
+        vm.saveActiveNote("", "") { noteDoneCount++ } // duplicate rapid save must be ignored
+        delay(400L)
+
+        assertEquals(1, noteDoneCount)
+        assertNull(vm.noteEditorState.value)
+        assertEquals("فوری", vm.uiState.value.selectedNoteTagFilter)
+        assertTrue(vm.uiState.value.selectedNotePinnedOnly)
+
+        vm.openNewCommandEditor("")
+        vm.updateCommandEditorForm {
+            it.copy(
+                titleFa = "دستور پایدار",
+                command = "ipconfig /all",
+                descriptionFa = "نمایش تنظیمات شبکه"
+            )
+        }
+        var cmdDoneCount = 0
+        vm.saveActiveCommand("net_cat", "CMD") { cmdDoneCount++ }
+        vm.saveActiveCommand("net_cat", "CMD") { cmdDoneCount++ } // duplicate rapid save must be ignored
+        delay(400L)
+
+        assertEquals(1, cmdDoneCount)
+        assertNull(vm.commandEditorState.value)
+        assertEquals(HomeFilter.CUSTOM, vm.uiState.value.selectedFilter)
     }
 }

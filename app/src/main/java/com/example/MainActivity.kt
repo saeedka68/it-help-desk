@@ -289,6 +289,18 @@ fun ITCommandsApp(
         }
     }
 
+    fun exitEditorRoute(expectedRoute: String) {
+        if (navController.currentDestination?.route != expectedRoute) return
+        if (navController.previousBackStackEntry != null) {
+            navController.popBackStack(expectedRoute, inclusive = true)
+        } else {
+            navController.navigate(ROUTE_HUB) {
+                popUpTo(expectedRoute) { inclusive = true }
+                launchSingleTop = true
+            }
+        }
+    }
+
     fun openNewCommand(categoryId: String = "") {
         viewModel.openNewCommandEditor(categoryId)
         navController.navigate(ROUTE_COMMAND_EDITOR) {
@@ -780,7 +792,11 @@ fun ITCommandsApp(
                                     category = category,
                                     commands = commands,
                                     attachmentsByCommandId = uiState.attachmentsByCommandId,
-                                    onBack = { safePopBackStack() },
+                                    onBack = {
+                                        if (navController.currentDestination?.route?.startsWith("category_detail") == true) {
+                                            safePopBackStack()
+                                        }
+                                    },
                                     onAddCommandInCategory = { catId -> openNewCommand(catId) },
                                     onDeleteCategory = { cat ->
                                         viewModel.deleteCategory(cat.id)
@@ -888,12 +904,13 @@ fun ITCommandsApp(
                                 )
                             }
 
-                            composable(ROUTE_NOTE_EDITOR) {
+                            composable(ROUTE_NOTE_EDITOR) { backStackEntry ->
                                 val activeForm = noteEditorState
                                 if (activeForm == null) {
-                                    LaunchedEffect(Unit) {
-                                        if (!viewModel.restoreLatestNoteDraftIfEditorMissing()) {
-                                            safePopBackStack()
+                                    LaunchedEffect(backStackEntry.id) {
+                                        val isCurrentTop = navController.currentBackStackEntry?.id == backStackEntry.id
+                                        if (isCurrentTop && !viewModel.restoreLatestNoteDraftIfEditorMissing()) {
+                                            exitEditorRoute(ROUTE_NOTE_EDITOR)
                                         }
                                     }
                                     Box(modifier = Modifier.fillMaxSize())
@@ -907,19 +924,19 @@ fun ITCommandsApp(
                                         onRestoreDraft = viewModel::restoreNoteRecoveryDraft,
                                         onDismissDraft = viewModel::dismissNoteRecoveryDraft,
                                         onNavigateBackClean = {
+                                            exitEditorRoute(ROUTE_NOTE_EDITOR)
                                             viewModel.closeNoteEditorWithoutChanges()
-                                            safePopBackStack()
                                         },
                                         onDiscardAndExit = {
+                                            exitEditorRoute(ROUTE_NOTE_EDITOR)
                                             viewModel.discardAndCloseNoteEditor()
-                                            safePopBackStack()
                                         },
                                         onSave = { catSnap, cmdSnap ->
                                             viewModel.saveActiveNote(
                                                 linkedCategoryTitleSnapshot = catSnap,
                                                 linkedCommandTitleSnapshot = cmdSnap
                                             ) { isNew ->
-                                                safePopBackStack()
+                                                exitEditorRoute(ROUTE_NOTE_EDITOR)
                                                 showToastMessage(if (isNew) "یادداشت جدید ذخیره شد" else "تغییرات یادداشت ذخیره شد")
                                             }
                                         }
@@ -927,12 +944,13 @@ fun ITCommandsApp(
                                 }
                             }
 
-                            composable(ROUTE_COMMAND_EDITOR) {
+                            composable(ROUTE_COMMAND_EDITOR) { backStackEntry ->
                                 val activeForm = commandEditorState
                                 if (activeForm == null) {
-                                    LaunchedEffect(Unit) {
-                                        if (!viewModel.restoreLatestCommandDraftIfEditorMissing()) {
-                                            safePopBackStack()
+                                    LaunchedEffect(backStackEntry.id) {
+                                        val isCurrentTop = navController.currentBackStackEntry?.id == backStackEntry.id
+                                        if (isCurrentTop && !viewModel.restoreLatestCommandDraftIfEditorMissing()) {
+                                            exitEditorRoute(ROUTE_COMMAND_EDITOR)
                                         }
                                     }
                                     Box(modifier = Modifier.fillMaxSize())
@@ -951,19 +969,19 @@ fun ITCommandsApp(
                                         onRestoreDraft = viewModel::restoreCommandRecoveryDraft,
                                         onDismissDraft = viewModel::dismissCommandRecoveryDraft,
                                         onNavigateBackClean = {
+                                            exitEditorRoute(ROUTE_COMMAND_EDITOR)
                                             viewModel.closeCommandEditorWithoutChanges()
-                                            safePopBackStack()
                                         },
                                         onDiscardAndExit = {
+                                            exitEditorRoute(ROUTE_COMMAND_EDITOR)
                                             viewModel.discardAndCloseCommandEditor()
-                                            safePopBackStack()
                                         },
                                         onSave = { catId, finalShell ->
                                             viewModel.saveActiveCommand(
                                                 categoryId = catId,
                                                 finalShell = finalShell
                                             ) { isNew ->
-                                                safePopBackStack()
+                                                exitEditorRoute(ROUTE_COMMAND_EDITOR)
                                                 showToastMessage(if (isNew) "دستور جدید اضافه شد" else "تغییرات دستور ذخیره شد")
                                             }
                                         }
