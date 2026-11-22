@@ -31,6 +31,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.EventNote
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.ContactPhone
+import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.Lock
@@ -78,6 +80,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.data.OnlineUpdateResult
+import com.example.data.local.AppChangelogEntryDto
 import com.example.data.local.AttachmentEntity
 import com.example.data.local.AttachmentStorage
 import com.example.data.local.CommandItemEntity
@@ -85,8 +88,13 @@ import com.example.data.local.NoteEntity
 import com.example.data.local.PersianCalendarUtils
 import com.example.data.local.TopologyStorage
 import com.example.data.worker.ContractReminderWorker
+import com.example.ui.ChecklistViewModel
+import com.example.ui.ChecklistsUiState
+import com.example.ui.ContactsDirectoryUiState
+import com.example.ui.ContactsDirectoryViewModel
 import com.example.ui.ContractViewModel
 import com.example.ui.ContractsUiState
+import com.example.ui.FullBackupUiState
 import com.example.ui.GitHubPushUiState
 import com.example.ui.MainViewModel
 import com.example.ui.RemoteUiState
@@ -98,14 +106,20 @@ import com.example.ui.VaultBiometricHelper
 import com.example.ui.VaultUiState
 import com.example.ui.VaultViewModel
 import com.example.ui.components.AddAttachmentChoiceDialog
+import com.example.ui.components.ChangelogHistoryDialog
 import com.example.ui.components.HubReturnBar
 import com.example.ui.components.ImageViewerDialog
 import com.example.ui.components.SkyCloudBackdrop
 import com.example.ui.components.TextFileViewerDialog
 import com.example.ui.components.TopologyViewerDialog
+import com.example.ui.components.WhatsNewAfterUpdateDialog
 import com.example.ui.screens.CategoryDetailScreen
 import com.example.ui.screens.CategoryEditorSheet
+import com.example.ui.screens.ChecklistEditorDialog
+import com.example.ui.screens.ChecklistsScreen
 import com.example.ui.screens.CommandEditorScreen
+import com.example.ui.screens.ContactEditorDialog
+import com.example.ui.screens.ContactsDirectoryScreen
 import com.example.ui.screens.ContractEditorDialog
 import com.example.ui.screens.ContractsScreen
 import com.example.ui.screens.CsvImportMappingDialog
@@ -133,6 +147,8 @@ const val ROUTE_MENU = "menu"
 const val ROUTE_FAVORITES = "favorites"
 const val ROUTE_NOTES = "notes"
 const val ROUTE_CONTRACTS = "contracts"
+const val ROUTE_CHECKLISTS = "checklists"
+const val ROUTE_CONTACTS = "contacts"
 const val ROUTE_TOPOLOGY = "topology"
 const val ROUTE_VAULT = "vault"
 const val ROUTE_IP_TOOLS = "ip_tools"
@@ -158,15 +174,22 @@ class MainActivity : FragmentActivity() {
             val remoteViewModel: RemoteViewModel = viewModel()
             val contractViewModel: ContractViewModel = viewModel()
             val topologyViewModel: TopologyViewModel = viewModel()
+            val checklistViewModel: ChecklistViewModel = viewModel()
+            val contactsViewModel: ContactsDirectoryViewModel = viewModel()
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val vaultUiState by vaultViewModel.uiState.collectAsStateWithLifecycle()
             val remoteUiState by remoteViewModel.uiState.collectAsStateWithLifecycle()
             val contractUiState by contractViewModel.uiState.collectAsStateWithLifecycle()
             val topologyUiState by topologyViewModel.uiState.collectAsStateWithLifecycle()
+            val checklistUiState by checklistViewModel.uiState.collectAsStateWithLifecycle()
+            val contactsUiState by contactsViewModel.uiState.collectAsStateWithLifecycle()
             val ipToolsState by viewModel.ipToolsState.collectAsStateWithLifecycle()
             val updateState by viewModel.updateUiState.collectAsStateWithLifecycle()
             val gitHubPushState by viewModel.gitHubPushUiState.collectAsStateWithLifecycle()
+            val fullBackupState by viewModel.fullBackupUiState.collectAsStateWithLifecycle()
             val launchUpdatePrompt by viewModel.launchUpdatePrompt.collectAsStateWithLifecycle()
+            val allChangelogEntries by viewModel.allChangelogEntries.collectAsStateWithLifecycle()
+            val whatsNewEntry by viewModel.whatsNewEntry.collectAsStateWithLifecycle()
 
             ITCommandsTheme(themeMode = uiState.settings.themeMode) {
                 ITCommandsApp(
@@ -175,15 +198,22 @@ class MainActivity : FragmentActivity() {
                     remoteViewModel = remoteViewModel,
                     contractViewModel = contractViewModel,
                     topologyViewModel = topologyViewModel,
+                    checklistViewModel = checklistViewModel,
+                    contactsViewModel = contactsViewModel,
                     uiState = uiState,
                     vaultUiState = vaultUiState,
                     remoteUiState = remoteUiState,
                     contractUiState = contractUiState,
                     topologyUiState = topologyUiState,
+                    checklistUiState = checklistUiState,
+                    contactsUiState = contactsUiState,
                     ipToolsState = ipToolsState,
                     updateState = updateState,
                     gitHubPushState = gitHubPushState,
-                    launchUpdatePrompt = launchUpdatePrompt
+                    fullBackupState = fullBackupState,
+                    launchUpdatePrompt = launchUpdatePrompt,
+                    allChangelogEntries = allChangelogEntries,
+                    whatsNewEntry = whatsNewEntry
                 )
             }
         }
@@ -197,15 +227,22 @@ fun ITCommandsApp(
     remoteViewModel: RemoteViewModel,
     contractViewModel: ContractViewModel,
     topologyViewModel: TopologyViewModel,
+    checklistViewModel: ChecklistViewModel,
+    contactsViewModel: ContactsDirectoryViewModel,
     uiState: com.example.ui.MainUiState,
     vaultUiState: VaultUiState,
     remoteUiState: RemoteUiState,
     contractUiState: ContractsUiState,
     topologyUiState: TopologyUiState,
+    checklistUiState: ChecklistsUiState,
+    contactsUiState: ContactsDirectoryUiState,
     ipToolsState: com.example.ui.IpToolsUiState,
     updateState: com.example.ui.UpdateUiState,
     gitHubPushState: GitHubPushUiState,
-    launchUpdatePrompt: OnlineUpdateResult.UpdateAvailable?
+    fullBackupState: FullBackupUiState,
+    launchUpdatePrompt: OnlineUpdateResult.UpdateAvailable?,
+    allChangelogEntries: List<AppChangelogEntryDto>,
+    whatsNewEntry: AppChangelogEntryDto?
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findFragmentActivity() }
@@ -228,6 +265,7 @@ fun ITCommandsApp(
     var showCategoryEditor by rememberSaveable { mutableStateOf(false) }
     var editingCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
     var showVaultSyncSheet by rememberSaveable { mutableStateOf(false) }
+    var showChangelogDialog by rememberSaveable { mutableStateOf(false) }
 
     var parameterTarget by remember { mutableStateOf<Pair<CommandItemEntity, List<String>>?>(null) }
     var deleteCommandTarget by remember { mutableStateOf<CommandItemEntity?>(null) }
@@ -400,6 +438,8 @@ fun ITCommandsApp(
     val showAddVaultFab = currentRoute == ROUTE_VAULT && vaultUiState.isUnlocked
     val showAddContractFab = currentRoute == ROUTE_CONTRACTS
     val showAddTopologyFab = currentRoute == ROUTE_TOPOLOGY
+    val showAddChecklistFab = currentRoute == ROUTE_CHECKLISTS
+    val showAddContactFab = currentRoute == ROUTE_CONTACTS
 
     // Handle reminder notification deep-link into Contracts & Renewals
     LaunchedEffect(activity?.intent) {
@@ -585,6 +625,40 @@ fun ITCommandsApp(
                             .shadow(10.dp, RoundedCornerShape(50))
                             .testTag("fab_add_topology")
                     )
+                } else if (showAddChecklistFab) {
+                    ExtendedFloatingActionButton(
+                        onClick = { checklistViewModel.openNewChecklistEditor() },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "افزودن چک‌لیست جدید"
+                            )
+                        },
+                        text = { Text("چک‌لیست جدید") },
+                        shape = RoundedCornerShape(50),
+                        containerColor = cloudTokens.navChecklistsAccent,
+                        contentColor = Color.White,
+                        modifier = Modifier
+                            .shadow(10.dp, RoundedCornerShape(50))
+                            .testTag("fab_add_checklist")
+                    )
+                } else if (showAddContactFab) {
+                    ExtendedFloatingActionButton(
+                        onClick = { contactsViewModel.openNewContactEditor() },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "افزودن مخاطب جدید"
+                            )
+                        },
+                        text = { Text("مخاطب جدید") },
+                        shape = RoundedCornerShape(50),
+                        containerColor = cloudTokens.navContactsAccent,
+                        contentColor = Color.White,
+                        modifier = Modifier
+                            .shadow(10.dp, RoundedCornerShape(50))
+                            .testTag("fab_add_contact")
+                    )
                 }
             }
         ) { innerPadding ->
@@ -598,6 +672,8 @@ fun ITCommandsApp(
                     ROUTE_FAVORITES -> Triple("علاقه‌مندی و پیوست‌ها", Icons.Rounded.Star, cloudTokens.favoritesStyle)
                     ROUTE_NOTES -> Triple("دفترچه یادداشت", Icons.Rounded.StickyNote2, cloudTokens.notesStyle)
                     ROUTE_CONTRACTS -> Triple("قراردادها و تمدیدها", Icons.AutoMirrored.Rounded.EventNote, cloudTokens.contractsStyle)
+                    ROUTE_CHECKLISTS -> Triple("چک‌لیست‌ها و راهنماها", Icons.Rounded.FactCheck, cloudTokens.checklistsStyle)
+                    ROUTE_CONTACTS -> Triple("دفترچه تماس و پشتیبانی", Icons.Rounded.ContactPhone, cloudTokens.contactsStyle)
                     ROUTE_TOPOLOGY -> Triple("توپولوژی شبکه", Icons.Rounded.Hub, cloudTokens.topologyStyle)
                     ROUTE_VAULT -> Triple("خزانه حساب‌ها", Icons.Rounded.Lock, cloudTokens.vaultStyle)
                     ROUTE_IP_TOOLS -> Triple("IP Tools", Icons.Rounded.Lan, cloudTokens.ipToolsStyle)
@@ -636,7 +712,8 @@ fun ITCommandsApp(
                                             ThemeMode.DARK -> ThemeMode.SYSTEM
                                         }
                                         viewModel.setThemeMode(next)
-                                    }
+                                    },
+                                    onOpenChangelog = { showChangelogDialog = true }
                                 )
                             }
 
@@ -919,6 +996,44 @@ fun ITCommandsApp(
                                 )
                             }
 
+                            composable(ROUTE_CHECKLISTS) {
+                                ChecklistsScreen(
+                                    uiState = checklistUiState,
+                                    onSearchQueryChange = checklistViewModel::updateSearchQuery,
+                                    onSelectCategory = checklistViewModel::selectCategory,
+                                    onAddChecklist = checklistViewModel::openNewChecklistEditor,
+                                    onEditChecklist = checklistViewModel::openEditChecklistEditor,
+                                    onToggleStep = checklistViewModel::toggleStep,
+                                    onResetSteps = { checklistId ->
+                                        checklistViewModel.resetChecklistSteps(checklistId) {
+                                            showToastMessage("تمامی مراحل چک‌لیست بازنشانی شدند")
+                                        }
+                                    },
+                                    onDeleteChecklist = { item ->
+                                        checklistViewModel.deleteChecklist(item.checklist.id) {
+                                            showToastMessage("چک‌لیست «${item.checklist.title}» حذف شد")
+                                        }
+                                    }
+                                )
+                            }
+
+                            composable(ROUTE_CONTACTS) {
+                                ContactsDirectoryScreen(
+                                    uiState = contactsUiState,
+                                    onSearchQueryChange = contactsViewModel::updateSearchQuery,
+                                    onSelectTag = contactsViewModel::selectTag,
+                                    onAddContact = contactsViewModel::openNewContactEditor,
+                                    onEditContact = contactsViewModel::openEditContactEditor,
+                                    onTogglePin = contactsViewModel::togglePin,
+                                    onDeleteContact = { contact ->
+                                        contactsViewModel.deleteContact(contact.id) {
+                                            showToastMessage("مخاطب «${contact.name}» حذف شد")
+                                        }
+                                    },
+                                    onCopyText = ::copyToClipboard
+                                )
+                            }
+
                             composable(ROUTE_TOPOLOGY) {
                                 TopologyScreen(
                                     uiState = topologyUiState,
@@ -1028,6 +1143,13 @@ fun ITCommandsApp(
                                         onStartTraceroute = viewModel::startTraceroute,
                                         onStopTraceroute = viewModel::stopTraceroute,
                                         onClearTraceroute = viewModel::clearTracerouteResult,
+                                        onPortScanHostChange = viewModel::updatePortScanHost,
+                                        onPortScanPortsChange = viewModel::updatePortScanPorts,
+                                        onPortScanTimeoutChange = viewModel::updatePortScanTimeoutMs,
+                                        onApplyCommonPorts = viewModel::applyCommonPortsPreset,
+                                        onStartPortScan = viewModel::startPortScan,
+                                        onStopPortScan = viewModel::stopPortScan,
+                                        onClearPortScan = viewModel::clearPortScanResult,
                                         onCalcIpOrCidrChange = viewModel::updateCalcIpOrCidr,
                                         onCalcMaskChange = viewModel::updateCalcMaskInput,
                                         onCalculateSubnet = viewModel::calculateSubnet,
@@ -1156,7 +1278,14 @@ fun ITCommandsApp(
                                                 res.onSuccess { showToastMessage(it) }
                                                     .onFailure { showToastMessage(it.localizedMessage ?: "خطا در بازیابی بکاپ") }
                                             }
-                                        }
+                                        },
+                                        onOpenChangelog = { showChangelogDialog = true },
+                                        fullBackupState = fullBackupState,
+                                        onExportFullBackup = viewModel::exportFullBackupToUri,
+                                        onInspectFullBackup = viewModel::inspectBackupArchive,
+                                        onConfirmRestoreFullBackup = viewModel::confirmRestoreFullBackup,
+                                        onDismissBackupPreview = viewModel::dismissBackupPreview,
+                                        onClearFullBackupState = viewModel::clearFullBackupState
                                     )
                                 }
                             }
@@ -1255,6 +1384,42 @@ fun ITCommandsApp(
                         showToastMessage(if (isNew) "قرارداد جدید با موفقیت ذخیره شد" else "تغییرات قرارداد ذخیره شد")
                     }.onFailure { err ->
                         showToastMessage(err.localizedMessage ?: "خطا در ثبت قرارداد")
+                    }
+                }
+            }
+        )
+    }
+
+    checklistUiState.editorForm?.let { form ->
+        ChecklistEditorDialog(
+            form = form,
+            isSaving = checklistUiState.isSaving,
+            onUpdateForm = checklistViewModel::updateEditorForm,
+            onDismiss = checklistViewModel::closeEditor,
+            onSave = {
+                checklistViewModel.saveActiveChecklist { res ->
+                    res.onSuccess { isNew ->
+                        showToastMessage(if (isNew) "چک‌لیست جدید با موفقیت ذخیره شد" else "تغییرات چک‌لیست ذخیره شد")
+                    }.onFailure { err ->
+                        showToastMessage(err.localizedMessage ?: "خطا در ذخیره چک‌لیست")
+                    }
+                }
+            }
+        )
+    }
+
+    contactsUiState.editorForm?.let { form ->
+        ContactEditorDialog(
+            form = form,
+            isSaving = contactsUiState.isSaving,
+            onUpdateForm = contactsViewModel::updateEditorForm,
+            onDismiss = contactsViewModel::closeEditor,
+            onSave = {
+                contactsViewModel.saveActiveContact { res ->
+                    res.onSuccess { isNew ->
+                        showToastMessage(if (isNew) "مخاطب جدید با موفقیت ذخیره شد" else "تغییرات مخاطب ذخیره شد")
+                    }.onFailure { err ->
+                        showToastMessage(err.localizedMessage ?: "خطا در ذخیره مخاطب")
                     }
                 }
             }
@@ -1515,5 +1680,23 @@ fun ITCommandsApp(
                 }
             )
         }
+    }
+
+    if (showChangelogDialog) {
+        ChangelogHistoryDialog(
+            entries = allChangelogEntries,
+            currentVersionCode = BuildConfig.VERSION_CODE,
+            currentVersionName = BuildConfig.VERSION_NAME,
+            onDismiss = { showChangelogDialog = false }
+        )
+    } else if (whatsNewEntry != null && launchUpdatePrompt == null && !uiState.isLoading) {
+        WhatsNewAfterUpdateDialog(
+            entry = whatsNewEntry,
+            onConfirm = { viewModel.dismissWhatsNewDialog() },
+            onViewFullHistory = {
+                viewModel.dismissWhatsNewDialog()
+                showChangelogDialog = true
+            }
+        )
     }
 }

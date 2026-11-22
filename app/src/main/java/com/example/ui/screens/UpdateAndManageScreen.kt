@@ -40,12 +40,14 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FileOpen
+import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.SettingsBrightness
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.UploadFile
@@ -53,6 +55,7 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -88,11 +91,13 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
+import com.example.ui.FullBackupUiState
 import com.example.ui.GitHubPushUiState
 import com.example.ui.MainUiState
 import com.example.ui.UpdateUiState
 import com.example.ui.components.CloudPillButton
 import com.example.ui.components.CloudSurfaceCard
+import com.example.ui.components.DeveloperTelegramChip
 import com.example.ui.theme.CodeTextStyle
 import com.example.ui.theme.TerminalBg
 import com.example.ui.theme.TerminalBorder
@@ -127,7 +132,14 @@ fun UpdateAndManageScreen(
     modifier: Modifier = Modifier,
     onTwoWaySyncNow: () -> Unit = {},
     onPullFromGitHubNow: () -> Unit = {},
-    onRestoreLastSnapshot: () -> Unit = {}
+    onRestoreLastSnapshot: () -> Unit = {},
+    onOpenChangelog: () -> Unit = {},
+    fullBackupState: FullBackupUiState = FullBackupUiState.Idle,
+    onExportFullBackup: (Uri) -> Unit = {},
+    onInspectFullBackup: (Uri) -> Unit = {},
+    onConfirmRestoreFullBackup: () -> Unit = {},
+    onDismissBackupPreview: () -> Unit = {},
+    onClearFullBackupState: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var manifestUrlInput by remember(uiState.settings.remoteManifestUrl) {
@@ -189,6 +201,80 @@ fun UpdateAndManageScreen(
                 onShowMessage("خطا در باز کردن فایل: ${it.localizedMessage}")
             }
         }
+    }
+
+    val createFullBackupZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri != null) {
+            onExportFullBackup(uri)
+        }
+    }
+
+    val openFullBackupZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onInspectFullBackup(uri)
+        }
+    }
+
+    if (fullBackupState is FullBackupUiState.PreviewReady) {
+        val summary = fullBackupState.summary
+        val dateText = remember(summary.exportedAt) {
+            SimpleDateFormat("yyyy/MM/dd - HH:mm", Locale.getDefault()).format(Date(summary.exportedAt))
+        }
+        AlertDialog(
+            onDismissRequest = onDismissBackupPreview,
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.Restore,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
+            title = { Text("تایید بازیابی بکاپ کامل") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "فایل بکاپ معتبر است (نسخه برنامه ${summary.appVersionName} • تاریخ $dateText).",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "• ${summary.categoryCount} دسته‌بندی و ${summary.commandCount} دستور\n" +
+                            "• ${summary.noteCount} یادداشت • ${summary.contractCount} قرارداد\n" +
+                            "• ${summary.topologyCount} نقشه توپولوژی (${summary.topologyFileCount} فایل داخلی)\n" +
+                            "• ${summary.checklistCount} چک‌لیست • ${summary.contactCount} مخاطب\n" +
+                            "• ${summary.vaultCount} حساب خزانه • ${summary.remoteProfileCount} پروفایل ریموت",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "هشدار: بازیابی این بکاپ جایگزین داده‌های فعلی دیتابیس و فایل‌های نقشه داخلی خواهد شد.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = onConfirmRestoreFullBackup,
+                    modifier = Modifier.testTag("full_backup_confirm_restore_btn")
+                ) {
+                    Text("تایید و بازیابی")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = onDismissBackupPreview,
+                    modifier = Modifier.testTag("full_backup_cancel_restore_btn")
+                ) {
+                    Text("انصراف")
+                }
+            }
+        )
     }
 
     if (showPasteImportDialog) {
@@ -326,6 +412,58 @@ fun UpdateAndManageScreen(
                                 text = "نسخه برنامه: ${BuildConfig.VERSION_NAME} (کد ${BuildConfig.VERSION_CODE}) • کاتالوگ: ${uiState.settings.catalogVersion}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = onOpenChangelog,
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                        border = BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.38f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_changelog_card")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.History,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "تغییرات نسخه‌ها",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "نسخه فعلی: ${BuildConfig.VERSION_NAME} (کد ${BuildConfig.VERSION_CODE}) • مشاهده تازه‌ها و سوابق آپدیت",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "مشاهده",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
                             )
                         }
                     }
@@ -1081,6 +1219,116 @@ fun UpdateAndManageScreen(
             }
         }
 
+        // 2.5 Full Local Backup & Restore (All Tables + Internal Topologies ZIP)
+        item {
+            CloudSurfaceCard(
+                cornerRadius = 28.dp,
+                elevation = 8.dp,
+                modifier = Modifier.testTag("full_backup_section_card")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FolderZip,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(26.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "پشتیبان‌گیری و بازیابی کامل محلی (ZIP)",
+                                style = MaterialTheme.typography.titleLarge
+                            )
+                            Text(
+                                text = "ذخیره یک‌پارچه تمام جداول دیتابیس (دستورات، یادداشت‌ها، قراردادها، چک‌لیست‌ها، مخاطبین، ریموت، خزانه و توپولوژی) همراه فایل‌های نقشه داخلی",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    val isBusy = fullBackupState is FullBackupUiState.Working
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CloudPillButton(
+                            text = "ساخت بکاپ کامل",
+                            icon = Icons.Rounded.UploadFile,
+                            isCompact = true,
+                            enabled = !isBusy,
+                            onClick = {
+                                onClearFullBackupState()
+                                val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+                                createFullBackupZipLauncher.launch("it-toolkit-backup-$stamp.zip")
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("full_backup_export_btn")
+                        )
+
+                        CloudPillButton(
+                            text = "بازیابی از فایل بکاپ",
+                            icon = Icons.Rounded.Restore,
+                            isCompact = true,
+                            enabled = !isBusy,
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            shadowTint = MaterialTheme.colorScheme.secondary,
+                            onClick = {
+                                onClearFullBackupState()
+                                openFullBackupZipLauncher.launch(
+                                    arrayOf("application/zip", "application/x-zip-compressed", "*/*")
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("full_backup_restore_btn")
+                        )
+                    }
+
+                    when (fullBackupState) {
+                        is FullBackupUiState.Working -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.5.dp)
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(fullBackupState.messageFa, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        is FullBackupUiState.Success -> {
+                            StatusBannerCard(
+                                icon = Icons.Rounded.CheckCircle,
+                                tint = Color(0xFF2E7D32),
+                                title = "عملیات بکاپ کامل انجام شد",
+                                body = fullBackupState.messageFa
+                            )
+                        }
+                        is FullBackupUiState.Error -> {
+                            StatusBannerCard(
+                                icon = Icons.Rounded.ErrorOutline,
+                                tint = MaterialTheme.colorScheme.error,
+                                title = "خطا در بکاپ یا بازیابی فایل",
+                                body = fullBackupState.messageFa
+                            )
+                        }
+                        else -> Unit
+                    }
+                }
+            }
+        }
+
         // 3. Appearance & Reset
         item {
             CloudSurfaceCard(
@@ -1225,43 +1473,72 @@ fun UpdateAndManageScreen(
                         )
                     }
 
-                    // Creator highlight card
+                    // Creator highlight card + Telegram Contact Chip
                     Surface(
                         shape = RoundedCornerShape(18.dp),
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f))
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Row(
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Person,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Person,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = "سازنده و توسعه‌دهنده:",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
                                 Text(
-                                    text = "سازنده و توسعه‌دهنده:",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    text = "saeed karimi",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    textAlign = TextAlign.End
                                 )
                             }
-                            Text(
-                                text = "saeed karimi",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
-                                textAlign = TextAlign.End
-                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                DeveloperTelegramChip(
+                                    testTag = "settings_developer_telegram_chip",
+                                    onFallbackOrCopied = onShowMessage
+                                )
+                            }
                         }
                     }
+
+                    CloudPillButton(
+                        text = "تغییرات نسخه‌ها (نسخه فعلی ${BuildConfig.VERSION_NAME})",
+                        icon = Icons.Rounded.History,
+                        isCompact = true,
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        shadowTint = MaterialTheme.colorScheme.primary,
+                        onClick = onOpenChangelog,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("about_changelog_btn")
+                    )
                 }
             }
         }

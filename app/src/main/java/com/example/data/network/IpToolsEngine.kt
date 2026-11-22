@@ -11,6 +11,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
@@ -250,7 +252,47 @@ data class BlacklistCheckResult(
     }
 }
 
+enum class TcpPortStatus(val labelFa: String) {
+    OPEN("باز"),
+    CLOSED("بسته"),
+    TIMEOUT("تایم‌اوت")
+}
+
+data class TcpPortScanEntry(
+    val port: Int,
+    val serviceName: String,
+    val status: TcpPortStatus,
+    val latencyMs: Long?
+)
+
+data class TcpPortScanResult(
+    val targetHost: String,
+    val resolvedIp: String,
+    val totalRequested: Int,
+    val entries: List<TcpPortScanEntry>,
+    val wasCancelled: Boolean = false
+) {
+    val openCount: Int get() = entries.count { it.status == TcpPortStatus.OPEN }
+    val closedCount: Int get() = entries.count { it.status == TcpPortStatus.CLOSED }
+    val timeoutCount: Int get() = entries.count { it.status == TcpPortStatus.TIMEOUT }
+
+    fun toFormattedText(): String = buildString {
+        appendLine("اسکن پورت‌های TCP: $targetHost ($resolvedIp)")
+        appendLine("تعداد بررسی‌شده: ${entries.size} از $totalRequested • باز: $openCount • بسته: $closedCount • تایم‌اوت: $timeoutCount")
+        if (wasCancelled) appendLine("وضعیت: متوقف‌شده توسط کاربر")
+        appendLine()
+        entries.sortedBy { it.port }.forEachIndexed { idx, entry ->
+            val rtt = entry.latencyMs?.let { " (${it} ms)" }.orEmpty()
+            append("پورت ${entry.port} [${entry.serviceName}]: ${entry.status.labelFa}$rtt")
+            if (idx < entries.lastIndex) appendLine()
+        }
+    }
+}
+
 object IpToolsEngine {
+
+    val COMMON_IT_PORTS = listOf(22, 53, 80, 443, 445, 1433, 3389, 8080)
+    const val MAX_PORTS_PER_SCAN = 256
 
     private val ipv4SegmentRegex = Regex("^(25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)$")
     private val hostRegex = Regex("^[A-Za-z0-9](?:[A-Za-z0-9._:-]{0,251}[A-Za-z0-9])?$")
@@ -1973,6 +2015,196 @@ object IpToolsEngine {
                 "خطای شبکه هنگام ارتباط با $contextFa."
             null -> "پاسخی از سرویس $contextFa دریافت نشد."
             else -> "خطا در $contextFa: ${sanitizeNetworkErrorMessage(error.localizedMessage ?: error.message)}"
+        }
+    }
+
+    // endregion
+
+    // region Quick TCP Port Scanner
+
+    fun parsePortSpec(rawSpec: String, maxPorts: Int = MAX_PORTS_PER_SCAN): Result<List<Int>> {
+        val cleaned = rawSpec.trim()
+        if (cleaned.isEmpty()) {
+            return Result.failure(
+                IllegalArgumentException("حداقل یک شماره پورت یا بازه (مثل 22, 80, 443 یا 8000-8010) وارد کنید.")
+            )
+        }
+        val tokens = cleaned.split(',', '،', ';', '\n', ' ')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+        if (tokens.isEmpty()) {
+            return Result.failure(IllegalArgumentException("شماره پورتی برای اسکن یافت نشد."))
+        }
+
+        val parsedPorts = LinkedHashSet<Int>()
+        for (token in tokens) {
+            if (token.contains('-') || token.contains("..")) {
+                val sep = if (token.contains("..")) ".." else "-"
+                val parts = token.split(sep)
+                if (parts.size != 2) {
+                    return Result.failure(IllegalArgumentException("بازه پورت «$token» نامعتبر است (مثال صحیح: 8000-8010)."))
+                }
+                val start = parts[0].trim().toIntOrNull()
+                    ?: return Result.failure(IllegalArgumentException("شروع بازه «$token» باید عدد باشد."))
+                val end = parts[1].trim().toIntOrNull()
+                    ?: return Result.failure(IllegalArgumentException("پایان بازه «$token» باید عدد باشد."))
+                if (start !in 1..65535 || end !in 1..65535 || start > end) {
+                    return Result.failure(IllegalArgumentException("بازه پورت «$token» باید بین 1 تا 65535 و صعودی باشد."))
+                }
+                if (parsedPorts.size + (end - start + 1) > maxPorts) {
+                    return Result.failure(IllegalArgumentException("حداکثر $maxPorts پورت در هر نوبت اسکن مجاز است."))
+                }
+                for (p in start..end) {
+                    parsedPorts.add(p)
+                }
+            } else {
+                val port = token.toIntOrNull()
+                    ?: return Result.failure(IllegalArgumentException("مقدار پورت «$token» نامعتبر است."))
+                if (port !in 1..65535) {
+                    return Result.failure(IllegalArgumentException("شماره پورت «$port» باید بین 1 تا 65535 باشد."))
+                }
+                parsedPorts.add(port)
+                if (parsedPorts.size > maxPorts) {
+                    return Result.failure(IllegalArgumentException("حداکثر $maxPorts پورت در هر نوبت اسکن مجاز است."))
+                }
+            }
+        }
+
+        return Result.success(parsedPorts.sorted())
+    }
+
+    fun suggestPortServiceName(port: Int): String = when (port) {
+        20, 21 -> "FTP"
+        22 -> "SSH"
+        23 -> "Telnet"
+        25 -> "SMTP"
+        53 -> "DNS"
+        67, 68 -> "DHCP"
+        80 -> "HTTP"
+        110 -> "POP3"
+        123 -> "NTP"
+        135 -> "RPC"
+        139, 445 -> "SMB"
+        143 -> "IMAP"
+        161 -> "SNMP"
+        389 -> "LDAP"
+        443 -> "HTTPS"
+        465, 587 -> "SMTPS"
+        636 -> "LDAPS"
+        993 -> "IMAPS"
+        995 -> "POP3S"
+        1433 -> "MSSQL"
+        1521 -> "Oracle"
+        3306 -> "MySQL"
+        3389 -> "RDP"
+        5432 -> "PostgreSQL"
+        5900 -> "VNC"
+        6379 -> "Redis"
+        8080, 8443 -> "HTTP-Alt"
+        else -> "TCP"
+    }
+
+    suspend fun scanTcpPorts(
+        host: String,
+        ports: List<Int>,
+        timeoutMs: Int = 800,
+        onPortScanned: (TcpPortScanEntry) -> Unit = {}
+    ): Result<TcpPortScanResult> = withContext(Dispatchers.IO) {
+        val cleanHost = host.trim()
+        if (!isValidHostOrIp(cleanHost)) {
+            return@withContext Result.failure(IllegalArgumentException("آدرس Host یا IP معتبر نیست."))
+        }
+        if (ports.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("لیست پورت‌ها خالی است."))
+        }
+
+        val resolved = runCatching { InetAddress.getByName(cleanHost) }.getOrElse {
+            return@withContext Result.failure(
+                IllegalStateException("نام میزبان «$cleanHost» قابل تبدیل به IP نبود (عدم دسترسی DNS یا آفلاین).")
+            )
+        }
+        val resolvedIp = resolved.hostAddress?.substringBefore('%') ?: cleanHost
+        val boundedTimeout = timeoutMs.coerceIn(200, 5000)
+        val semaphore = Semaphore(16)
+
+        val entries = coroutineScope {
+            ports.map { port ->
+                async {
+                    semaphore.withPermit {
+                        currentCoroutineContext().ensureActive()
+                        val entry = probeSingleTcpPort(
+                            resolvedIp = resolvedIp,
+                            port = port,
+                            timeoutMs = boundedTimeout
+                        )
+                        onPortScanned(entry)
+                        entry
+                    }
+                }
+            }.awaitAll()
+        }
+
+        Result.success(
+            TcpPortScanResult(
+                targetHost = cleanHost,
+                resolvedIp = resolvedIp,
+                totalRequested = ports.size,
+                entries = entries.sortedBy { it.port },
+                wasCancelled = false
+            )
+        )
+    }
+
+    private suspend fun probeSingleTcpPort(
+        resolvedIp: String,
+        port: Int,
+        timeoutMs: Int
+    ): TcpPortScanEntry = suspendCancellableCoroutine { cont ->
+        val socket = Socket()
+        cont.invokeOnCancellation {
+            runCatching { socket.close() }
+        }
+        val startNs = System.nanoTime()
+        try {
+            socket.connect(InetSocketAddress(resolvedIp, port), timeoutMs)
+            val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+            if (cont.isActive) {
+                cont.resume(
+                    TcpPortScanEntry(
+                        port = port,
+                        serviceName = suggestPortServiceName(port),
+                        status = TcpPortStatus.OPEN,
+                        latencyMs = elapsedMs
+                    )
+                )
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: SocketTimeoutException) {
+            if (cont.isActive) {
+                cont.resume(
+                    TcpPortScanEntry(
+                        port = port,
+                        serviceName = suggestPortServiceName(port),
+                        status = TcpPortStatus.TIMEOUT,
+                        latencyMs = null
+                    )
+                )
+            }
+        } catch (_: Throwable) {
+            val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
+            if (cont.isActive) {
+                cont.resume(
+                    TcpPortScanEntry(
+                        port = port,
+                        serviceName = suggestPortServiceName(port),
+                        status = TcpPortStatus.CLOSED,
+                        latencyMs = elapsedMs
+                    )
+                )
+            }
+        } finally {
+            runCatching { socket.close() }
         }
     }
 

@@ -22,7 +22,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.EventNote
 import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.ContactPhone
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lan
@@ -58,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
 import com.example.ui.components.CloudSurfaceCard
+import com.example.ui.components.DeveloperTelegramChip
 import com.example.ui.components.HubSectionCard
 import com.example.ui.theme.LocalCloudTokens
 import com.example.ui.theme.Soft3DSectionStyle
@@ -84,7 +87,8 @@ fun HubDashboardScreen(
     themeMode: ThemeMode,
     onNavigateToSection: (String) -> Unit,
     onCycleThemeMode: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenChangelog: () -> Unit = {}
 ) {
     val cloudTokens = LocalCloudTokens.current
     var showAboutDialog by remember { mutableStateOf(false) }
@@ -137,11 +141,25 @@ fun HubDashboardScreen(
                         color = MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.Bold
                     )
+                    DeveloperTelegramChip(
+                        testTag = "hub_developer_telegram_chip"
+                    )
                 }
             },
             confirmButton = {
                 TextButton(onClick = { showAboutDialog = false }) {
                     Text("بستن")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showAboutDialog = false
+                        onOpenChangelog()
+                    },
+                    modifier = Modifier.testTag("hub_about_changelog_btn")
+                ) {
+                    Text("تغییرات نسخه‌ها")
                 }
             }
         )
@@ -226,6 +244,24 @@ fun HubDashboardScreen(
                         testTag = "hub_card_contracts"
                     ),
                     HubTileItem(
+                        route = "checklists",
+                        titleFa = "چک‌لیست‌ها و راهنماها",
+                        subtitleFa = "گام‌به‌گام عیب‌یابی و راه‌اندازی با نوار پیشرفت و بازنشانی مراحل",
+                        badgeFa = "Runbook",
+                        icon = Icons.Rounded.FactCheck,
+                        style = cloudTokens.checklistsStyle,
+                        testTag = "hub_card_checklists"
+                    ),
+                    HubTileItem(
+                        route = "contacts",
+                        titleFa = "دفترچه تماس و پشتیبانی",
+                        subtitleFa = "شماره ISP، دیتاسنتر و تیم‌های داخلی با تماس و کپی یک‌لمسی",
+                        badgeFa = "مخاطبین",
+                        icon = Icons.Rounded.ContactPhone,
+                        style = cloudTokens.contactsStyle,
+                        testTag = "hub_card_contacts"
+                    ),
+                    HubTileItem(
                         route = "vault",
                         titleFa = "خزانه حساب‌ها",
                         subtitleFa = "نگهداری امن رمزها با Keystore و ورود بیومتریک",
@@ -237,7 +273,7 @@ fun HubDashboardScreen(
                     HubTileItem(
                         route = "manage",
                         titleFa = "تنظیمات و همگام‌سازی",
-                        subtitleFa = "همگام‌سازی دوطرفه GitHub، بکاپ JSON، بروزرسانی و تم",
+                        subtitleFa = "بکاپ کامل محلی، همگام‌سازی دوطرفه GitHub، بروزرسانی و تم",
                         badgeFa = "سیستم",
                         icon = Icons.Rounded.CloudSync,
                         style = cloudTokens.manageStyle,

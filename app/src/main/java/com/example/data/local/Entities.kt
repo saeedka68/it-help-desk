@@ -186,3 +186,53 @@ data class TopologyMapEntity(
         const val FILE_TYPE_PDF = "PDF"
     }
 }
+
+@Entity(
+    tableName = "checklists",
+    indices = [
+        Index(value = ["category"]),
+        Index(value = ["updatedAt"])
+    ]
+)
+data class ChecklistEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val category: String = "",
+    val description: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "checklist_steps",
+    indices = [
+        Index(value = ["checklistId"])
+    ]
+)
+data class ChecklistStepEntity(
+    @PrimaryKey val id: String,
+    val checklistId: String,
+    val title: String,
+    val isCompleted: Boolean = false,
+    val sortOrder: Int = 0
+)
+
+@Entity(
+    tableName = "directory_contacts",
+    indices = [
+        Index(value = ["tag"]),
+        Index(value = ["updatedAt"])
+    ]
+)
+data class DirectoryContactEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val roleOrCompany: String = "",
+    val phone: String = "",
+    val extensionOrEmail: String = "",
+    val notes: String = "",
+    val tag: String = "",
+    val isPinned: Boolean = false,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)

@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -45,7 +46,9 @@ data class AppSettings(
     val hasPendingVaultChanges: Boolean = false,
     val lastVaultSyncAt: Long = 0L,
     val lastVaultSyncMessage: String = "",
-    val lastVaultSnapshotAt: Long = 0L
+    val lastVaultSnapshotAt: Long = 0L,
+    val lastSeenAppVersionCode: Int = 0,
+    val checklistsStarterSeeded: Boolean = false
 )
 
 class AppPreferences(private val context: Context) {
@@ -73,6 +76,8 @@ class AppPreferences(private val context: Context) {
         val LAST_VAULT_SYNC_AT = longPreferencesKey("last_vault_sync_at")
         val LAST_VAULT_SYNC_MESSAGE = stringPreferencesKey("last_vault_sync_message")
         val LAST_VAULT_SNAPSHOT_AT = longPreferencesKey("last_vault_snapshot_at")
+        val LAST_SEEN_APP_VERSION_CODE = intPreferencesKey("last_seen_app_version_code")
+        val CHECKLISTS_STARTER_SEEDED = booleanPreferencesKey("checklists_starter_seeded")
     }
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -102,12 +107,29 @@ class AppPreferences(private val context: Context) {
             hasPendingVaultChanges = prefs[Keys.HAS_PENDING_VAULT_CHANGES] ?: false,
             lastVaultSyncAt = prefs[Keys.LAST_VAULT_SYNC_AT] ?: 0L,
             lastVaultSyncMessage = prefs[Keys.LAST_VAULT_SYNC_MESSAGE] ?: "",
-            lastVaultSnapshotAt = prefs[Keys.LAST_VAULT_SNAPSHOT_AT] ?: 0L
+            lastVaultSnapshotAt = prefs[Keys.LAST_VAULT_SNAPSHOT_AT] ?: 0L,
+            lastSeenAppVersionCode = prefs[Keys.LAST_SEEN_APP_VERSION_CODE] ?: 0,
+            checklistsStarterSeeded = prefs[Keys.CHECKLISTS_STARTER_SEEDED] ?: false
         )
     }
 
     val encryptedGitHubTokenFlow: Flow<String> = context.dataStore.data.map { prefs ->
         prefs[Keys.GITHUB_TOKEN_ENC].orEmpty()
+    }
+
+    suspend fun markAppVersionChangelogSeen(versionCode: Int) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.LAST_SEEN_APP_VERSION_CODE] ?: 0
+            if (versionCode > current) {
+                prefs[Keys.LAST_SEEN_APP_VERSION_CODE] = versionCode
+            }
+        }
+    }
+
+    suspend fun markChecklistsStarterSeeded() {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.CHECKLISTS_STARTER_SEEDED] = true
+        }
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {

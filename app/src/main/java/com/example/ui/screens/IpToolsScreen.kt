@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.ManageSearch
 import androidx.compose.material.icons.rounded.NetworkPing
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Shield
@@ -118,6 +119,13 @@ fun IpToolsScreen(
     onStartTraceroute: () -> Unit,
     onStopTraceroute: () -> Unit,
     onClearTraceroute: () -> Unit,
+    onPortScanHostChange: (String) -> Unit = {},
+    onPortScanPortsChange: (String) -> Unit = {},
+    onPortScanTimeoutChange: (Int) -> Unit = {},
+    onApplyCommonPorts: () -> Unit = {},
+    onStartPortScan: () -> Unit = {},
+    onStopPortScan: () -> Unit = {},
+    onClearPortScan: () -> Unit = {},
     onCalcIpOrCidrChange: (String) -> Unit,
     onCalcMaskChange: (String) -> Unit,
     onCalculateSubnet: () -> Unit,
@@ -169,6 +177,7 @@ fun IpToolsScreen(
                         IpToolTab.PING -> Icons.Rounded.NetworkPing
                         IpToolTab.DNS -> Icons.Rounded.Dns
                         IpToolTab.TRACEROUTE -> Icons.Rounded.Route
+                        IpToolTab.PORT_SCAN -> Icons.Rounded.Radar
                         IpToolTab.CALCULATOR -> Icons.Rounded.Calculate
                         IpToolTab.WHOIS -> Icons.Rounded.ManageSearch
                         IpToolTab.BLACKLIST -> Icons.Rounded.Shield
@@ -243,6 +252,19 @@ fun IpToolsScreen(
                     onStart = onStartTraceroute,
                     onStop = onStopTraceroute,
                     onClear = onClearTraceroute,
+                    onCopyText = onCopyText
+                )
+
+                IpToolTab.PORT_SCAN -> PortScannerToolSection(
+                    uiState = uiState,
+                    accentColor = accent,
+                    onHostChange = onPortScanHostChange,
+                    onPortsChange = onPortScanPortsChange,
+                    onTimeoutChange = onPortScanTimeoutChange,
+                    onApplyCommonPorts = onApplyCommonPorts,
+                    onStart = onStartPortScan,
+                    onStop = onStopPortScan,
+                    onClear = onClearPortScan,
                     onCopyText = onCopyText
                 )
 
@@ -1689,7 +1711,7 @@ private fun BlacklistResultContent(result: BlacklistCheckResult) {
 }
 
 @Composable
-private fun ToolSectionHeader(
+internal fun ToolSectionHeader(
     title: String,
     subtitle: String,
     icon: ImageVector,
@@ -1729,7 +1751,7 @@ private fun ToolSectionHeader(
 }
 
 @Composable
-private fun LtrInputField(
+internal fun LtrInputField(
     value: String,
     onValueChange: (String) -> Unit,
     label: String,
@@ -1778,7 +1800,7 @@ private fun LtrInputField(
 }
 
 @Composable
-private fun ToolActionButtonsRow(
+internal fun ToolActionButtonsRow(
     isRunning: Boolean,
     startLabel: String,
     accentColor: Color,
@@ -1788,7 +1810,8 @@ private fun ToolActionButtonsRow(
     onCopy: () -> Unit,
     onClear: () -> Unit,
     startTestTag: String,
-    stopTestTag: String
+    stopTestTag: String,
+    copyTestTag: String? = null
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -1830,7 +1853,9 @@ private fun ToolActionButtonsRow(
             contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
             shadowTint = MaterialTheme.colorScheme.secondary,
             onClick = onCopy,
-            modifier = Modifier.weight(1f)
+            modifier = Modifier
+                .weight(1f)
+                .then(if (!copyTestTag.isNullOrBlank()) Modifier.testTag(copyTestTag) else Modifier)
         )
 
         CloudPillButton(
@@ -1848,7 +1873,7 @@ private fun ToolActionButtonsRow(
 }
 
 @Composable
-private fun ErrorBanner(message: String?) {
+internal fun ErrorBanner(message: String?) {
     AnimatedVisibility(visible = !message.isNullOrBlank()) {
         Surface(
             shape = RoundedCornerShape(14.dp),

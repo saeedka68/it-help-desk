@@ -316,5 +316,182 @@ interface CommandDao {
 
     @Query("DELETE FROM topology_maps WHERE id = :id")
     suspend fun deleteTopologyMapById(id: String)
+
+    // Interactive Checklists & Runbooks
+    @Query("SELECT * FROM checklists ORDER BY updatedAt DESC, title ASC")
+    fun observeAllChecklists(): Flow<List<ChecklistEntity>>
+
+    @Query("SELECT * FROM checklist_steps ORDER BY sortOrder ASC, id ASC")
+    fun observeAllChecklistSteps(): Flow<List<ChecklistStepEntity>>
+
+    @Query("SELECT * FROM checklists ORDER BY updatedAt DESC, title ASC")
+    suspend fun getAllChecklistsOnce(): List<ChecklistEntity>
+
+    @Query("SELECT * FROM checklist_steps ORDER BY sortOrder ASC, id ASC")
+    suspend fun getAllChecklistStepsOnce(): List<ChecklistStepEntity>
+
+    @Query("SELECT * FROM checklists WHERE id = :id LIMIT 1")
+    suspend fun getChecklistById(id: String): ChecklistEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertChecklist(checklist: ChecklistEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertChecklists(checklists: List<ChecklistEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertChecklistSteps(steps: List<ChecklistStepEntity>)
+
+    @Query("UPDATE checklist_steps SET isCompleted = :isCompleted WHERE id = :stepId")
+    suspend fun setChecklistStepCompleted(stepId: String, isCompleted: Boolean)
+
+    @Query("UPDATE checklist_steps SET isCompleted = 0 WHERE checklistId = :checklistId")
+    suspend fun markAllStepsIncomplete(checklistId: String)
+
+    @Query("UPDATE checklists SET updatedAt = :updatedAt WHERE id = :checklistId")
+    suspend fun touchChecklistUpdatedAt(checklistId: String, updatedAt: Long)
+
+    @Transaction
+    suspend fun resetChecklistSteps(checklistId: String, updatedAt: Long) {
+        markAllStepsIncomplete(checklistId)
+        touchChecklistUpdatedAt(checklistId, updatedAt)
+    }
+
+    @Query("DELETE FROM checklist_steps WHERE checklistId = :checklistId")
+    suspend fun deleteStepsForChecklist(checklistId: String)
+
+    @Query("DELETE FROM checklists WHERE id = :checklistId")
+    suspend fun deleteChecklistById(checklistId: String)
+
+    @Transaction
+    suspend fun saveChecklistWithSteps(checklist: ChecklistEntity, steps: List<ChecklistStepEntity>) {
+        upsertChecklist(checklist)
+        deleteStepsForChecklist(checklist.id)
+        if (steps.isNotEmpty()) {
+            upsertChecklistSteps(steps)
+        }
+    }
+
+    @Transaction
+    suspend fun deleteChecklistWithSteps(checklistId: String) {
+        deleteStepsForChecklist(checklistId)
+        deleteChecklistById(checklistId)
+    }
+
+    // Contacts & Escalation Directory
+    @Query("SELECT * FROM directory_contacts ORDER BY isPinned DESC, updatedAt DESC, name ASC")
+    fun observeAllDirectoryContacts(): Flow<List<DirectoryContactEntity>>
+
+    @Query("SELECT * FROM directory_contacts ORDER BY isPinned DESC, updatedAt DESC, name ASC")
+    suspend fun getAllDirectoryContactsOnce(): List<DirectoryContactEntity>
+
+    @Query("SELECT * FROM directory_contacts WHERE id = :id LIMIT 1")
+    suspend fun getDirectoryContactById(id: String): DirectoryContactEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDirectoryContact(contact: DirectoryContactEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertDirectoryContacts(contacts: List<DirectoryContactEntity>)
+
+    @Query("UPDATE directory_contacts SET isPinned = :isPinned, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun setDirectoryContactPinned(id: String, isPinned: Boolean, updatedAt: Long)
+
+    @Query("DELETE FROM directory_contacts WHERE id = :id")
+    suspend fun deleteDirectoryContactById(id: String)
+
+    // Full Local Backup & Restore Support
+    @Query("SELECT * FROM attachments")
+    suspend fun getAllAttachmentsOnce(): List<AttachmentEntity>
+
+    @Query("SELECT * FROM remote_profiles")
+    suspend fun getAllRemoteProfilesOnce(): List<RemoteProfileEntity>
+
+    @Query("SELECT * FROM ssh_known_hosts")
+    suspend fun getAllKnownHostsOnce(): List<SshKnownHostEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAttachments(attachments: List<AttachmentEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertNotes(notes: List<NoteEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertRemoteProfiles(profiles: List<RemoteProfileEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertKnownHosts(hosts: List<SshKnownHostEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertContracts(contracts: List<ContractEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTopologyMaps(maps: List<TopologyMapEntity>)
+
+    @Query("DELETE FROM attachments")
+    suspend fun deleteAllAttachments()
+
+    @Query("DELETE FROM notes")
+    suspend fun deleteAllNotes()
+
+    @Query("DELETE FROM remote_profiles")
+    suspend fun deleteAllRemoteProfiles()
+
+    @Query("DELETE FROM contracts")
+    suspend fun deleteAllContracts()
+
+    @Query("DELETE FROM topology_maps")
+    suspend fun deleteAllTopologyMaps()
+
+    @Query("DELETE FROM checklist_steps")
+    suspend fun deleteAllChecklistSteps()
+
+    @Query("DELETE FROM checklists")
+    suspend fun deleteAllChecklists()
+
+    @Query("DELETE FROM directory_contacts")
+    suspend fun deleteAllDirectoryContacts()
+
+    @Transaction
+    suspend fun restoreFullDatabaseBackup(
+        categories: List<CommandCategoryEntity>,
+        commands: List<CommandItemEntity>,
+        attachments: List<AttachmentEntity>,
+        notes: List<NoteEntity>,
+        vaultEntries: List<VaultEntryEntity>,
+        remoteProfiles: List<RemoteProfileEntity>,
+        sshKnownHosts: List<SshKnownHostEntity>,
+        contracts: List<ContractEntity>,
+        topologyMaps: List<TopologyMapEntity>,
+        checklists: List<ChecklistEntity>,
+        checklistSteps: List<ChecklistStepEntity>,
+        directoryContacts: List<DirectoryContactEntity>
+    ) {
+        deleteAllCommands()
+        deleteAllCategories()
+        deleteAllAttachments()
+        deleteAllNotes()
+        deleteAllVaultEntries()
+        deleteAllRemoteProfiles()
+        deleteAllKnownHosts()
+        deleteAllContracts()
+        deleteAllTopologyMaps()
+        deleteAllChecklistSteps()
+        deleteAllChecklists()
+        deleteAllDirectoryContacts()
+
+        if (categories.isNotEmpty()) upsertCategories(categories)
+        if (commands.isNotEmpty()) upsertCommands(commands)
+        if (attachments.isNotEmpty()) upsertAttachments(attachments)
+        if (notes.isNotEmpty()) upsertNotes(notes)
+        if (vaultEntries.isNotEmpty()) upsertVaultEntries(vaultEntries)
+        if (remoteProfiles.isNotEmpty()) upsertRemoteProfiles(remoteProfiles)
+        if (sshKnownHosts.isNotEmpty()) upsertKnownHosts(sshKnownHosts)
+        if (contracts.isNotEmpty()) upsertContracts(contracts)
+        if (topologyMaps.isNotEmpty()) upsertTopologyMaps(topologyMaps)
+        if (checklists.isNotEmpty()) upsertChecklists(checklists)
+        if (checklistSteps.isNotEmpty()) upsertChecklistSteps(checklistSteps)
+        if (directoryContacts.isNotEmpty()) upsertDirectoryContacts(directoryContacts)
+    }
 }
 

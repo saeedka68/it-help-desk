@@ -4,21 +4,26 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.data.CommandRepository
 import com.example.data.GitHubPullResult
 import com.example.data.GitHubPushResult
 import com.example.data.GitHubTwoWaySyncResult
 import com.example.data.OnlineUpdateResult
+import com.example.data.local.AppChangelogEntryDto
 import com.example.data.local.AppDatabase
 import com.example.data.local.AppPreferences
 import com.example.data.local.AppSettings
 import com.example.data.local.AttachmentEntity
 import com.example.data.local.AttachmentStorage
+import com.example.data.local.BackupPreviewSummary
 import com.example.data.local.CatalogSnapshotStorage
+import com.example.data.local.ChangelogRepository
 import com.example.data.local.CommandCategoryEntity
 import com.example.data.local.CommandDraftDto
 import com.example.data.local.CommandItemEntity
 import com.example.data.local.DraftStorage
+import com.example.data.local.FullBackupManager
 import com.example.data.local.NoteDraftDto
 import com.example.data.local.NoteEntity
 import com.example.data.local.SavedAttachmentFile
@@ -30,6 +35,8 @@ import com.example.data.network.IpToolsEngine
 import com.example.data.network.PingLogLine
 import com.example.data.network.PingSummary
 import com.example.data.network.SubnetCalculationResult
+import com.example.data.network.TcpPortScanEntry
+import com.example.data.network.TcpPortScanResult
 import com.example.data.network.TracerouteHop
 import com.example.data.network.WhoisLookupResult
 import com.example.data.remote.RemoteManifestDto
@@ -76,6 +83,14 @@ sealed interface GitHubPushUiState {
     data class Success(val messageFa: String) : GitHubPushUiState
     data class Conflict(val remoteSha: String, val messageFa: String) : GitHubPushUiState
     data class Error(val messageFa: String) : GitHubPushUiState
+}
+
+sealed interface FullBackupUiState {
+    data object Idle : FullBackupUiState
+    data class Working(val messageFa: String) : FullBackupUiState
+    data class PreviewReady(val summary: BackupPreviewSummary) : FullBackupUiState
+    data class Success(val messageFa: String) : FullBackupUiState
+    data class Error(val messageFa: String) : FullBackupUiState
 }
 
 data class CategoryWithCount(
@@ -187,6 +202,7 @@ enum class IpToolTab(val labelFa: String) {
     PING("Ping"),
     DNS("DNS"),
     TRACEROUTE("Traceroute"),
+    PORT_SCAN("اسکن پورت"),
     CALCULATOR("محاسبه IP"),
     WHOIS("WHOIS"),
     BLACKLIST("Blacklist")
@@ -218,6 +234,16 @@ data class IpToolsUiState(
     val tracerouteHops: List<TracerouteHop> = emptyList(),
     val tracerouteStatusNote: String? = null,
     val tracerouteError: String? = null,
+    // TCP Port Scanner
+    val portScanHost: String = "127.0.0.1",
+    val portScanPortsInput: String = IpToolsEngine.COMMON_IT_PORTS.joinToString(", "),
+    val portScanTimeoutMs: Int = 800,
+    val portScanRunning: Boolean = false,
+    val portScanTotalRequested: Int = 0,
+    val portScanLiveEntries: List<TcpPortScanEntry> = emptyList(),
+    val portScanResult: TcpPortScanResult? = null,
+    val portScanError: String? = null,
+    val portScanStoppedManually: Boolean = false,
     // IP Calculator
     val calcIpOrCidr: String = "192.168.1.10/24",
     val calcMaskInput: String = "",
@@ -236,6 +262,7 @@ data class IpToolsUiState(
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
+    private val dao = AppDatabase.getInstance(application).commandDao()
     private val repository: CommandRepository
 
     private val searchQuery = MutableStateFlow("")
@@ -259,6 +286,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _launchUpdatePrompt = MutableStateFlow<OnlineUpdateResult.UpdateAvailable?>(null)
     val launchUpdatePrompt: StateFlow<OnlineUpdateResult.UpdateAvailable?> = _launchUpdatePrompt.asStateFlow()
 
+    private val _allChangelogEntries = MutableStateFlow<List<AppChangelogEntryDto>>(emptyList())
+    val allChangelogEntries: StateFlow<List<AppChangelogEntryDto>> = _allChangelogEntries.asStateFlow()
+
+    private val _whatsNewEntry = MutableStateFlow<AppChangelogEntryDto?>(null)
+    val whatsNewEntry: StateFlow<AppChangelogEntryDto?> = _whatsNewEntry.asStateFlow()
+
+    private val _fullBackupUiState = MutableStateFlow<FullBackupUiState>(FullBackupUiState.Idle)
+    val fullBackupUiState: StateFlow<FullBackupUiState> = _fullBackupUiState.asStateFlow()
+
+    private val preferences = AppPreferences(application)
     private val draftStorage = DraftStorage(application)
 
     private val _noteEditorState = MutableStateFlow<NoteEditorFormState?>(null)
@@ -288,27 +325,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var pingJob: Job? = null
     private var dnsJob: Job? = null
     private var tracerouteJob: Job? = null
+    private var portScanJob: Job? = null
     private var whoisJob: Job? = null
     private var blacklistJob: Job? = null
 
     init {
-        val db = AppDatabase.getInstance(application)
-        val prefs = AppPreferences(application)
         val snapshotStorage = CatalogSnapshotStorage(application)
         repository = CommandRepository(
-            dao = db.commandDao(),
-            preferences = prefs,
+            dao = dao,
+            preferences = preferences,
             snapshotStorage = snapshotStorage
         )
+
+        val loadedChangelog = ChangelogRepository.loadChangelogEntries(application)
+        _allChangelogEntries.value = loadedChangelog
 
         val initialDrafts = draftStorage.loadBundle()
         _noteDrafts.value = initialDrafts.noteDrafts
         _commandDrafts.value = initialDrafts.commandDrafts
 
         viewModelScope.launch {
+            checkAndShowWhatsNewIfUpdated(loadedChangelog)
             repository.ensureSeeded()
             _isSeeded.value = true
             runSilentLaunchUpdateCheck()
+        }
+    }
+
+    private suspend fun checkAndShowWhatsNewIfUpdated(entries: List<AppChangelogEntryDto>) {
+        val currentSettings = repository.settingsFlow.first()
+        val lastSeenCode = currentSettings.lastSeenAppVersionCode
+        val currentCode = BuildConfig.VERSION_CODE
+        if (ChangelogRepository.shouldShowWhatsNew(lastSeenCode, currentCode)) {
+            _whatsNewEntry.value = ChangelogRepository.resolveEntryForVersion(
+                entries = entries,
+                versionCode = currentCode,
+                versionName = BuildConfig.VERSION_NAME
+            )
         }
     }
 
@@ -785,6 +838,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _launchUpdatePrompt.value = null
     }
 
+    fun dismissWhatsNewDialog() {
+        _whatsNewEntry.value = null
+        viewModelScope.launch {
+            preferences.markAppVersionChangelogSeen(BuildConfig.VERSION_CODE)
+        }
+    }
+
     fun clearUpdateState() {
         _updateUiState.value = UpdateUiState.Idle
     }
@@ -1219,6 +1279,220 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearBlacklistResult() {
         _ipToolsState.update { it.copy(blacklistResult = null, blacklistError = null) }
+    }
+
+    // Quick TCP Port Scanner
+    fun updatePortScanHost(value: String) {
+        _ipToolsState.update { it.copy(portScanHost = value, portScanError = null) }
+    }
+
+    fun updatePortScanPorts(value: String) {
+        _ipToolsState.update { it.copy(portScanPortsInput = value, portScanError = null) }
+    }
+
+    fun updatePortScanTimeoutMs(timeoutMs: Int) {
+        _ipToolsState.update { it.copy(portScanTimeoutMs = timeoutMs.coerceIn(200, 5000)) }
+    }
+
+    fun applyCommonPortsPreset() {
+        _ipToolsState.update {
+            it.copy(
+                portScanPortsInput = IpToolsEngine.COMMON_IT_PORTS.joinToString(", "),
+                portScanError = null
+            )
+        }
+    }
+
+    fun startPortScan() {
+        val state = _ipToolsState.value
+        val host = state.portScanHost.trim()
+        if (!IpToolsEngine.isValidHostOrIp(host)) {
+            _ipToolsState.update {
+                it.copy(portScanError = "آدرس IP یا Hostname معتبر وارد کنید (مثلاً 192.168.1.1 یا server.local).")
+            }
+            return
+        }
+        val parsedPorts = IpToolsEngine.parsePortSpec(state.portScanPortsInput)
+        val ports = parsedPorts.getOrElse { err ->
+            _ipToolsState.update {
+                it.copy(portScanError = err.localizedMessage ?: "فرمت پورت‌های واردشده معتبر نیست.")
+            }
+            return
+        }
+
+        portScanJob?.cancel()
+        _ipToolsState.update {
+            it.copy(
+                portScanRunning = true,
+                portScanTotalRequested = ports.size,
+                portScanLiveEntries = emptyList(),
+                portScanResult = null,
+                portScanError = null,
+                portScanStoppedManually = false
+            )
+        }
+
+        portScanJob = viewModelScope.launch {
+            try {
+                val res = IpToolsEngine.scanTcpPorts(
+                    host = host,
+                    ports = ports,
+                    timeoutMs = state.portScanTimeoutMs,
+                    onPortScanned = { entry ->
+                        _ipToolsState.update { cur ->
+                            cur.copy(
+                                portScanLiveEntries = (cur.portScanLiveEntries + entry).sortedBy { it.port }
+                            )
+                        }
+                    }
+                )
+                res.onSuccess { scanResult ->
+                    _ipToolsState.update {
+                        it.copy(
+                            portScanRunning = false,
+                            portScanResult = scanResult,
+                            portScanStoppedManually = false
+                        )
+                    }
+                }.onFailure { err ->
+                    _ipToolsState.update {
+                        it.copy(
+                            portScanRunning = false,
+                            portScanError = err.localizedMessage ?: "اجرای اسکن پورت ناموفق بود."
+                        )
+                    }
+                }
+            } catch (_: CancellationException) {
+                _ipToolsState.update { cur ->
+                    val partialResult = if (cur.portScanLiveEntries.isNotEmpty()) {
+                        TcpPortScanResult(
+                            targetHost = host,
+                            resolvedIp = host,
+                            totalRequested = cur.portScanTotalRequested,
+                            entries = cur.portScanLiveEntries.sortedBy { it.port },
+                            wasCancelled = true
+                        )
+                    } else {
+                        null
+                    }
+                    cur.copy(
+                        portScanRunning = false,
+                        portScanResult = partialResult,
+                        portScanStoppedManually = true
+                    )
+                }
+            }
+        }
+    }
+
+    fun stopPortScan() {
+        portScanJob?.cancel()
+        portScanJob = null
+        _ipToolsState.update { cur ->
+            val partialResult = if (cur.portScanLiveEntries.isNotEmpty()) {
+                TcpPortScanResult(
+                    targetHost = cur.portScanHost.trim(),
+                    resolvedIp = cur.portScanHost.trim(),
+                    totalRequested = cur.portScanTotalRequested,
+                    entries = cur.portScanLiveEntries.sortedBy { it.port },
+                    wasCancelled = true
+                )
+            } else {
+                cur.portScanResult
+            }
+            cur.copy(
+                portScanRunning = false,
+                portScanResult = partialResult,
+                portScanStoppedManually = true
+            )
+        }
+    }
+
+    fun clearPortScanResult() {
+        _ipToolsState.update {
+            it.copy(
+                portScanTotalRequested = 0,
+                portScanLiveEntries = emptyList(),
+                portScanResult = null,
+                portScanError = null,
+                portScanStoppedManually = false
+            )
+        }
+    }
+    // endregion
+
+    // region Full Local Backup & Restore
+    fun exportFullBackupToUri(outputUri: Uri) {
+        viewModelScope.launch {
+            _fullBackupUiState.value = FullBackupUiState.Working("در حال جمع‌آوری تمام جداول و فایل‌های توپولوژی...")
+            val res = FullBackupManager.exportBackupToUri(
+                context = getApplication(),
+                dao = dao,
+                outputUri = outputUri
+            )
+            res.onSuccess { summary ->
+                val sizeKb = (summary.archiveBytesCount / 1024L).coerceAtLeast(1L)
+                _fullBackupUiState.value = FullBackupUiState.Success(
+                    "بکاپ کامل با موفقیت ذخیره شد (${summary.totalRecords} رکورد، ${summary.topologyFileCount} فایل نقشه، حدود $sizeKb کیلوبایت)."
+                )
+            }.onFailure { err ->
+                _fullBackupUiState.value = FullBackupUiState.Error(
+                    err.localizedMessage ?: "خطا در ایجاد فایل بکاپ کامل"
+                )
+            }
+        }
+    }
+
+    fun inspectBackupArchive(inputUri: Uri) {
+        viewModelScope.launch {
+            _fullBackupUiState.value = FullBackupUiState.Working("در حال بررسی و اعتبارسنجی فایل بکاپ...")
+            val res = FullBackupManager.inspectBackupUri(
+                context = getApplication(),
+                inputUri = inputUri
+            )
+            res.onSuccess { summary ->
+                _fullBackupUiState.value = FullBackupUiState.PreviewReady(summary)
+            }.onFailure { err ->
+                _fullBackupUiState.value = FullBackupUiState.Error(
+                    err.localizedMessage ?: "فایل بکاپ انتخاب‌شده نامعتبر یا آسیب‌دیده است."
+                )
+            }
+        }
+    }
+
+    fun confirmRestoreFullBackup() {
+        val current = _fullBackupUiState.value as? FullBackupUiState.PreviewReady ?: return
+        val sourceUri = current.summary.sourceUri
+        viewModelScope.launch {
+            _fullBackupUiState.value = FullBackupUiState.Working("در حال بازیابی دیتابیس و فایل‌های داخلی...")
+            val res = FullBackupManager.restoreBackupFromUri(
+                context = getApplication(),
+                dao = dao,
+                inputUri = sourceUri
+            )
+            res.onSuccess { summary ->
+                val missingSuffix = if (summary.missingTopologyFilesCount > 0) {
+                    " (${summary.missingTopologyFilesCount} فایل نقشه در آرشیو یافت نشد)"
+                } else ""
+                _fullBackupUiState.value = FullBackupUiState.Success(
+                    "بازیابی کامل با موفقیت انجام شد: ${summary.totalRecords} رکورد و ${summary.restoredTopologyFiles} فایل توپولوژی بازگردانی شدند.$missingSuffix"
+                )
+            }.onFailure { err ->
+                _fullBackupUiState.value = FullBackupUiState.Error(
+                    err.localizedMessage ?: "بازیابی بکاپ ناموفق بود؛ داده‌های قبلی دست‌نخورده باقی ماندند."
+                )
+            }
+        }
+    }
+
+    fun dismissBackupPreview() {
+        if (_fullBackupUiState.value is FullBackupUiState.PreviewReady) {
+            _fullBackupUiState.value = FullBackupUiState.Idle
+        }
+    }
+
+    fun clearFullBackupState() {
+        _fullBackupUiState.value = FullBackupUiState.Idle
     }
     // endregion
 
