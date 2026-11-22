@@ -56,11 +56,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.data.local.AttachmentStorage
 import com.example.data.local.PersianCalendarUtils
 import com.example.data.local.TopologyMapEntity
@@ -378,8 +380,13 @@ private fun TopologyMapCard(
                 contentAlignment = Alignment.Center
             ) {
                 if (!isPdf && fileExists) {
+                    val context = LocalContext.current
                     AsyncImage(
-                        model = File(map.filePath),
+                        model = ImageRequest.Builder(context)
+                            .data(File(map.filePath))
+                            .size(256)
+                            .crossfade(true)
+                            .build(),
                         contentDescription = map.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()

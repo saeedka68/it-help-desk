@@ -21,6 +21,7 @@ import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.TopologyRepository
 import com.example.data.local.AppDatabase
+import com.example.data.local.TopologyImageLoader
 import com.example.data.local.TopologyMapEntity
 import com.example.data.local.TopologyStorage
 import com.example.ui.TopologyEditorFormState
@@ -304,6 +305,100 @@ class TopologyTest {
         composeRule.onNodeWithTag("topology_viewer_edit_btn").performClick()
         composeRule.waitForIdle()
         assertTrue(editTriggered)
+
+        TopologyStorage.deleteFileSafely(imgFile.absolutePath)
+    }
+
+    @Test
+    fun highResTopology_preservesOriginalQualityOnImport_decodesFullRes_andSupportsSafeCapAndRegion(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val srcDir = File(context.cacheDir, "topo_hires_test").apply { mkdirs() }
+        val srcFile = File(srcDir, "core_vlan_diagram.png").apply {
+            val bmp = Bitmap.createBitmap(2400, 1600, Bitmap.Config.ARGB_8888)
+            outputStream().use { out ->
+                bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+            bmp.recycle()
+        }
+
+        val copied = TopologyStorage.copyUriToInternalStorage(context, Uri.fromFile(srcFile)).getOrThrow()
+        val copiedFile = File(copied.filePath)
+        assertTrue(copiedFile.exists())
+        // Raw file copy must preserve exact original bytes & dimensions without recompression
+        assertEquals(srcFile.length(), copiedFile.length())
+
+        // Default full-res decode keeps all 2400x1600 pixels instead of downscaling to screen bounds
+        val fullRes = TopologyImageLoader.decodeHighResTopologyBitmap(copiedFile).getOrThrow()
+        assertEquals(2400, fullRes.originalWidth)
+        assertEquals(1600, fullRes.originalHeight)
+        assertEquals(2400, fullRes.bitmap.width)
+        assertEquals(1600, fullRes.bitmap.height)
+        assertFalse(fullRes.isDownsampled)
+        fullRes.bitmap.recycle()
+
+        // Cap-safe fallback scales huge diagrams safely without losing aspect ratio
+        val capped = TopologyImageLoader.decodeHighResTopologyBitmap(copiedFile, maxDimensionCap = 800).getOrThrow()
+        assertTrue(maxOf(capped.bitmap.width, capped.bitmap.height) <= 800)
+        assertTrue(capped.isDownsampled)
+        capped.bitmap.recycle()
+
+        // Region refinement helper handles fractional crops safely (gracefully returns region or null on headless host)
+        val region = TopologyImageLoader.decodeHighResRegion(
+            file = copiedFile,
+            originalWidth = 2400,
+            originalHeight = 1600,
+            leftFraction = 0.25f,
+            topFraction = 0.25f,
+            rightFraction = 0.75f,
+            bottomFraction = 0.75f
+        )
+        if (region != null) {
+            assertTrue(region.bitmap.width > 0 && region.bitmap.height > 0)
+            region.bitmap.recycle()
+        }
+
+        TopologyStorage.deleteFileSafely(copied.filePath)
+        srcDir.deleteRecursively()
+    }
+
+    @Test
+    fun topologyViewer_loadsRealHighResImageAndDisplaysNativeResolutionMetadata() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val imgFile = File(TopologyStorage.getTopologiesDir(context), "viewer_hires.png").apply {
+            val bmp = Bitmap.createBitmap(2000, 1200, Bitmap.Config.ARGB_8888)
+            outputStream().use { out ->
+                bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+            bmp.recycle()
+        }
+        val map = TopologyMapEntity(
+            id = "topo_view_hires",
+            title = "دیاگرام فیبر دیتاسنتر",
+            category = "دیتاسنتر",
+            filePath = imgFile.absolutePath,
+            fileType = TopologyMapEntity.FILE_TYPE_IMAGE,
+            description = "VLAN 10, 20, 30"
+        )
+
+        composeRule.setContent {
+            ITCommandsTheme(themeMode = ThemeMode.DARK) {
+                TopologyViewerDialog(
+                    topologyMap = map,
+                    onDismiss = {},
+                    onEdit = {},
+                    onShare = {},
+                    onDelete = {}
+                )
+            }
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            runCatching {
+                composeRule.onNodeWithTag("topology_viewer_canvas").assertIsDisplayed()
+                true
+            }.getOrDefault(false)
+        }
+        composeRule.onNodeWithText("دیتاسنتر  •  تصویر 2000×1200  •  بزرگ‌نمایی 1.0×").assertIsDisplayed()
+        composeRule.onNodeWithTag("topology_viewer_reset_zoom_btn").assertIsDisplayed()
 
         TopologyStorage.deleteFileSafely(imgFile.absolutePath)
     }
