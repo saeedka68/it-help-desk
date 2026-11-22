@@ -14,6 +14,18 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
+internal data class ExifOrientationTransform(
+    val rotationDegrees: Int,
+    val flipHorizontal: Boolean,
+    val flipVertical: Boolean
+) {
+    val isIdentity: Boolean
+        get() = rotationDegrees == 0 && !flipHorizontal && !flipVertical
+
+    val swapsDimensions: Boolean
+        get() = rotationDegrees == 90 || rotationDegrees == 270
+}
+
 data class DecodedTopologyBitmap(
     val bitmap: Bitmap,
     val originalWidth: Int,
@@ -35,22 +47,10 @@ data class DecodedTopologyRegion(
 
 object TopologyImageLoader {
 
-    // Safe across virtually all Android GPU texture limits (typically 4096px+)
-    // while retaining razor-sharp detail for network topology diagrams.
+    // Safe across Android GPU hardware texture limits (typically >= 4096px)
+    // while region decoding delivers full Size.ORIGINAL native sharpness for larger diagrams.
     const val DEFAULT_MAX_TEXTURE_DIM = 4096
-    private const val MAX_REGION_OUTPUT_DIM = 2048
-
-    private data class ExifOrientationTransform(
-        val rotationDegrees: Int,
-        val flipHorizontal: Boolean,
-        val flipVertical: Boolean
-    ) {
-        val isIdentity: Boolean
-            get() = rotationDegrees == 0 && !flipHorizontal && !flipVertical
-
-        val swapsDimensions: Boolean
-            get() = rotationDegrees == 90 || rotationDegrees == 270
-    }
+    private const val MAX_REGION_OUTPUT_DIM = 3072
 
     suspend fun decodeHighResTopologyBitmap(
         file: File,
@@ -97,6 +97,7 @@ object TopologyImageLoader {
                     )
                     val decodeOpts = BitmapFactory.Options().apply {
                         inSampleSize = sampleSize
+                        inScaled = false
                         inPreferredConfig = if (attemptIndex >= 3) {
                             Bitmap.Config.RGB_565
                         } else {
@@ -123,7 +124,7 @@ object TopologyImageLoader {
                 originalWidth = orientedOrigW,
                 originalHeight = orientedOrigH,
                 rotationDegrees = exifTransform.rotationDegrees,
-                supportsRegionRefinement = exifTransform.isIdentity
+                supportsRegionRefinement = !exifTransform.flipHorizontal && !exifTransform.flipVertical
             )
         }
     }
@@ -136,6 +137,7 @@ object TopologyImageLoader {
         topFraction: Float,
         rightFraction: Float,
         bottomFraction: Float,
+        rotationDegrees: Int = 0,
         maxRegionDim: Int = MAX_REGION_OUTPUT_DIM
     ): DecodedTopologyRegion? = withContext(Dispatchers.IO) {
         if (!file.exists() || originalWidth <= 0 || originalHeight <= 0) return@withContext null
@@ -146,10 +148,21 @@ object TopologyImageLoader {
         val bFrac = bottomFraction.coerceIn(tFrac, 1f)
         if (rFrac - lFrac < 0.002f || bFrac - tFrac < 0.002f) return@withContext null
 
-        val pixelLeft = floor(lFrac * originalWidth).toInt().coerceIn(0, originalWidth - 1)
-        val pixelTop = floor(tFrac * originalHeight).toInt().coerceIn(0, originalHeight - 1)
-        val pixelRight = ceil(rFrac * originalWidth).toInt().coerceIn(pixelLeft + 1, originalWidth)
-        val pixelBottom = ceil(bFrac * originalHeight).toInt().coerceIn(pixelTop + 1, originalHeight)
+        val rawW = if (rotationDegrees == 90 || rotationDegrees == 270) originalHeight else originalWidth
+        val rawH = if (rotationDegrees == 90 || rotationDegrees == 270) originalWidth else originalHeight
+
+        val (rawL, rawT, rawR, rawB) = mapOrientedRectToRawFractions(
+            left = lFrac,
+            top = tFrac,
+            right = rFrac,
+            bottom = bFrac,
+            rotationDegrees = rotationDegrees
+        )
+
+        val pixelLeft = floor(rawL * rawW).toInt().coerceIn(0, rawW - 1)
+        val pixelTop = floor(rawT * rawH).toInt().coerceIn(0, rawH - 1)
+        val pixelRight = ceil(rawR * rawW).toInt().coerceIn(pixelLeft + 1, rawW)
+        val pixelBottom = ceil(rawB * rawH).toInt().coerceIn(pixelTop + 1, rawH)
 
         val rect = Rect(pixelLeft, pixelTop, pixelRight, pixelBottom)
         val regionW = rect.width()
@@ -162,16 +175,32 @@ object TopologyImageLoader {
             val sampleSize = computeRegionSampleSize(regionW, regionH, maxRegionDim)
             val opts = BitmapFactory.Options().apply {
                 inSampleSize = sampleSize
+                inScaled = false
                 inPreferredConfig = Bitmap.Config.ARGB_8888
             }
             val rawTile = decoder.decodeRegion(rect, opts) ?: return@withContext null
-            val boundedTile = downscaleToMaxDimIfNeeded(rawTile, maxRegionDim)
+            val orientedTile = if (rotationDegrees != 0) {
+                applyExifTransformIfNeeded(
+                    rawTile,
+                    ExifOrientationTransform(rotationDegrees, flipHorizontal = false, flipVertical = false)
+                )
+            } else {
+                rawTile
+            }
+            val boundedTile = downscaleToMaxDimIfNeeded(orientedTile, maxRegionDim)
+            val (outL, outT, outR, outB) = mapRawRectToOrientedFractions(
+                left = pixelLeft.toFloat() / rawW.toFloat(),
+                top = pixelTop.toFloat() / rawH.toFloat(),
+                right = pixelRight.toFloat() / rawW.toFloat(),
+                bottom = pixelBottom.toFloat() / rawH.toFloat(),
+                rotationDegrees = rotationDegrees
+            )
             DecodedTopologyRegion(
                 bitmap = boundedTile,
-                leftFraction = pixelLeft.toFloat() / originalWidth.toFloat(),
-                topFraction = pixelTop.toFloat() / originalHeight.toFloat(),
-                rightFraction = pixelRight.toFloat() / originalWidth.toFloat(),
-                bottomFraction = pixelBottom.toFloat() / originalHeight.toFloat()
+                leftFraction = outL,
+                topFraction = outT,
+                rightFraction = outR,
+                bottomFraction = outB
             )
         } catch (_: OutOfMemoryError) {
             System.gc()
@@ -180,6 +209,36 @@ object TopologyImageLoader {
             null
         } finally {
             runCatching { decoder?.recycle() }
+        }
+    }
+
+    internal fun mapOrientedRectToRawFractions(
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+        rotationDegrees: Int
+    ): FloatArray {
+        return when (((rotationDegrees % 360) + 360) % 360) {
+            90 -> floatArrayOf(top, 1f - right, bottom, 1f - left)
+            180 -> floatArrayOf(1f - right, 1f - bottom, 1f - left, 1f - top)
+            270 -> floatArrayOf(1f - bottom, left, 1f - top, right)
+            else -> floatArrayOf(left, top, right, bottom)
+        }
+    }
+
+    internal fun mapRawRectToOrientedFractions(
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+        rotationDegrees: Int
+    ): FloatArray {
+        return when (((rotationDegrees % 360) + 360) % 360) {
+            90 -> floatArrayOf(1f - bottom, left, 1f - top, right)
+            180 -> floatArrayOf(1f - right, 1f - bottom, 1f - left, 1f - top)
+            270 -> floatArrayOf(top, 1f - right, bottom, 1f - left)
+            else -> floatArrayOf(left, top, right, bottom)
         }
     }
 
@@ -193,8 +252,6 @@ object TopologyImageLoader {
         if (maxSide <= maxCap && !forceExtraSubsampling) return 1
 
         var sample = 1
-        // Keep decoded dimension >= maxCap when possible so we downscale smoothly to exact maxCap
-        // instead of dropping straight to ~50% resolution (e.g., 5000px stays sample=1 -> 4096px).
         while ((maxSide / (sample * 2)) >= maxCap) {
             sample *= 2
         }

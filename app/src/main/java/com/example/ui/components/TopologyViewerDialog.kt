@@ -2,17 +2,12 @@ package com.example.ui.components
 
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
+import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -35,17 +30,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.CenterFocusStrong
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -54,9 +51,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -65,13 +64,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -79,7 +79,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.local.DecodedTopologyBitmap
@@ -87,28 +89,44 @@ import com.example.data.local.DecodedTopologyRegion
 import com.example.data.local.TopologyImageLoader
 import com.example.data.local.TopologyMapEntity
 import com.example.ui.theme.LocalCloudTokens
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 internal const val TOPOLOGY_MIN_ZOOM = 1f
-internal const val TOPOLOGY_MAX_ZOOM = 10f
-private const val REGION_REFINE_ZOOM_THRESHOLD = 1.6f
+internal const val TOPOLOGY_MAX_ZOOM = 15f
+private const val TOPOLOGY_MAX_DYNAMIC_ZOOM = 30f
+private const val REGION_REFINE_ZOOM_THRESHOLD = 1.25f
 
 internal fun nextDoubleTapZoomScale(currentScale: Float): Float {
     return when {
-        currentScale < 2.2f -> 3f
-        currentScale < 4.8f -> 6f
+        currentScale < 2.8f -> 4f
+        currentScale < 7.5f -> 10f
         else -> TOPOLOGY_MIN_ZOOM
     }
+}
+
+internal fun computeEffectiveMaxZoom(
+    originalWidth: Int,
+    originalHeight: Int,
+    fittedWidth: Float,
+    fittedHeight: Float
+): Float {
+    if (originalWidth <= 0 || originalHeight <= 0 || fittedWidth <= 0f || fittedHeight <= 0f) {
+        return TOPOLOGY_MAX_ZOOM
+    }
+    val ratioW = originalWidth.toFloat() / fittedWidth
+    val ratioH = originalHeight.toFloat() / fittedHeight
+    val nativeScaleNeededForOneToOne = maxOf(ratioW, ratioH)
+    return maxOf(TOPOLOGY_MAX_ZOOM, (nativeScaleNeededForOneToOne * 3.5f).coerceAtMost(TOPOLOGY_MAX_DYNAMIC_ZOOM))
 }
 
 internal fun computeFocalOffset(
@@ -125,6 +143,41 @@ internal fun computeFocalOffset(
     val center = Offset(viewportSize.width / 2f, viewportSize.height / 2f)
     val pivot = focalPoint - center
     return (currentOffset - pivot) * zoomFactor + pivot + pan
+}
+
+internal fun clampPanOffset(
+    candidate: Offset,
+    targetScale: Float,
+    fittedWidth: Float,
+    fittedHeight: Float,
+    viewportWidth: Float,
+    viewportHeight: Float,
+    topBarHeightPx: Float,
+    bottomBarHeightPx: Float
+): Offset {
+    if (targetScale <= TOPOLOGY_MIN_ZOOM + 0.005f || viewportWidth <= 0f || viewportHeight <= 0f) {
+        return Offset.Zero
+    }
+    val scaledW = fittedWidth * targetScale
+    val scaledH = fittedHeight * targetScale
+
+    val maxX = ((scaledW - viewportWidth) / 2f).coerceAtLeast(0f)
+    val clampedX = candidate.x.coerceIn(-maxX, maxX)
+
+    val clearHeight = (viewportHeight - topBarHeightPx - bottomBarHeightPx).coerceAtLeast(1f)
+    val clampedY = if (scaledH > clearHeight) {
+        val minY = minOf(0f, viewportHeight / 2f - bottomBarHeightPx - scaledH / 2f)
+        val maxY = maxOf(0f, topBarHeightPx + scaledH / 2f - viewportHeight / 2f)
+        candidate.y.coerceIn(minY, maxY)
+    } else {
+        0f
+    }
+
+    return Offset(x = clampedX, y = clampedY)
+}
+
+internal fun formatZoomPercentage(scale: Float): String {
+    return "${(scale * 100f).roundToInt()}%"
 }
 
 private class PdfDocumentHolder(
@@ -150,17 +203,15 @@ fun TopologyViewerDialog(
 ) {
     val cloudTokens = LocalCloudTokens.current
     val isPdf = topologyMap.fileType.equals(TopologyMapEntity.FILE_TYPE_PDF, ignoreCase = true)
-    val density = LocalDensity.current
-    val verticalOverlayAllowancePx = remember(density) { with(density) { 150.dp.toPx() } }
     val coroutineScope = rememberCoroutineScope()
 
-    val scaleAnim = remember(topologyMap.id) { Animatable(TOPOLOGY_MIN_ZOOM) }
-    val offsetAnim = remember(topologyMap.id) { Animatable(Offset.Zero, Offset.VectorConverter) }
-    val scale = scaleAnim.value
-    val offset = offsetAnim.value
+    var scale by remember(topologyMap.id) { mutableFloatStateOf(TOPOLOGY_MIN_ZOOM) }
+    var offset by remember(topologyMap.id) { mutableStateOf(Offset.Zero) }
     var zoomAnimationJob by remember(topologyMap.id) { mutableStateOf<Job?>(null) }
 
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+    var topBarHeightPx by remember { mutableFloatStateOf(0f) }
+    var bottomBarHeightPx by remember { mutableFloatStateOf(0f) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
     // High-resolution image state
@@ -178,6 +229,9 @@ fun TopologyViewerDialog(
     var currentPageIndex by remember(topologyMap.id) { mutableIntStateOf(0) }
     var pageCount by remember(topologyMap.id) { mutableIntStateOf(0) }
     var renderedPdfBitmap by remember(topologyMap.id) { mutableStateOf<Bitmap?>(null) }
+    var pdfRegion by remember(topologyMap.id, currentPageIndex) {
+        mutableStateOf<DecodedTopologyRegion?>(null)
+    }
     var isPdfLoading by remember(topologyMap.id) { mutableStateOf(isPdf) }
     var viewerError by remember(topologyMap.id) { mutableStateOf<String?>(null) }
     var pdfHolder by remember(topologyMap.id, topologyMap.filePath) { mutableStateOf<PdfDocumentHolder?>(null) }
@@ -202,42 +256,70 @@ fun TopologyViewerDialog(
         return (activeContentWidth * fitScale) to (activeContentHeight * fitScale)
     }
 
-    fun clampOffset(candidate: Offset, targetScale: Float): Offset {
-        if (targetScale <= 1.01f || viewportSize.width == 0 || viewportSize.height == 0) {
-            return Offset.Zero
-        }
+    val maxAllowedZoom = remember(decodedImage, activeContentWidth, activeContentHeight, viewportSize) {
         val (fittedW, fittedH) = computeFittedSize()
-        val scaledW = fittedW * targetScale
-        val scaledH = fittedH * targetScale
-        val maxX = ((scaledW - viewportSize.width.toFloat()) / 2f).coerceAtLeast(0f)
-        val effectiveVisibleH = (viewportSize.height.toFloat() - verticalOverlayAllowancePx).coerceAtLeast(1f)
-        val maxY = ((scaledH - effectiveVisibleH) / 2f).coerceAtLeast(0f)
-        return Offset(
-            x = candidate.x.coerceIn(-maxX, maxX),
-            y = candidate.y.coerceIn(-maxY, maxY)
+        val origW = if (isPdf) activeContentWidth else (decodedImage?.originalWidth ?: activeContentWidth)
+        val origH = if (isPdf) activeContentHeight else (decodedImage?.originalHeight ?: activeContentHeight)
+        computeEffectiveMaxZoom(origW, origH, fittedW, fittedH)
+    }
+
+    fun clampOffsetForViewport(candidate: Offset, targetScale: Float): Offset {
+        val (fittedW, fittedH) = computeFittedSize()
+        return clampPanOffset(
+            candidate = candidate,
+            targetScale = targetScale,
+            fittedWidth = fittedW,
+            fittedHeight = fittedH,
+            viewportWidth = viewportSize.width.toFloat(),
+            viewportHeight = viewportSize.height.toFloat(),
+            topBarHeightPx = topBarHeightPx,
+            bottomBarHeightPx = bottomBarHeightPx
         )
     }
 
-    fun snapZoomImmediate(targetScale: Float, targetOffset: Offset) {
+    fun setZoomImmediate(targetScale: Float, targetOffset: Offset) {
         zoomAnimationJob?.cancel()
         zoomAnimationJob = null
-        coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            scaleAnim.snapTo(targetScale)
-            offsetAnim.snapTo(targetOffset)
-        }
+        val clampedScale = targetScale.coerceIn(TOPOLOGY_MIN_ZOOM, maxAllowedZoom)
+        scale = clampedScale
+        offset = clampOffsetForViewport(targetOffset, clampedScale)
     }
 
     fun animateZoomTo(targetScale: Float, targetOffset: Offset) {
         zoomAnimationJob?.cancel()
-        val clampedScale = targetScale.coerceIn(TOPOLOGY_MIN_ZOOM, TOPOLOGY_MAX_ZOOM)
-        val clampedOffset = clampOffset(targetOffset, clampedScale)
-        val animSpecFloat = tween<Float>(durationMillis = 250, easing = FastOutSlowInEasing)
-        val animSpecOffset = tween<Offset>(durationMillis = 250, easing = FastOutSlowInEasing)
+        val startScale = scale
+        val startOffset = offset
+        val endScale = targetScale.coerceIn(TOPOLOGY_MIN_ZOOM, maxAllowedZoom)
+        val endOffset = clampOffsetForViewport(targetOffset, endScale)
+
         zoomAnimationJob = coroutineScope.launch {
-            coroutineScope {
-                launch { scaleAnim.animateTo(clampedScale, animSpecFloat) }
-                launch { offsetAnim.animateTo(clampedOffset, animSpecOffset) }
+            animate(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing)
+            ) { progress, _ ->
+                scale = lerp(startScale, endScale, progress)
+                offset = lerp(startOffset, endOffset, progress)
             }
+            scale = endScale
+            offset = endOffset
+        }
+    }
+
+    fun stepZoomBy(multiplier: Float) {
+        val targetScale = (scale * multiplier).coerceIn(TOPOLOGY_MIN_ZOOM, maxAllowedZoom)
+        if (targetScale <= TOPOLOGY_MIN_ZOOM + 0.02f) {
+            animateZoomTo(TOPOLOGY_MIN_ZOOM, Offset.Zero)
+        } else {
+            val center = Offset(viewportSize.width / 2f, viewportSize.height / 2f)
+            val targetOffset = computeFocalOffset(
+                currentOffset = offset,
+                currentScale = scale,
+                targetScale = targetScale,
+                focalPoint = center,
+                viewportSize = viewportSize
+            )
+            animateZoomTo(targetScale, targetOffset)
         }
     }
 
@@ -245,7 +327,7 @@ fun TopologyViewerDialog(
         if (animated) {
             animateZoomTo(TOPOLOGY_MIN_ZOOM, Offset.Zero)
         } else {
-            snapZoomImmediate(TOPOLOGY_MIN_ZOOM, Offset.Zero)
+            setZoomImmediate(TOPOLOGY_MIN_ZOOM, Offset.Zero)
         }
     }
 
@@ -260,6 +342,7 @@ fun TopologyViewerDialog(
             pdfHolder?.close()
             pdfHolder = null
             renderedPdfBitmap = null
+            pdfRegion = null
             decodedImage = null
             detailRegion = null
         }
@@ -321,7 +404,7 @@ fun TopologyViewerDialog(
         }
     }
 
-    // Progressive native-resolution region refinement for ultra-large (>4096px) topology images on deep zoom (up to 10x)
+    // Progressive native-resolution BitmapRegionDecoder refinement for large raster images
     LaunchedEffect(decodedImage, scale, offset, viewportSize) {
         val img = decodedImage
         if (isPdf || img == null || !img.isDownsampled || !img.supportsRegionRefinement ||
@@ -331,7 +414,7 @@ fun TopologyViewerDialog(
             return@LaunchedEffect
         }
 
-        delay(120L)
+        delay(60L)
         val viewW = viewportSize.width.toFloat()
         val viewH = viewportSize.height.toFloat()
         val (fittedW, fittedH) = computeFittedSize()
@@ -353,7 +436,8 @@ fun TopologyViewerDialog(
             leftFraction = (rawLeft - padU).coerceIn(0f, 1f),
             topFraction = (rawTop - padV).coerceIn(0f, 1f),
             rightFraction = (rawRight + padU).coerceIn(0f, 1f),
-            bottomFraction = (rawBottom + padV).coerceIn(0f, 1f)
+            bottomFraction = (rawBottom + padV).coerceIn(0f, 1f),
+            rotationDegrees = img.rotationDegrees
         )
         if (region != null) {
             detailRegion = region
@@ -365,6 +449,7 @@ fun TopologyViewerDialog(
         val holder = pdfHolder ?: return@LaunchedEffect
         isPdfLoading = true
         viewerError = null
+        pdfRegion = null
         val renderResult = withContext(Dispatchers.IO) {
             holder.mutex.withLock {
                 runCatching {
@@ -420,12 +505,82 @@ fun TopologyViewerDialog(
         isPdfLoading = false
     }
 
+    // Dynamic vector PDF region re-render when zoomed in past 1.8x so labels stay crisp up to 15x+
+    LaunchedEffect(pdfHolder, currentPageIndex, renderedPdfBitmap, scale, offset, viewportSize) {
+        val holder = pdfHolder
+        if (!isPdf || holder == null || renderedPdfBitmap == null ||
+            scale < 1.8f || viewportSize.width <= 0 || viewportSize.height <= 0
+        ) {
+            if (pdfRegion != null) pdfRegion = null
+            return@LaunchedEffect
+        }
+
+        delay(70L)
+        val viewW = viewportSize.width.toFloat()
+        val viewH = viewportSize.height.toFloat()
+        val (fittedW, fittedH) = computeFittedSize()
+        if (fittedW <= 0f || fittedH <= 0f) return@LaunchedEffect
+
+        val scaledW = fittedW * scale
+        val scaledH = fittedH * scale
+        val rawLeft = ((0f - viewW / 2f - offset.x) / scaledW + 0.5f).coerceIn(0f, 1f)
+        val rawRight = ((viewW - viewW / 2f - offset.x) / scaledW + 0.5f).coerceIn(0f, 1f)
+        val rawTop = ((0f - viewH / 2f - offset.y) / scaledH + 0.5f).coerceIn(0f, 1f)
+        val rawBottom = ((viewH - viewH / 2f - offset.y) / scaledH + 0.5f).coerceIn(0f, 1f)
+
+        val padU = (rawRight - rawLeft) * 0.08f
+        val padV = (rawBottom - rawTop) * 0.08f
+        val lFrac = (rawLeft - padU).coerceIn(0f, 1f)
+        val tFrac = (rawTop - padV).coerceIn(0f, 1f)
+        val rFrac = (rawRight + padU).coerceIn(lFrac, 1f)
+        val bFrac = (rawBottom + padV).coerceIn(tFrac, 1f)
+        if (rFrac - lFrac < 0.005f || bFrac - tFrac < 0.005f) return@LaunchedEffect
+
+        val tile = withContext(Dispatchers.IO) {
+            holder.mutex.withLock {
+                runCatching {
+                    val safeIndex = currentPageIndex.coerceIn(0, (holder.pageCount - 1).coerceAtLeast(0))
+                    val page = holder.renderer.openPage(safeIndex)
+                    try {
+                        val pageW = page.width.coerceAtLeast(1).toFloat()
+                        val pageH = page.height.coerceAtLeast(1).toFloat()
+                        val regionPdfW = ((rFrac - lFrac) * pageW).coerceAtLeast(1f)
+                        val regionPdfH = ((bFrac - tFrac) * pageH).coerceAtLeast(1f)
+                        val desiredW = ((rFrac - lFrac) * scaledW * 1.5f).roundToInt().coerceIn(64, 2400)
+                        val desiredH = ((bFrac - tFrac) * scaledH * 1.5f).roundToInt().coerceIn(64, 2400)
+
+                        val bmp = Bitmap.createBitmap(desiredW, desiredH, Bitmap.Config.ARGB_8888)
+                        bmp.eraseColor(AndroidColor.WHITE)
+                        val matrix = Matrix().apply {
+                            setTranslate(-lFrac * pageW, -tFrac * pageH)
+                            postScale(desiredW.toFloat() / regionPdfW, desiredH.toFloat() / regionPdfH)
+                        }
+                        page.render(bmp, null, matrix, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        DecodedTopologyRegion(
+                            bitmap = bmp,
+                            leftFraction = lFrac,
+                            topFraction = tFrac,
+                            rightFraction = rFrac,
+                            bottomFraction = bFrac
+                        )
+                    } finally {
+                        page.close()
+                    }
+                }.getOrNull()
+            }
+        }
+        if (tile != null) {
+            pdfRegion = tile
+        }
+    }
+
     val baseImageBitmap: ImageBitmap? = remember(isPdf, decodedImage, renderedPdfBitmap) {
         val rawBmp = if (isPdf) renderedPdfBitmap else decodedImage?.bitmap
         rawBmp?.asImageBitmap()
     }
-    val regionImageBitmap: ImageBitmap? = remember(detailRegion) {
-        detailRegion?.bitmap?.asImageBitmap()
+    val activeDetailRegion = if (isPdf) pdfRegion else detailRegion
+    val regionImageBitmap: ImageBitmap? = remember(activeDetailRegion) {
+        activeDetailRegion?.bitmap?.asImageBitmap()
     }
 
     if (showDeleteConfirm) {
@@ -460,47 +615,51 @@ fun TopologyViewerDialog(
             decorFitsSystemWindows = false
         )
     ) {
+        val overlayBg = cloudTokens.cloudSurface.copy(alpha = 0.94f)
+        val overlayBorder = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+        val overlayContent = MaterialTheme.colorScheme.onSurface
+        val overlayMuted = MaterialTheme.colorScheme.onSurfaceVariant
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF060B14))
+                .background(if (cloudTokens.isDark) Color(0xFF060B14) else Color(0xFF0F172A))
                 .onSizeChanged { viewportSize = it }
         ) {
-            // 1. High-Resolution Focal-Point Zoomable (1x..10x) & Pannable Viewport
+            // 1. High-Resolution Focal-Point Zoomable (1x..15x+) & Edge-to-Edge Pannable Viewport
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(topologyMap.id, currentPageIndex) {
+                    .pointerInput(topologyMap.id, currentPageIndex, maxAllowedZoom) {
                         detectTransformGestures { centroid, pan, zoom, _ ->
-                            val currentScale = scaleAnim.value
-                            val currentOffset = offsetAnim.value
-                            val newScale = (currentScale * zoom).coerceIn(TOPOLOGY_MIN_ZOOM, TOPOLOGY_MAX_ZOOM)
+                            val oldScale = scale
+                            val newScale = (oldScale * zoom).coerceIn(TOPOLOGY_MIN_ZOOM, maxAllowedZoom)
                             if (newScale <= TOPOLOGY_MIN_ZOOM + 0.005f) {
-                                snapZoomImmediate(TOPOLOGY_MIN_ZOOM, Offset.Zero)
+                                setZoomImmediate(TOPOLOGY_MIN_ZOOM, Offset.Zero)
                             } else {
                                 val focalOffset = computeFocalOffset(
-                                    currentOffset = currentOffset,
-                                    currentScale = currentScale,
+                                    currentOffset = offset,
+                                    currentScale = oldScale,
                                     targetScale = newScale,
                                     focalPoint = centroid,
                                     viewportSize = viewportSize,
                                     pan = pan
                                 )
-                                snapZoomImmediate(newScale, clampOffset(focalOffset, newScale))
+                                setZoomImmediate(newScale, focalOffset)
                             }
                         }
                     }
-                    .pointerInput(topologyMap.id) {
+                    .pointerInput(topologyMap.id, maxAllowedZoom) {
                         detectTapGestures(
                             onDoubleTap = { tapOffset ->
-                                val currentScale = scaleAnim.value
-                                val nextScale = nextDoubleTapZoomScale(currentScale)
+                                val oldScale = scale
+                                val nextScale = nextDoubleTapZoomScale(oldScale).coerceAtMost(maxAllowedZoom)
                                 if (nextScale <= TOPOLOGY_MIN_ZOOM + 0.005f) {
                                     animateZoomTo(TOPOLOGY_MIN_ZOOM, Offset.Zero)
                                 } else {
                                     val targetOffset = computeFocalOffset(
-                                        currentOffset = offsetAnim.value,
-                                        currentScale = currentScale,
+                                        currentOffset = offset,
+                                        currentScale = oldScale,
                                         targetScale = nextScale,
                                         focalPoint = tapOffset,
                                         viewportSize = viewportSize
@@ -558,18 +717,16 @@ fun TopologyViewerDialog(
                                 filterQuality = FilterQuality.High
                             )
 
-                            val activeRegion = detailRegion
-                            val activeRegionBmp = regionImageBitmap
-                            if (!isPdf && activeRegion != null && activeRegionBmp != null &&
-                                scale >= REGION_REFINE_ZOOM_THRESHOLD
-                            ) {
-                                val tileLeft = dstLeft + activeRegion.leftFraction * dstW
-                                val tileTop = dstTop + activeRegion.topFraction * dstH
-                                val tileW = (activeRegion.rightFraction - activeRegion.leftFraction) * dstW
-                                val tileH = (activeRegion.bottomFraction - activeRegion.topFraction) * dstH
+                            val region = activeDetailRegion
+                            val regionBmp = regionImageBitmap
+                            if (region != null && regionBmp != null && scale >= REGION_REFINE_ZOOM_THRESHOLD) {
+                                val tileLeft = dstLeft + region.leftFraction * dstW
+                                val tileTop = dstTop + region.topFraction * dstH
+                                val tileW = (region.rightFraction - region.leftFraction) * dstW
+                                val tileH = (region.bottomFraction - region.topFraction) * dstH
                                 if (tileW >= 2f && tileH >= 2f) {
                                     drawImage(
-                                        image = activeRegionBmp,
+                                        image = regionBmp,
                                         dstOffset = IntOffset(tileLeft.roundToInt(), tileTop.roundToInt()),
                                         dstSize = IntSize(tileW.roundToInt().coerceAtLeast(1), tileH.roundToInt().coerceAtLeast(1)),
                                         filterQuality = FilterQuality.High
@@ -588,12 +745,14 @@ fun TopologyViewerDialog(
                 }
             }
 
-            // 2. Top Overlay Header Bar (Title + Edit / Share / Delete / Close)
+            // 2. Top Overlay Header Bar (Title + Metadata + Actions)
             Surface(
-                color = Color(0xCC0A1322),
+                color = overlayBg,
+                border = BorderStroke(0.75.dp, overlayBorder),
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.TopCenter)
+                    .onSizeChanged { topBarHeightPx = it.height.toFloat() }
             ) {
                 Row(
                     modifier = Modifier
@@ -611,7 +770,7 @@ fun TopologyViewerDialog(
                     ) {
                         Text(
                             text = topologyMap.title,
-                            color = Color.White,
+                            color = overlayContent,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -625,11 +784,11 @@ fun TopologyViewerDialog(
                             } else {
                                 add(if (isPdf) "PDF" else "تصویر")
                             }
-                            add("بزرگ‌نمایی ${formatZoomLabel(scale)}")
+                            add("بزرگ‌نمایی ${formatZoomPercentage(scale)}")
                         }.joinToString("  •  ")
                         Text(
                             text = meta,
-                            color = Color.White.copy(alpha = 0.78f),
+                            color = overlayMuted,
                             style = MaterialTheme.typography.labelSmall,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -646,7 +805,7 @@ fun TopologyViewerDialog(
                             Icon(
                                 imageVector = Icons.Rounded.Edit,
                                 contentDescription = "ویرایش مشخصات نقشه",
-                                tint = Color.White
+                                tint = overlayContent
                             )
                         }
                         IconButton(
@@ -658,7 +817,7 @@ fun TopologyViewerDialog(
                             Icon(
                                 imageVector = Icons.Rounded.Share,
                                 contentDescription = "اشتراک‌گذاری فایل نقشه",
-                                tint = Color.White
+                                tint = overlayContent
                             )
                         }
                         IconButton(
@@ -670,7 +829,7 @@ fun TopologyViewerDialog(
                             Icon(
                                 imageVector = Icons.Rounded.DeleteOutline,
                                 contentDescription = "حذف نقشه",
-                                tint = Color(0xFFFF8A80)
+                                tint = MaterialTheme.colorScheme.error
                             )
                         }
                         IconButton(
@@ -682,157 +841,200 @@ fun TopologyViewerDialog(
                             Icon(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = "بستن نمایشگر",
-                                tint = Color.White
+                                tint = overlayContent
                             )
                         }
                     }
                 }
             }
 
-            // 3. Compact Floating Zoom Level Pill when zoomed in (tap to reset smoothly)
-            AnimatedVisibility(
-                visible = scale > 1.05f,
-                enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.9f),
-                exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.9f),
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .navigationBarsPadding()
-                    .padding(end = 16.dp, bottom = 78.dp)
-            ) {
-                Surface(
-                    onClick = { resetZoom(animated = true) },
-                    shape = RoundedCornerShape(50),
-                    color = cloudTokens.cloudSurface.copy(alpha = 0.94f),
-                    border = BorderStroke(1.dp, cloudTokens.navTopologyAccent.copy(alpha = 0.65f)),
-                    shadowElevation = 6.dp,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("topology_viewer_zoom_badge")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ZoomIn,
-                            contentDescription = "سطح بزرگ‌نمایی فعلی",
-                            tint = cloudTokens.navTopologyAccent,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = formatZoomLabel(scale),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-            }
-
-            // 4. Bottom Floating Controls (Reset Zoom + Multi-Page PDF Navigation)
+            // 3. Bottom Overlay Control Dock (PDF Pages/Description + Compact Persian Zoom Controls)
             Surface(
-                color = Color(0xCC0A1322),
-                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                color = overlayBg,
+                shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+                border = BorderStroke(0.75.dp, overlayBorder),
+                shadowElevation = 10.dp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
+                    .onSizeChanged { bottomBarHeightPx = it.height.toFloat() }
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
                         .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    val isZoomed = scale > 1.05f
-                    FilledTonalButton(
-                        onClick = { resetZoom(animated = true) },
-                        shape = RoundedCornerShape(50),
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = if (isZoomed) cloudTokens.topologyStyle.gradientStart else Color(0xFF0E7490),
-                            contentColor = Color.White
-                        ),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("topology_viewer_reset_zoom_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CenterFocusStrong,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (isZoomed) "بازنشانی (${formatZoomLabel(scale)})" else "بازنشانی زوم",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
                     if (isPdf && pageCount > 1) {
                         Row(
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            IconButton(
-                                onClick = {
-                                    if (currentPageIndex > 0) currentPageIndex -= 1
-                                },
-                                enabled = currentPageIndex > 0 && !isPdfLoading,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("topology_pdf_prev_page_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                    contentDescription = "صفحه قبل",
-                                    tint = if (currentPageIndex > 0) Color.White else Color.White.copy(alpha = 0.35f)
-                                )
-                            }
                             Text(
                                 text = "صفحه ${currentPageIndex + 1} از $pageCount",
-                                color = Color.White,
+                                color = overlayContent,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold
                             )
-                            IconButton(
-                                onClick = {
-                                    if (currentPageIndex < pageCount - 1) currentPageIndex += 1
-                                },
-                                enabled = currentPageIndex < pageCount - 1 && !isPdfLoading,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("topology_pdf_next_page_btn")
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                                    contentDescription = "صفحه بعد",
-                                    tint = if (currentPageIndex < pageCount - 1) Color.White else Color.White.copy(alpha = 0.35f)
-                                )
+                                IconButton(
+                                    onClick = {
+                                        if (currentPageIndex > 0) currentPageIndex -= 1
+                                    },
+                                    enabled = currentPageIndex > 0 && !isPdfLoading,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("topology_pdf_prev_page_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        contentDescription = "صفحه قبل",
+                                        tint = if (currentPageIndex > 0) overlayContent else overlayMuted.copy(alpha = 0.4f)
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        if (currentPageIndex < pageCount - 1) currentPageIndex += 1
+                                    },
+                                    enabled = currentPageIndex < pageCount - 1 && !isPdfLoading,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("topology_pdf_next_page_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+                                        contentDescription = "صفحه بعد",
+                                        tint = if (currentPageIndex < pageCount - 1) overlayContent else overlayMuted.copy(alpha = 0.4f)
+                                    )
+                                }
                             }
                         }
+                        HorizontalDivider(color = overlayBorder.copy(alpha = 0.5f))
                     } else if (topologyMap.description.isNotBlank()) {
                         Text(
                             text = topologyMap.description,
-                            color = Color.White.copy(alpha = 0.80f),
+                            color = overlayMuted,
                             style = MaterialTheme.typography.labelSmall,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(start = 12.dp)
+                            modifier = Modifier.fillMaxWidth()
                         )
+                    }
+
+                    val isZoomed = scale > TOPOLOGY_MIN_ZOOM + 0.03f
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        // Compact (- | 100% | +) stepper pill
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = cloudTokens.cloudSurfaceElevated,
+                            border = BorderStroke(1.dp, overlayBorder)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            ) {
+                                IconButton(
+                                    onClick = { stepZoomBy(1f / 1.5f) },
+                                    enabled = scale > TOPOLOGY_MIN_ZOOM + 0.03f,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("topology_viewer_zoom_out_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Remove,
+                                        contentDescription = "کاهش بزرگ‌نمایی",
+                                        tint = if (scale > TOPOLOGY_MIN_ZOOM + 0.03f) {
+                                            overlayContent
+                                        } else {
+                                            overlayMuted.copy(alpha = 0.4f)
+                                        }
+                                    )
+                                }
+
+                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = if (isZoomed) {
+                                            cloudTokens.navTopologyAccent.copy(alpha = 0.16f)
+                                        } else {
+                                            Color.Transparent
+                                        }
+                                    ) {
+                                        Text(
+                                            text = formatZoomPercentage(scale),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isZoomed) cloudTokens.navTopologyAccent else overlayContent,
+                                            modifier = Modifier
+                                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                                .testTag("topology_viewer_zoom_badge")
+                                        )
+                                    }
+                                }
+
+                                IconButton(
+                                    onClick = { stepZoomBy(1.5f) },
+                                    enabled = scale < maxAllowedZoom - 0.05f,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("topology_viewer_zoom_in_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = "افزایش بزرگ‌نمایی",
+                                        tint = if (scale < maxAllowedZoom - 0.05f) {
+                                            overlayContent
+                                        } else {
+                                            overlayMuted.copy(alpha = 0.4f)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        // Compact Persian "ریست" button
+                        FilledTonalButton(
+                            onClick = { resetZoom(animated = true) },
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = if (isZoomed) {
+                                    cloudTokens.navTopologyAccent
+                                } else {
+                                    cloudTokens.cloudSurfaceElevated
+                                },
+                                contentColor = if (isZoomed) Color.White else overlayContent
+                            ),
+                            border = if (isZoomed) null else BorderStroke(1.dp, overlayBorder),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("topology_viewer_reset_zoom_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "ریست",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
             }
         }
     }
-}
-
-private fun formatZoomLabel(scale: Float): String {
-    val tenths = (scale * 10f).roundToInt() / 10f
-    return "${tenths}×"
 }

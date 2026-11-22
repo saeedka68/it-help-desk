@@ -33,6 +33,8 @@ import com.example.ui.TopologyValidator
 import com.example.ui.components.TOPOLOGY_MAX_ZOOM
 import com.example.ui.components.TOPOLOGY_MIN_ZOOM
 import com.example.ui.components.TopologyViewerDialog
+import com.example.ui.components.clampPanOffset
+import com.example.ui.components.computeEffectiveMaxZoom
 import com.example.ui.components.computeFocalOffset
 import com.example.ui.components.nextDoubleTapZoomScale
 import com.example.ui.screens.HubDashboardScreen
@@ -405,36 +407,56 @@ class TopologyTest {
                 true
             }.getOrDefault(false)
         }
-        composeRule.onNodeWithText("دیتاسنتر  •  تصویر 2000×1200  •  بزرگ‌نمایی 1.0×").assertIsDisplayed()
+        composeRule.onNodeWithText("دیتاسنتر  •  تصویر 2000×1200  •  بزرگ‌نمایی 100%").assertIsDisplayed()
+        composeRule.onNodeWithTag("topology_viewer_zoom_badge").assertIsDisplayed()
+        composeRule.onNodeWithText("100%").assertIsDisplayed()
+        composeRule.onNodeWithTag("topology_viewer_zoom_in_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("topology_viewer_zoom_out_btn").assertIsDisplayed()
         composeRule.onNodeWithTag("topology_viewer_reset_zoom_btn").assertIsDisplayed()
+        composeRule.onNodeWithText("ریست").assertIsDisplayed()
 
-        // Double-tap steps smoothly from 1x -> 3x -> 6x -> 1x and shows floating zoom badge when zoomed
+        // Stepper (+) zooms in smoothly -> 150%, then (-) returns -> 100%
+        composeRule.onNodeWithTag("topology_viewer_zoom_in_btn").performClick()
+        composeRule.waitUntil(timeoutMillis = 3_000) {
+            runCatching {
+                composeRule.onNodeWithText("150%").assertIsDisplayed()
+                true
+            }.getOrDefault(false)
+        }
+        composeRule.onNodeWithTag("topology_viewer_zoom_out_btn").performClick()
+        composeRule.waitUntil(timeoutMillis = 3_000) {
+            runCatching {
+                composeRule.onNodeWithText("100%").assertIsDisplayed()
+                true
+            }.getOrDefault(false)
+        }
+
+        // Double-tap steps smoothly from 1x (100%) -> 4x (400%) -> 10x (1000%) -> 1x (100%)
         composeRule.onNodeWithTag("topology_viewer_canvas").performTouchInput {
             doubleClick(position = center)
         }
         composeRule.waitUntil(timeoutMillis = 3_000) {
             runCatching {
-                composeRule.onNodeWithTag("topology_viewer_zoom_badge").assertIsDisplayed()
+                composeRule.onNodeWithText("400%").assertIsDisplayed()
                 true
             }.getOrDefault(false)
         }
-        composeRule.onNodeWithText("دیتاسنتر  •  تصویر 2000×1200  •  بزرگ‌نمایی 3.0×").assertIsDisplayed()
 
         composeRule.onNodeWithTag("topology_viewer_canvas").performTouchInput {
             doubleClick(position = center)
         }
         composeRule.waitUntil(timeoutMillis = 3_000) {
             runCatching {
-                composeRule.onNodeWithText("دیتاسنتر  •  تصویر 2000×1200  •  بزرگ‌نمایی 6.0×").assertIsDisplayed()
+                composeRule.onNodeWithText("1000%").assertIsDisplayed()
                 true
             }.getOrDefault(false)
         }
 
-        // Tapping compact zoom badge smoothly resets back to 1.0x
-        composeRule.onNodeWithTag("topology_viewer_zoom_badge").performClick()
+        // Tapping "ریست" smoothly returns back to 100%
+        composeRule.onNodeWithTag("topology_viewer_reset_zoom_btn").performClick()
         composeRule.waitUntil(timeoutMillis = 3_000) {
             runCatching {
-                composeRule.onNodeWithText("دیتاسنتر  •  تصویر 2000×1200  •  بزرگ‌نمایی 1.0×").assertIsDisplayed()
+                composeRule.onNodeWithText("100%").assertIsDisplayed()
                 true
             }.getOrDefault(false)
         }
@@ -443,26 +465,84 @@ class TopologyTest {
     }
 
     @Test
-    fun zoomRangeAndSteppedDoubleTapMath_supports10xZoomAndFocalPoint() {
+    fun zoomRangeAndSteppedDoubleTapMath_supports15xZoom_panToEveryCorner_andExifMapping() {
         assertEquals(1f, TOPOLOGY_MIN_ZOOM, 0.001f)
-        assertTrue(TOPOLOGY_MAX_ZOOM >= 10f)
+        assertTrue(TOPOLOGY_MAX_ZOOM >= 15f)
 
-        assertEquals(3f, nextDoubleTapZoomScale(1f), 0.001f)
-        assertEquals(6f, nextDoubleTapZoomScale(3f), 0.001f)
-        assertEquals(1f, nextDoubleTapZoomScale(6f), 0.001f)
-        assertEquals(1f, nextDoubleTapZoomScale(9.5f), 0.001f)
+        // Ultra-wide native image scales max zoom proportionally past 15x
+        val dynamicMax = computeEffectiveMaxZoom(
+            originalWidth = 8000,
+            originalHeight = 5000,
+            fittedWidth = 1000f,
+            fittedHeight = 625f
+        )
+        assertTrue(dynamicMax >= 25f)
+
+        // 1x -> 4x -> 10x -> 1x cycle
+        assertEquals(4f, nextDoubleTapZoomScale(1f), 0.001f)
+        assertEquals(10f, nextDoubleTapZoomScale(4f), 0.001f)
+        assertEquals(1f, nextDoubleTapZoomScale(10f), 0.001f)
+        assertEquals(1f, nextDoubleTapZoomScale(14.5f), 0.001f)
 
         val viewport = IntSize(1000, 2000)
         val focal = Offset(800f, 400f)
-        val offset3x = computeFocalOffset(
+        val offset4x = computeFocalOffset(
             currentOffset = Offset.Zero,
             currentScale = 1f,
-            targetScale = 3f,
+            targetScale = 4f,
             focalPoint = focal,
             viewportSize = viewport
         )
-        // Pivot = (300, -600); with zoomFactor 3x, offset = -pivot * (3 - 1) = (-600, 1200)
-        assertEquals(-600f, offset3x.x, 0.1f)
-        assertEquals(1200f, offset3x.y, 0.1f)
+        // Pivot = (300, -600); with zoomFactor 4x, offset = -pivot * (4 - 1) = (-900, 1800)
+        assertEquals(-900f, offset4x.x, 0.1f)
+        assertEquals(1800f, offset4x.y, 0.1f)
+
+        // Pan clamping lets user reach all 4 edges cleanly without hiding behind top/bottom overlay bars
+        val scale = 10f
+        val fittedW = 1000f
+        val fittedH = 600f
+        val topBar = 200f
+        val bottomBar = 220f
+        val topLeftEdge = clampPanOffset(
+            candidate = Offset(99_999f, 99_999f),
+            targetScale = scale,
+            fittedWidth = fittedW,
+            fittedHeight = fittedH,
+            viewportWidth = 1000f,
+            viewportHeight = 2000f,
+            topBarHeightPx = topBar,
+            bottomBarHeightPx = bottomBar
+        )
+        val scaledW = fittedW * scale
+        val scaledH = fittedH * scale
+        val dstLeftAtMaxPan = 1000f / 2f - scaledW / 2f + topLeftEdge.x
+        val dstTopAtMaxPan = 2000f / 2f - scaledH / 2f + topLeftEdge.y
+        assertEquals(0f, dstLeftAtMaxPan, 0.5f)
+        assertEquals(topBar, dstTopAtMaxPan, 0.5f)
+
+        val bottomRightEdge = clampPanOffset(
+            candidate = Offset(-99_999f, -99_999f),
+            targetScale = scale,
+            fittedWidth = fittedW,
+            fittedHeight = fittedH,
+            viewportWidth = 1000f,
+            viewportHeight = 2000f,
+            topBarHeightPx = topBar,
+            bottomBarHeightPx = bottomBar
+        )
+        val dstRightAtMinPan = 1000f / 2f + scaledW / 2f + bottomRightEdge.x
+        val dstBottomAtMinPan = 2000f / 2f + scaledH / 2f + bottomRightEdge.y
+        assertEquals(1000f, dstRightAtMinPan, 0.5f)
+        assertEquals(2000f - bottomBar, dstBottomAtMinPan, 0.5f)
+
+        // EXIF coordinate inverse/forward mapping roundtrips for all 4 orientations
+        for (deg in listOf(0, 90, 180, 270)) {
+            val raw = TopologyImageLoader.mapOrientedRectToRawFractions(0.1f, 0.2f, 0.4f, 0.6f, deg)
+            val back = TopologyImageLoader.mapRawRectToOrientedFractions(raw[0], raw[1], raw[2], raw[3], deg)
+            assertEquals(0.1f, back[0], 0.001f)
+            assertEquals(0.2f, back[1], 0.001f)
+            assertEquals(0.4f, back[2], 0.001f)
+            assertEquals(0.6f, back[3], 0.001f)
+        }
     }
 }
