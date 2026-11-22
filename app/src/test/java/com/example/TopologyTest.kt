@@ -6,13 +6,17 @@ import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.IntSize
 import androidx.core.content.FileProvider
 import androidx.room.Room
 import androidx.sqlite.db.SupportSQLiteDatabase
@@ -26,7 +30,11 @@ import com.example.data.local.TopologyMapEntity
 import com.example.data.local.TopologyStorage
 import com.example.ui.TopologyEditorFormState
 import com.example.ui.TopologyValidator
+import com.example.ui.components.TOPOLOGY_MAX_ZOOM
+import com.example.ui.components.TOPOLOGY_MIN_ZOOM
 import com.example.ui.components.TopologyViewerDialog
+import com.example.ui.components.computeFocalOffset
+import com.example.ui.components.nextDoubleTapZoomScale
 import com.example.ui.screens.HubDashboardScreen
 import com.example.ui.screens.TopologyEditorDialog
 import com.example.ui.theme.ITCommandsTheme
@@ -400,6 +408,61 @@ class TopologyTest {
         composeRule.onNodeWithText("دیتاسنتر  •  تصویر 2000×1200  •  بزرگ‌نمایی 1.0×").assertIsDisplayed()
         composeRule.onNodeWithTag("topology_viewer_reset_zoom_btn").assertIsDisplayed()
 
+        // Double-tap steps smoothly from 1x -> 3x -> 6x -> 1x and shows floating zoom badge when zoomed
+        composeRule.onNodeWithTag("topology_viewer_canvas").performTouchInput {
+            doubleClick(position = center)
+        }
+        composeRule.waitUntil(timeoutMillis = 3_000) {
+            runCatching {
+                composeRule.onNodeWithTag("topology_viewer_zoom_badge").assertIsDisplayed()
+                true
+            }.getOrDefault(false)
+        }
+        composeRule.onNodeWithText("دیتاسنتر  •  تصویر 2000×1200  •  بزرگ‌نمایی 3.0×").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("topology_viewer_canvas").performTouchInput {
+            doubleClick(position = center)
+        }
+        composeRule.waitUntil(timeoutMillis = 3_000) {
+            runCatching {
+                composeRule.onNodeWithText("دیتاسنتر  •  تصویر 2000×1200  •  بزرگ‌نمایی 6.0×").assertIsDisplayed()
+                true
+            }.getOrDefault(false)
+        }
+
+        // Tapping compact zoom badge smoothly resets back to 1.0x
+        composeRule.onNodeWithTag("topology_viewer_zoom_badge").performClick()
+        composeRule.waitUntil(timeoutMillis = 3_000) {
+            runCatching {
+                composeRule.onNodeWithText("دیتاسنتر  •  تصویر 2000×1200  •  بزرگ‌نمایی 1.0×").assertIsDisplayed()
+                true
+            }.getOrDefault(false)
+        }
+
         TopologyStorage.deleteFileSafely(imgFile.absolutePath)
+    }
+
+    @Test
+    fun zoomRangeAndSteppedDoubleTapMath_supports10xZoomAndFocalPoint() {
+        assertEquals(1f, TOPOLOGY_MIN_ZOOM, 0.001f)
+        assertTrue(TOPOLOGY_MAX_ZOOM >= 10f)
+
+        assertEquals(3f, nextDoubleTapZoomScale(1f), 0.001f)
+        assertEquals(6f, nextDoubleTapZoomScale(3f), 0.001f)
+        assertEquals(1f, nextDoubleTapZoomScale(6f), 0.001f)
+        assertEquals(1f, nextDoubleTapZoomScale(9.5f), 0.001f)
+
+        val viewport = IntSize(1000, 2000)
+        val focal = Offset(800f, 400f)
+        val offset3x = computeFocalOffset(
+            currentOffset = Offset.Zero,
+            currentScale = 1f,
+            targetScale = 3f,
+            focalPoint = focal,
+            viewportSize = viewport
+        )
+        // Pivot = (300, -600); with zoomFactor 3x, offset = -pivot * (3 - 1) = (-600, 1200)
+        assertEquals(-600f, offset3x.x, 0.1f)
+        assertEquals(1200f, offset3x.y, 0.1f)
     }
 }

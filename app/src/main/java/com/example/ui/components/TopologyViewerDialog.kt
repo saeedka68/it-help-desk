@@ -4,6 +4,16 @@ import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -31,6 +41,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -46,10 +57,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,18 +86,46 @@ import com.example.data.local.DecodedTopologyBitmap
 import com.example.data.local.DecodedTopologyRegion
 import com.example.data.local.TopologyImageLoader
 import com.example.data.local.TopologyMapEntity
+import com.example.ui.theme.LocalCloudTokens
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.roundToInt
 
-private const val MIN_ZOOM = 1f
-private const val MAX_ZOOM = 6f // >= 5x required zoom
-private const val DOUBLE_TAP_ZOOM = 3f
+internal const val TOPOLOGY_MIN_ZOOM = 1f
+internal const val TOPOLOGY_MAX_ZOOM = 10f
 private const val REGION_REFINE_ZOOM_THRESHOLD = 1.6f
+
+internal fun nextDoubleTapZoomScale(currentScale: Float): Float {
+    return when {
+        currentScale < 2.2f -> 3f
+        currentScale < 4.8f -> 6f
+        else -> TOPOLOGY_MIN_ZOOM
+    }
+}
+
+internal fun computeFocalOffset(
+    currentOffset: Offset,
+    currentScale: Float,
+    targetScale: Float,
+    focalPoint: Offset,
+    viewportSize: IntSize,
+    pan: Offset = Offset.Zero
+): Offset {
+    if (targetScale <= TOPOLOGY_MIN_ZOOM + 0.005f) return Offset.Zero
+    val safeOldScale = currentScale.coerceAtLeast(TOPOLOGY_MIN_ZOOM)
+    val zoomFactor = targetScale / safeOldScale
+    val center = Offset(viewportSize.width / 2f, viewportSize.height / 2f)
+    val pivot = focalPoint - center
+    return (currentOffset - pivot) * zoomFactor + pivot + pan
+}
 
 private class PdfDocumentHolder(
     val pfd: ParcelFileDescriptor,
@@ -109,12 +148,18 @@ fun TopologyViewerDialog(
     onShare: (TopologyMapEntity) -> Unit,
     onDelete: (TopologyMapEntity) -> Unit
 ) {
+    val cloudTokens = LocalCloudTokens.current
     val isPdf = topologyMap.fileType.equals(TopologyMapEntity.FILE_TYPE_PDF, ignoreCase = true)
     val density = LocalDensity.current
     val verticalOverlayAllowancePx = remember(density) { with(density) { 150.dp.toPx() } }
+    val coroutineScope = rememberCoroutineScope()
 
-    var scale by remember(topologyMap.id) { mutableFloatStateOf(1f) }
-    var offset by remember(topologyMap.id) { mutableStateOf(Offset.Zero) }
+    val scaleAnim = remember(topologyMap.id) { Animatable(TOPOLOGY_MIN_ZOOM) }
+    val offsetAnim = remember(topologyMap.id) { Animatable(Offset.Zero, Offset.VectorConverter) }
+    val scale = scaleAnim.value
+    val offset = offsetAnim.value
+    var zoomAnimationJob by remember(topologyMap.id) { mutableStateOf<Job?>(null) }
+
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
@@ -173,9 +218,35 @@ fun TopologyViewerDialog(
         )
     }
 
-    fun resetZoom() {
-        scale = 1f
-        offset = Offset.Zero
+    fun snapZoomImmediate(targetScale: Float, targetOffset: Offset) {
+        zoomAnimationJob?.cancel()
+        zoomAnimationJob = null
+        coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            scaleAnim.snapTo(targetScale)
+            offsetAnim.snapTo(targetOffset)
+        }
+    }
+
+    fun animateZoomTo(targetScale: Float, targetOffset: Offset) {
+        zoomAnimationJob?.cancel()
+        val clampedScale = targetScale.coerceIn(TOPOLOGY_MIN_ZOOM, TOPOLOGY_MAX_ZOOM)
+        val clampedOffset = clampOffset(targetOffset, clampedScale)
+        val animSpecFloat = tween<Float>(durationMillis = 250, easing = FastOutSlowInEasing)
+        val animSpecOffset = tween<Offset>(durationMillis = 250, easing = FastOutSlowInEasing)
+        zoomAnimationJob = coroutineScope.launch {
+            coroutineScope {
+                launch { scaleAnim.animateTo(clampedScale, animSpecFloat) }
+                launch { offsetAnim.animateTo(clampedOffset, animSpecOffset) }
+            }
+        }
+    }
+
+    fun resetZoom(animated: Boolean = true) {
+        if (animated) {
+            animateZoomTo(TOPOLOGY_MIN_ZOOM, Offset.Zero)
+        } else {
+            snapZoomImmediate(TOPOLOGY_MIN_ZOOM, Offset.Zero)
+        }
     }
 
     // Release heavy bitmap / renderer references cleanly on close or map switch
@@ -185,6 +256,7 @@ fun TopologyViewerDialog(
             pdfHolder = null
         }
         onDispose {
+            zoomAnimationJob?.cancel()
             pdfHolder?.close()
             pdfHolder = null
             renderedPdfBitmap = null
@@ -211,7 +283,7 @@ fun TopologyViewerDialog(
             val decodeResult = TopologyImageLoader.decodeHighResTopologyBitmap(file)
             decodeResult.onSuccess { decoded ->
                 decodedImage = decoded
-                resetZoom()
+                resetZoom(animated = false)
             }.onFailure { err ->
                 decodedImage = null
                 viewerError = when (err) {
@@ -249,7 +321,7 @@ fun TopologyViewerDialog(
         }
     }
 
-    // Progressive native-resolution region refinement for ultra-large (>4096px) topology images on deep zoom
+    // Progressive native-resolution region refinement for ultra-large (>4096px) topology images on deep zoom (up to 10x)
     LaunchedEffect(decodedImage, scale, offset, viewportSize) {
         val img = decodedImage
         if (isPdf || img == null || !img.isDownsampled || !img.supportsRegionRefinement ||
@@ -338,7 +410,7 @@ fun TopologyViewerDialog(
         }
         renderResult.onSuccess { bmp ->
             renderedPdfBitmap = bmp
-            resetZoom()
+            resetZoom(animated = false)
         }.onFailure { err ->
             viewerError = when (err) {
                 is OutOfMemoryError -> "حافظه دستگاه برای رندر باکیفیت این صفحه PDF کافی نیست."
@@ -394,41 +466,46 @@ fun TopologyViewerDialog(
                 .background(Color(0xFF060B14))
                 .onSizeChanged { viewportSize = it }
         ) {
-            // 1. High-Resolution Focal-Point Zoomable & Pannable Viewport
+            // 1. High-Resolution Focal-Point Zoomable (1x..10x) & Pannable Viewport
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .pointerInput(topologyMap.id, currentPageIndex) {
                         detectTransformGestures { centroid, pan, zoom, _ ->
-                            val oldScale = scale
-                            val newScale = (oldScale * zoom).coerceIn(MIN_ZOOM, MAX_ZOOM)
-                            if (newScale <= MIN_ZOOM + 0.005f) {
-                                scale = MIN_ZOOM
-                                offset = Offset.Zero
+                            val currentScale = scaleAnim.value
+                            val currentOffset = offsetAnim.value
+                            val newScale = (currentScale * zoom).coerceIn(TOPOLOGY_MIN_ZOOM, TOPOLOGY_MAX_ZOOM)
+                            if (newScale <= TOPOLOGY_MIN_ZOOM + 0.005f) {
+                                snapZoomImmediate(TOPOLOGY_MIN_ZOOM, Offset.Zero)
                             } else {
-                                val zoomFactor = if (oldScale > 0f) newScale / oldScale else 1f
-                                val center = Offset(viewportSize.width / 2f, viewportSize.height / 2f)
-                                val pivot = centroid - center
-                                val focalOffset = (offset - pivot) * zoomFactor + pivot + pan
-                                scale = newScale
-                                offset = clampOffset(focalOffset, newScale)
+                                val focalOffset = computeFocalOffset(
+                                    currentOffset = currentOffset,
+                                    currentScale = currentScale,
+                                    targetScale = newScale,
+                                    focalPoint = centroid,
+                                    viewportSize = viewportSize,
+                                    pan = pan
+                                )
+                                snapZoomImmediate(newScale, clampOffset(focalOffset, newScale))
                             }
                         }
                     }
                     .pointerInput(topologyMap.id) {
                         detectTapGestures(
                             onDoubleTap = { tapOffset ->
-                                if (scale > 1.25f) {
-                                    resetZoom()
+                                val currentScale = scaleAnim.value
+                                val nextScale = nextDoubleTapZoomScale(currentScale)
+                                if (nextScale <= TOPOLOGY_MIN_ZOOM + 0.005f) {
+                                    animateZoomTo(TOPOLOGY_MIN_ZOOM, Offset.Zero)
                                 } else {
-                                    val oldScale = scale
-                                    val targetScale = DOUBLE_TAP_ZOOM
-                                    val zoomFactor = if (oldScale > 0f) targetScale / oldScale else targetScale
-                                    val center = Offset(viewportSize.width / 2f, viewportSize.height / 2f)
-                                    val pivot = tapOffset - center
-                                    val focalOffset = (offset - pivot) * zoomFactor + pivot
-                                    scale = targetScale
-                                    offset = clampOffset(focalOffset, targetScale)
+                                    val targetOffset = computeFocalOffset(
+                                        currentOffset = offsetAnim.value,
+                                        currentScale = currentScale,
+                                        targetScale = nextScale,
+                                        focalPoint = tapOffset,
+                                        viewportSize = viewportSize
+                                    )
+                                    animateZoomTo(nextScale, targetOffset)
                                 }
                             }
                         )
@@ -505,7 +582,7 @@ fun TopologyViewerDialog(
 
                 if ((isPdf && isPdfLoading) || (!isPdf && isImageLoading)) {
                     CircularProgressIndicator(
-                        color = Color(0xFF22D3EE),
+                        color = cloudTokens.navTopologyAccent,
                         modifier = Modifier.align(Alignment.Center)
                     )
                 }
@@ -548,7 +625,7 @@ fun TopologyViewerDialog(
                             } else {
                                 add(if (isPdf) "PDF" else "تصویر")
                             }
-                            add("بزرگ‌نمایی ${(scale * 10).roundToInt() / 10f}×")
+                            add("بزرگ‌نمایی ${formatZoomLabel(scale)}")
                         }.joinToString("  •  ")
                         Text(
                             text = meta,
@@ -612,7 +689,48 @@ fun TopologyViewerDialog(
                 }
             }
 
-            // 3. Bottom Floating Controls (Reset Zoom + Multi-Page PDF Navigation)
+            // 3. Compact Floating Zoom Level Pill when zoomed in (tap to reset smoothly)
+            AnimatedVisibility(
+                visible = scale > 1.05f,
+                enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.9f),
+                exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.9f),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(end = 16.dp, bottom = 78.dp)
+            ) {
+                Surface(
+                    onClick = { resetZoom(animated = true) },
+                    shape = RoundedCornerShape(50),
+                    color = cloudTokens.cloudSurface.copy(alpha = 0.94f),
+                    border = BorderStroke(1.dp, cloudTokens.navTopologyAccent.copy(alpha = 0.65f)),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("topology_viewer_zoom_badge")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ZoomIn,
+                            contentDescription = "سطح بزرگ‌نمایی فعلی",
+                            tint = cloudTokens.navTopologyAccent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = formatZoomLabel(scale),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+
+            // 4. Bottom Floating Controls (Reset Zoom + Multi-Page PDF Navigation)
             Surface(
                 color = Color(0xCC0A1322),
                 shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
@@ -628,11 +746,12 @@ fun TopologyViewerDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
+                    val isZoomed = scale > 1.05f
                     FilledTonalButton(
-                        onClick = { resetZoom() },
+                        onClick = { resetZoom(animated = true) },
                         shape = RoundedCornerShape(50),
                         colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = Color(0xFF0E7490),
+                            containerColor = if (isZoomed) cloudTokens.topologyStyle.gradientStart else Color(0xFF0E7490),
                             contentColor = Color.White
                         ),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
@@ -647,7 +766,7 @@ fun TopologyViewerDialog(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "بازنشانی زوم",
+                            text = if (isZoomed) "بازنشانی (${formatZoomLabel(scale)})" else "بازنشانی زوم",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold
                         )
@@ -711,4 +830,9 @@ fun TopologyViewerDialog(
             }
         }
     }
+}
+
+private fun formatZoomLabel(scale: Float): String {
+    val tenths = (scale * 10f).roundToInt() / 10f
+    return "${tenths}×"
 }

@@ -144,7 +144,7 @@ object TopologyImageLoader {
         val tFrac = topFraction.coerceIn(0f, 1f)
         val rFrac = rightFraction.coerceIn(lFrac, 1f)
         val bFrac = bottomFraction.coerceIn(tFrac, 1f)
-        if (rFrac - lFrac < 0.01f || bFrac - tFrac < 0.01f) return@withContext null
+        if (rFrac - lFrac < 0.002f || bFrac - tFrac < 0.002f) return@withContext null
 
         val pixelLeft = floor(lFrac * originalWidth).toInt().coerceIn(0, originalWidth - 1)
         val pixelTop = floor(tFrac * originalHeight).toInt().coerceIn(0, originalHeight - 1)
