@@ -1,5 +1,6 @@
 package com.example.data
 
+import com.example.data.local.AppPreferences
 import com.example.data.local.ChecklistEntity
 import com.example.data.local.ChecklistStepEntity
 import com.example.data.local.CommandDao
@@ -18,7 +19,10 @@ data class ChecklistWithSteps(
     val isAllDone: Boolean get() = steps.isNotEmpty() && completedCount == steps.size
 }
 
-class ChecklistRepository(private val dao: CommandDao) {
+class ChecklistRepository(
+    private val dao: CommandDao,
+    private val preferences: AppPreferences? = null
+) {
     val allChecklistsFlow: Flow<List<ChecklistEntity>> = dao.observeAllChecklists()
     val allStepsFlow: Flow<List<ChecklistStepEntity>> = dao.observeAllChecklistSteps()
 
@@ -99,18 +103,22 @@ class ChecklistRepository(private val dao: CommandDao) {
             )
         }
         dao.saveChecklistWithSteps(entity, steps)
+        preferences?.markSelectiveSyncChangesPending(true)
         return entity
     }
 
     suspend fun toggleStepCompleted(stepId: String, isCompleted: Boolean) {
         dao.setChecklistStepCompleted(stepId, isCompleted)
+        preferences?.markSelectiveSyncChangesPending(true)
     }
 
     suspend fun resetSteps(checklistId: String) {
         dao.resetChecklistSteps(checklistId, System.currentTimeMillis())
+        preferences?.markSelectiveSyncChangesPending(true)
     }
 
     suspend fun deleteChecklist(checklistId: String) {
         dao.deleteChecklistWithSteps(checklistId)
+        preferences?.markSelectiveSyncChangesPending(true)
     }
 }

@@ -1,12 +1,14 @@
 package com.example.data
 
+import com.example.data.local.AppPreferences
 import com.example.data.local.CommandDao
 import com.example.data.local.ContractEntity
 import com.example.data.local.PersianCalendarUtils
 import kotlinx.coroutines.flow.Flow
 
 class ContractRepository(
-    private val dao: CommandDao
+    private val dao: CommandDao,
+    private val preferences: AppPreferences? = null
 ) {
     fun observeAllContracts(): Flow<List<ContractEntity>> = dao.observeAllContracts()
 
@@ -16,6 +18,7 @@ class ContractRepository(
 
     suspend fun upsertContract(contract: ContractEntity) {
         dao.upsertContract(contract)
+        preferences?.markSelectiveSyncChangesPending(true)
     }
 
     suspend fun renewContractOneYear(
@@ -36,10 +39,12 @@ class ContractRepository(
             updatedAt = nowMillis
         )
         dao.upsertContract(updated)
+        preferences?.markSelectiveSyncChangesPending(true)
         return updated
     }
 
     suspend fun deleteContract(contractId: String) {
         dao.deleteContractById(contractId)
+        preferences?.markSelectiveSyncChangesPending(true)
     }
 }

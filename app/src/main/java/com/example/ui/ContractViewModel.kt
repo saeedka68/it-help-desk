@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ContractRepository
 import com.example.data.local.AppDatabase
+import com.example.data.local.AppPreferences
 import com.example.data.local.ContractEntity
 import com.example.data.local.PersianCalendarUtils
 import com.example.data.worker.ContractNotificationScheduler
@@ -250,8 +251,10 @@ object ContractPriorityEngine {
 
 class ContractViewModel(application: Application) : AndroidViewModel(application) {
 
+    private val preferences = AppPreferences(application)
     private val repository = ContractRepository(
-        AppDatabase.getInstance(application).commandDao()
+        AppDatabase.getInstance(application).commandDao(),
+        preferences
     )
 
     private val searchQueryFlow = MutableStateFlow("")
@@ -394,6 +397,7 @@ class ContractViewModel(application: Application) : AndroidViewModel(application
                     updatedAt = now
                 )
                 repository.upsertContract(entity)
+                preferences.markSelectiveSyncChangesPending(true)
                 refreshTickFlow.value = now
                 editorFormFlow.value = null
                 ContractNotificationScheduler.triggerImmediateCheck(getApplication())
@@ -422,6 +426,7 @@ class ContractViewModel(application: Application) : AndroidViewModel(application
             val updated = repository.renewContractOneYear(contractId, now)
             refreshTickFlow.value = now
             if (updated != null) {
+                preferences.markSelectiveSyncChangesPending(true)
                 ContractNotificationScheduler.triggerImmediateCheck(getApplication())
             }
             onComplete(updated)
@@ -431,6 +436,7 @@ class ContractViewModel(application: Application) : AndroidViewModel(application
     fun deleteContract(contractId: String, onComplete: () -> Unit = {}) {
         viewModelScope.launch {
             repository.deleteContract(contractId)
+            preferences.markSelectiveSyncChangesPending(true)
             refreshTickFlow.value = System.currentTimeMillis()
             onComplete()
         }

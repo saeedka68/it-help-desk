@@ -37,7 +37,9 @@ import com.example.ui.MainUiState
 import com.example.ui.MainViewModel
 import com.example.ui.screens.FavoritesAndRecentScreen
 import com.example.ui.theme.ITCommandsTheme
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -48,6 +50,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.io.File
 
@@ -515,42 +518,61 @@ class EditorDraftAndExitTest {
     }
 
     @Test
-    fun `viewModel saveActiveCommand and saveActiveNote preserve active filters and guard duplicate save`() = runBlocking {
+    fun `viewModel saveActiveCommand and saveActiveNote preserve active filters and guard duplicate save`() {
         val app = ApplicationProvider.getApplicationContext<android.app.Application>()
         val vm = MainViewModel(app)
-        vm.selectFilter(HomeFilter.CUSTOM)
-        vm.selectNoteTagFilter("فوری")
-        vm.toggleNotePinnedFilter()
-
-        vm.openNewNoteEditor(categoryId = null, commandId = null)
-        vm.updateNoteEditorForm {
-            it.copy(title = "یادداشت تستی پایدار", content = "محتوای تستی")
+        val uiCollectorJob = CoroutineScope(Dispatchers.Main.immediate).launch {
+            vm.uiState.collect {}
         }
-        var noteDoneCount = 0
-        vm.saveActiveNote("", "") { noteDoneCount++ }
-        vm.saveActiveNote("", "") { noteDoneCount++ } // duplicate rapid save must be ignored
-        delay(400L)
+        try {
+            vm.selectFilter(HomeFilter.CUSTOM)
+            vm.selectNoteTagFilter("فوری")
+            vm.toggleNotePinnedFilter()
 
-        assertEquals(1, noteDoneCount)
-        assertNull(vm.noteEditorState.value)
-        assertEquals("فوری", vm.uiState.value.selectedNoteTagFilter)
-        assertTrue(vm.uiState.value.selectedNotePinnedOnly)
+            vm.openNewNoteEditor(categoryId = null, commandId = null)
+            vm.updateNoteEditorForm {
+                it.copy(title = "یادداشت تستی پایدار", content = "محتوای تستی")
+            }
+            var noteDoneCount = 0
+            vm.saveActiveNote("", "") { noteDoneCount++ }
+            vm.saveActiveNote("", "") { noteDoneCount++ } // duplicate rapid save must be ignored
 
-        vm.openNewCommandEditor("")
-        vm.updateCommandEditorForm {
-            it.copy(
-                titleFa = "دستور پایدار",
-                command = "ipconfig /all",
-                descriptionFa = "نمایش تنظیمات شبکه"
-            )
+            val noteDeadline = System.currentTimeMillis() + 5_000L
+            while ((noteDoneCount < 1 || vm.noteEditorState.value != null) && System.currentTimeMillis() < noteDeadline) {
+                Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                Thread.sleep(20)
+            }
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+            assertEquals(1, noteDoneCount)
+            assertNull(vm.noteEditorState.value)
+            assertEquals("فوری", vm.uiState.value.selectedNoteTagFilter)
+            assertTrue(vm.uiState.value.selectedNotePinnedOnly)
+
+            vm.openNewCommandEditor("")
+            vm.updateCommandEditorForm {
+                it.copy(
+                    titleFa = "دستور پایدار",
+                    command = "ipconfig /all",
+                    descriptionFa = "نمایش تنظیمات شبکه"
+                )
+            }
+            var cmdDoneCount = 0
+            vm.saveActiveCommand("net_cat", "CMD") { cmdDoneCount++ }
+            vm.saveActiveCommand("net_cat", "CMD") { cmdDoneCount++ } // duplicate rapid save must be ignored
+
+            val cmdDeadline = System.currentTimeMillis() + 5_000L
+            while ((cmdDoneCount < 1 || vm.commandEditorState.value != null) && System.currentTimeMillis() < cmdDeadline) {
+                Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                Thread.sleep(20)
+            }
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+
+            assertEquals(1, cmdDoneCount)
+            assertNull(vm.commandEditorState.value)
+            assertEquals(HomeFilter.CUSTOM, vm.uiState.value.selectedFilter)
+        } finally {
+            uiCollectorJob.cancel()
         }
-        var cmdDoneCount = 0
-        vm.saveActiveCommand("net_cat", "CMD") { cmdDoneCount++ }
-        vm.saveActiveCommand("net_cat", "CMD") { cmdDoneCount++ } // duplicate rapid save must be ignored
-        delay(400L)
-
-        assertEquals(1, cmdDoneCount)
-        assertNull(vm.commandEditorState.value)
-        assertEquals(HomeFilter.CUSTOM, vm.uiState.value.selectedFilter)
     }
 }

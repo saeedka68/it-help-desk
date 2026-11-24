@@ -20,9 +20,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TopologyMapEntity::class,
         ChecklistEntity::class,
         ChecklistStepEntity::class,
-        DirectoryContactEntity::class
+        DirectoryContactEntity::class,
+        ParameterProfileEntity::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -294,6 +295,31 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `parameter_profiles` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `commandId` TEXT NOT NULL DEFAULT '',
+                        `valuesJson` TEXT NOT NULL DEFAULT '{}',
+                        `notes` TEXT NOT NULL DEFAULT '',
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_parameter_profiles_commandId` ON `parameter_profiles` (`commandId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_parameter_profiles_updatedAt` ON `parameter_profiles` (`updatedAt`)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -309,7 +335,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_5_6,
                         MIGRATION_6_7,
                         MIGRATION_7_8,
-                        MIGRATION_8_9
+                        MIGRATION_8_9,
+                        MIGRATION_9_10
                     )
                     .build()
                 INSTANCE = instance

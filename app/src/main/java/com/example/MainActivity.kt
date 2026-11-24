@@ -87,7 +87,10 @@ import com.example.data.local.CommandItemEntity
 import com.example.data.local.NoteEntity
 import com.example.data.local.PersianCalendarUtils
 import com.example.data.local.TopologyStorage
+import com.example.data.worker.BackupReminderWorker
 import com.example.data.worker.ContractReminderWorker
+import com.example.ui.AppLockHelper
+import com.example.ui.AppLockScreenOverlay
 import com.example.ui.ChecklistViewModel
 import com.example.ui.ChecklistsUiState
 import com.example.ui.ContactsDirectoryUiState
@@ -99,6 +102,7 @@ import com.example.ui.GitHubPushUiState
 import com.example.ui.MainViewModel
 import com.example.ui.RemoteUiState
 import com.example.ui.RemoteViewModel
+import com.example.ui.SelectiveSyncUiState
 import com.example.ui.TopologyUiState
 import com.example.ui.TopologyViewModel
 import com.example.ui.VaultAuthAvailability
@@ -165,8 +169,11 @@ private tailrec fun Context.findFragmentActivity(): FragmentActivity? = when (th
 }
 
 class MainActivity : FragmentActivity() {
+    private var latestIntent by mutableStateOf<Intent?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        latestIntent = intent
         enableEdgeToEdge()
         setContent {
             val viewModel: MainViewModel = viewModel()
@@ -186,6 +193,7 @@ class MainActivity : FragmentActivity() {
             val ipToolsState by viewModel.ipToolsState.collectAsStateWithLifecycle()
             val updateState by viewModel.updateUiState.collectAsStateWithLifecycle()
             val gitHubPushState by viewModel.gitHubPushUiState.collectAsStateWithLifecycle()
+            val selectiveSyncState by viewModel.selectiveSyncUiState.collectAsStateWithLifecycle()
             val fullBackupState by viewModel.fullBackupUiState.collectAsStateWithLifecycle()
             val launchUpdatePrompt by viewModel.launchUpdatePrompt.collectAsStateWithLifecycle()
             val allChangelogEntries by viewModel.allChangelogEntries.collectAsStateWithLifecycle()
@@ -210,13 +218,21 @@ class MainActivity : FragmentActivity() {
                     ipToolsState = ipToolsState,
                     updateState = updateState,
                     gitHubPushState = gitHubPushState,
+                    selectiveSyncState = selectiveSyncState,
                     fullBackupState = fullBackupState,
                     launchUpdatePrompt = launchUpdatePrompt,
                     allChangelogEntries = allChangelogEntries,
-                    whatsNewEntry = whatsNewEntry
+                    whatsNewEntry = whatsNewEntry,
+                    latestIntent = latestIntent
                 )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        latestIntent = intent
     }
 }
 
@@ -239,10 +255,12 @@ fun ITCommandsApp(
     ipToolsState: com.example.ui.IpToolsUiState,
     updateState: com.example.ui.UpdateUiState,
     gitHubPushState: GitHubPushUiState,
+    selectiveSyncState: SelectiveSyncUiState,
     fullBackupState: FullBackupUiState,
     launchUpdatePrompt: OnlineUpdateResult.UpdateAvailable?,
     allChangelogEntries: List<AppChangelogEntryDto>,
-    whatsNewEntry: AppChangelogEntryDto?
+    whatsNewEntry: AppChangelogEntryDto?,
+    latestIntent: Intent? = null
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findFragmentActivity() }
@@ -260,6 +278,13 @@ fun ITCommandsApp(
 
     val latestNoteDraft = remember(noteDrafts) { noteDrafts.values.maxByOrNull { it.updatedAt } }
     val latestCommandDraft = remember(commandDrafts) { commandDrafts.values.maxByOrNull { it.updatedAt } }
+
+    // App-level biometric lock state (persists across rotation while app stays in foreground)
+    var appUnlockedInSession by rememberSaveable { mutableStateOf(false) }
+    var appLockError by remember { mutableStateOf<String?>(null) }
+    var appLockNeedsSetup by remember { mutableStateOf(false) }
+    var appPromptAutoLaunched by remember { mutableStateOf(false) }
+    val showAppLockOverlay = uiState.settings.appBiometricLockEnabled && !appUnlockedInSession
 
     // Modal sheet & dialog states (saveable across theme/config changes)
     var showCategoryEditor by rememberSaveable { mutableStateOf(false) }
@@ -301,8 +326,8 @@ fun ITCommandsApp(
         }
     }
 
-    fun openNewCommand(categoryId: String = "") {
-        viewModel.openNewCommandEditor(categoryId)
+    fun openNewCommand(categoryId: String = "", prefilledCommand: String = "") {
+        viewModel.openNewCommandEditor(categoryId = categoryId, prefilledCommand = prefilledCommand)
         navController.navigate(ROUTE_COMMAND_EDITOR) {
             launchSingleTop = true
         }
@@ -351,6 +376,21 @@ fun ITCommandsApp(
         }
     }
 
+    LaunchedEffect(selectiveSyncState) {
+        when (selectiveSyncState) {
+            is SelectiveSyncUiState.Success -> {
+                showToastMessage(selectiveSyncState.messageFa)
+            }
+            is SelectiveSyncUiState.Conflict -> {
+                showToastMessage(selectiveSyncState.messageFa)
+            }
+            is SelectiveSyncUiState.Error -> {
+                showToastMessage(selectiveSyncState.messageFa)
+            }
+            else -> Unit
+        }
+    }
+
     fun copyToClipboard(text: String, toastMessage: String) {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("IT Command", text))
@@ -368,6 +408,7 @@ fun ITCommandsApp(
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
+        viewModel.awaitingExternalPicker = false
         if (uri != null) {
             viewModel.attachUriToCommand(
                 commandId = pendingAttachCommandId,
@@ -383,6 +424,7 @@ fun ITCommandsApp(
     val filePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
+        viewModel.awaitingExternalPicker = false
         if (uri != null) {
             viewModel.attachUriToCommand(
                 commandId = pendingAttachCommandId,
@@ -399,6 +441,7 @@ fun ITCommandsApp(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         vaultViewModel.awaitingExternalPicker = false
+        viewModel.awaitingExternalPicker = false
         if (uri != null) {
             vaultViewModel.parseCsvFromUri(uri) { err ->
                 showToastMessage(err)
@@ -409,6 +452,7 @@ fun ITCommandsApp(
     val sshPrivateKeyPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
+        viewModel.awaitingExternalPicker = false
         if (uri != null) {
             remoteViewModel.importPrivateKeyFromUri(uri) { msg ->
                 showToastMessage(msg)
@@ -419,6 +463,7 @@ fun ITCommandsApp(
     val topologyFilePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
+        viewModel.awaitingExternalPicker = false
         if (uri != null) {
             topologyViewModel.attachPickedDocumentUri(uri) { err ->
                 showToastMessage(err)
@@ -453,33 +498,89 @@ fun ITCommandsApp(
     val showAddChecklistFab = currentRoute == ROUTE_CHECKLISTS
     val showAddContactFab = currentRoute == ROUTE_CONTACTS
 
-    // Handle reminder notification deep-link into Contracts & Renewals
-    LaunchedEffect(activity?.intent) {
-        val targetRoute = activity?.intent?.getStringExtra(ContractReminderWorker.EXTRA_TARGET_ROUTE)
-        if (targetRoute == ContractReminderWorker.ROUTE_CONTRACTS_TARGET) {
-            activity.intent.removeExtra(ContractReminderWorker.EXTRA_TARGET_ROUTE)
-            navController.navigate(ROUTE_CONTRACTS) {
-                launchSingleTop = true
+    fun triggerAppUnlock() {
+        val hostActivity = activity
+        if (hostActivity == null) {
+            appLockError = "امکان دسترسی به Activity برای احراز هویت وجود ندارد."
+            appLockNeedsSetup = false
+            return
+        }
+        when (val avail = AppLockHelper.checkAvailability(hostActivity)) {
+            VaultAuthAvailability.Ready -> {
+                appLockError = null
+                appLockNeedsSetup = false
+                AppLockHelper.authenticate(
+                    activity = hostActivity,
+                    onSuccess = {
+                        appUnlockedInSession = true
+                        appLockError = null
+                        appLockNeedsSetup = false
+                    },
+                    onError = { msg, needsSetup ->
+                        appLockError = msg
+                        appLockNeedsSetup = needsSetup
+                    }
+                )
+            }
+            VaultAuthAvailability.NeedsDeviceSecuritySetup -> {
+                appLockError = "روی این دستگاه قفل صفحه یا اثر انگشت تنظیم نشده است. ابتدا در تنظیمات دستگاه قفل صفحه بسازید."
+                appLockNeedsSetup = true
+            }
+            is VaultAuthAvailability.Unavailable -> {
+                appLockError = avail.reasonFa
+                appLockNeedsSetup = false
             }
         }
     }
 
-    // Enable FLAG_SECURE only while Credential Vault tab is displayed to block screenshots & Recent Apps preview.
-    DisposableEffect(currentRoute, activity) {
+    // Handle reminder notification deep-links into Contracts or Manage/Backup screen
+    LaunchedEffect(latestIntent, activity?.intent) {
+        val activeIntent = latestIntent ?: activity?.intent
+        val targetRoute = activeIntent?.getStringExtra(ContractReminderWorker.EXTRA_TARGET_ROUTE)
+        when (targetRoute) {
+            ContractReminderWorker.ROUTE_CONTRACTS_TARGET -> {
+                activeIntent.removeExtra(ContractReminderWorker.EXTRA_TARGET_ROUTE)
+                navController.navigate(ROUTE_CONTRACTS) {
+                    launchSingleTop = true
+                }
+            }
+            BackupReminderWorker.ROUTE_MANAGE_TARGET -> {
+                activeIntent.removeExtra(ContractReminderWorker.EXTRA_TARGET_ROUTE)
+                navController.navigate(ROUTE_MANAGE) {
+                    launchSingleTop = true
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(showAppLockOverlay) {
+        if (showAppLockOverlay) {
+            if (!appPromptAutoLaunched) {
+                appPromptAutoLaunched = true
+                triggerAppUnlock()
+            }
+        } else {
+            appPromptAutoLaunched = false
+        }
+    }
+
+    // Enable FLAG_SECURE while Vault or App Biometric Lock overlay is active
+    val shouldSecureWindow = currentRoute == ROUTE_VAULT || showAppLockOverlay
+    DisposableEffect(shouldSecureWindow, activity) {
         val window = activity?.window
-        if (currentRoute == ROUTE_VAULT) {
+        if (shouldSecureWindow) {
             window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         } else {
             window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
         onDispose {
-            if (currentRoute == ROUTE_VAULT) {
+            if (shouldSecureWindow) {
                 window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
             }
         }
     }
 
-    // Re-lock Credential Vault & flush Auto-Drafts immediately on background/pause.
+    // Re-lock App & Credential Vault and flush Auto-Drafts immediately on background/pause.
     DisposableEffect(lifecycleOwner, activity) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
@@ -487,9 +588,11 @@ fun ITCommandsApp(
             }
             if (event == Lifecycle.Event.ON_STOP &&
                 activity?.isChangingConfigurations != true &&
-                !vaultViewModel.awaitingExternalPicker
+                !vaultViewModel.awaitingExternalPicker &&
+                !viewModel.awaitingExternalPicker
             ) {
                 vaultViewModel.lockVault()
+                appUnlockedInSession = false
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -847,12 +950,14 @@ fun ITCommandsApp(
                                     onAttachMedia = { cmd -> attachChoiceTarget = cmd },
                                     onUploadGeneralPhoto = {
                                         pendingAttachCommandId = AttachmentEntity.GENERAL_LIBRARY_ID
+                                        viewModel.awaitingExternalPicker = true
                                         photoPickerLauncher.launch(
                                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                         )
                                     },
                                     onUploadGeneralFile = {
                                         pendingAttachCommandId = AttachmentEntity.GENERAL_LIBRARY_ID
+                                        viewModel.awaitingExternalPicker = true
                                         filePickerLauncher.launch(arrayOf("*/*"))
                                     },
                                     onViewAttachment = ::handleViewAttachment,
@@ -900,6 +1005,12 @@ fun ITCommandsApp(
                                         navController.navigate("category_detail/${cmd.categoryId}") {
                                             launchSingleTop = true
                                         }
+                                    },
+                                    onSaveSelectionToCommands = { selectedText, linkedCategoryId ->
+                                        openNewCommand(
+                                            categoryId = linkedCategoryId.orEmpty(),
+                                            prefilledCommand = selectedText
+                                        )
                                     }
                                 )
                             }
@@ -939,6 +1050,12 @@ fun ITCommandsApp(
                                                 exitEditorRoute(ROUTE_NOTE_EDITOR)
                                                 showToastMessage(if (isNew) "یادداشت جدید ذخیره شد" else "تغییرات یادداشت ذخیره شد")
                                             }
+                                        },
+                                        onSaveSelectionToCommands = { selectedText, linkedCategoryId ->
+                                            openNewCommand(
+                                                categoryId = linkedCategoryId.orEmpty(),
+                                                prefilledCommand = selectedText
+                                            )
                                         }
                                     )
                                 }
@@ -1203,6 +1320,7 @@ fun ITCommandsApp(
                                         onToggleSshSaveSecret = remoteViewModel::toggleSshSaveSecret,
                                         onSshNotesChange = remoteViewModel::updateSshNotes,
                                         onPickPrivateKeyFile = {
+                                            viewModel.awaitingExternalPicker = true
                                             sshPrivateKeyPickerLauncher.launch(arrayOf("*/*"))
                                         },
                                         onSaveSshProfile = {
@@ -1258,6 +1376,7 @@ fun ITCommandsApp(
                                         gitHubPushState = gitHubPushState,
                                         sampleManifestJson = remember { viewModel.getSampleManifestTemplate() },
                                         onCheckOnlineUpdate = viewModel::checkOnlineUpdates,
+                                        onSaveManifestUrl = viewModel::saveManifestUrl,
                                         onApplyUpdate = viewModel::applyManifestUpdate,
                                         onClearUpdateState = viewModel::clearUpdateState,
                                         onSaveGitHubSyncConfig = { repo, branch, filePath, token, autoPush, pushNow ->
@@ -1299,12 +1418,33 @@ fun ITCommandsApp(
                                         },
                                         onOpenChangelog = { showChangelogDialog = true },
                                         onOpenCatalog = { navigateToSection(ROUTE_MENU) },
+                                        selectiveSyncState = selectiveSyncState,
+                                        onTwoWaySelectiveSync = viewModel::twoWaySelectiveSync,
+                                        onPullSelectiveSync = viewModel::pullSelectiveSync,
+                                        onPushSelectiveSync = viewModel::pushSelectiveSync,
+                                        onRestoreLastSelectiveSnapshot = {
+                                            viewModel.restoreLastSelectiveSnapshot { res ->
+                                                res.onSuccess { showToastMessage(it) }
+                                                    .onFailure { showToastMessage(it.localizedMessage ?: "خطا در بازیابی اسنپ‌شات") }
+                                            }
+                                        },
+                                        onClearSelectiveSyncState = viewModel::clearSelectiveSyncState,
                                         fullBackupState = fullBackupState,
                                         onExportFullBackup = viewModel::exportFullBackupToUri,
+                                        onExportEncryptedFullBackup = viewModel::exportEncryptedFullBackupToUri,
                                         onInspectFullBackup = viewModel::inspectBackupArchive,
+                                        onUnlockAndInspectEncryptedBackup = viewModel::unlockAndInspectEncryptedBackup,
                                         onConfirmRestoreFullBackup = viewModel::confirmRestoreFullBackup,
                                         onDismissBackupPreview = viewModel::dismissBackupPreview,
-                                        onClearFullBackupState = viewModel::clearFullBackupState
+                                        onClearFullBackupState = viewModel::clearFullBackupState,
+                                        onToggleWeeklyBackupReminder = viewModel::setWeeklyBackupReminderEnabled,
+                                        onSetAppBiometricLockEnabled = { enabled ->
+                                            if (enabled) appUnlockedInSession = true
+                                            viewModel.setAppBiometricLockEnabled(enabled)
+                                        },
+                                        onSetAwaitingExternalPicker = { awaiting ->
+                                            viewModel.awaitingExternalPicker = awaiting
+                                        }
                                     )
                                 }
                             }
@@ -1321,12 +1461,14 @@ fun ITCommandsApp(
             onDismiss = { attachChoiceTarget = null },
             onPickPhoto = {
                 pendingAttachCommandId = targetCmd.id
+                viewModel.awaitingExternalPicker = true
                 photoPickerLauncher.launch(
                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                 )
             },
             onPickFile = {
                 pendingAttachCommandId = targetCmd.id
+                viewModel.awaitingExternalPicker = true
                 filePickerLauncher.launch(arrayOf("*/*"))
             }
         )
@@ -1476,6 +1618,7 @@ fun ITCommandsApp(
             isSaving = topologyUiState.isSaving,
             onUpdateForm = topologyViewModel::updateEditorForm,
             onPickDocument = {
+                viewModel.awaitingExternalPicker = true
                 topologyFilePickerLauncher.launch(
                     arrayOf("image/png", "image/jpeg", "image/webp", "application/pdf")
                 )
@@ -1566,6 +1709,25 @@ fun ITCommandsApp(
         ParameterBuilderSheet(
             item = cmd,
             placeholders = placeholders,
+            savedProfiles = uiState.allParameterProfiles,
+            onSaveProfile = { profileName, valuesJson ->
+                viewModel.saveParameterProfile(
+                    existingId = null,
+                    name = profileName,
+                    commandId = cmd.id,
+                    valuesJson = valuesJson
+                ) { res ->
+                    res.onSuccess { saved ->
+                        showToastMessage("پروفایل «${saved.name}» ذخیره شد")
+                    }.onFailure { err ->
+                        showToastMessage(err.localizedMessage ?: "خطا در ذخیره پروفایل")
+                    }
+                }
+            },
+            onDeleteProfile = { profileId ->
+                viewModel.deleteParameterProfile(profileId)
+                showToastMessage("پروفایل پارامتر حذف شد")
+            },
             onDismiss = { parameterTarget = null },
             onCopyReady = { id, readyCmd ->
                 viewModel.markCopied(id)
@@ -1715,6 +1877,17 @@ fun ITCommandsApp(
             onViewFullHistory = {
                 viewModel.dismissWhatsNewDialog()
                 showChangelogDialog = true
+            }
+        )
+    }
+
+    if (showAppLockOverlay) {
+        AppLockScreenOverlay(
+            authErrorMessage = appLockError,
+            needsDeviceSetup = appLockNeedsSetup,
+            onRequestUnlock = { triggerAppUnlock() },
+            onOpenDeviceSecuritySettings = {
+                VaultBiometricHelper.openDeviceSecuritySettings(context)
             }
         )
     }

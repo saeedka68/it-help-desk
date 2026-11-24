@@ -13,4 +13,5 @@
     <string name="cd_edit">ویرایش</string>
     <string name="cd_about">درباره نرم افزار</string>
     <string name="cd_app_logo">لوگوی برنامه IT Toolkit</string>
+    <string name="action_save_to_commands">ذخیره در دستورات</string>
 </resources>

@@ -254,12 +254,14 @@ data class CommandEditorFormState(
             editingCommand: CommandItemEntity?,
             initialCategoryId: String,
             categories: List<CommandCategoryEntity>,
-            recoveryDraft: CommandDraftDto? = null
+            recoveryDraft: CommandDraftDto? = null,
+            prefilledCommand: String = ""
         ): CommandEditorFormState {
             val initCat = editingCommand?.categoryId
                 ?: initialCategoryId.ifBlank { categories.firstOrNull()?.id.orEmpty() }
             val initTitle = editingCommand?.titleFa.orEmpty()
             val initCmd = editingCommand?.command.orEmpty()
+            val currentCmd = editingCommand?.command ?: prefilledCommand
             val initDesc = editingCommand?.descriptionFa.orEmpty()
             val initNotes = editingCommand?.notesFa.orEmpty()
             val initAdmin = editingCommand?.requiresAdmin ?: true
@@ -279,13 +281,17 @@ data class CommandEditorFormState(
                 initialShell = initShell,
                 selectedCategoryId = initCat,
                 titleFa = initTitle,
-                command = initCmd,
+                command = currentCmd,
                 descriptionFa = initDesc,
                 notesFa = initNotes,
                 requiresAdmin = initAdmin,
                 selectedShellPreset = initPreset,
                 customShellInput = initCustomShell,
-                availableRecoveryDraft = recoveryDraft?.takeIf { hasDraftContent(it, editingCommand) }
+                availableRecoveryDraft = if (prefilledCommand.isNotBlank()) {
+                    null
+                } else {
+                    recoveryDraft?.takeIf { hasDraftContent(it, editingCommand) }
+                }
             )
         }
 

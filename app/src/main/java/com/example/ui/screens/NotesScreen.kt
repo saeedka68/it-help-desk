@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.outlined.PushPin
@@ -50,6 +51,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +62,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -73,6 +77,9 @@ import com.example.data.local.NoteEntity
 import com.example.ui.MainUiState
 import com.example.ui.components.CloudPillButton
 import com.example.ui.components.CloudSurfaceCard
+import com.example.ui.components.normalizeSelectedCommandText
+import com.example.ui.components.rememberCapturingClipboardManager
+import com.example.ui.components.rememberNoteSelectionTextToolbar
 import com.example.ui.theme.LocalCloudTokens
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -96,6 +103,7 @@ fun NotesScreen(
     onDeleteNote: (NoteEntity) -> Unit,
     onOpenLinkedCategory: (String) -> Unit,
     onOpenLinkedCommand: (CommandItemEntity) -> Unit,
+    onSaveSelectionToCommands: (selectedCommandText: String, linkedCategoryId: String?) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val cloudTokens = LocalCloudTokens.current
@@ -387,7 +395,8 @@ fun NotesScreen(
                         onEdit = { onEditNote(note) },
                         onDelete = { deleteConfirmTarget = note },
                         onOpenLinkedCategory = onOpenLinkedCategory,
-                        onOpenLinkedCommand = onOpenLinkedCommand
+                        onOpenLinkedCommand = onOpenLinkedCommand,
+                        onSaveSelectionToCommands = onSaveSelectionToCommands
                     )
                 }
             }
@@ -405,7 +414,8 @@ private fun NoteCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onOpenLinkedCategory: (String) -> Unit,
-    onOpenLinkedCommand: (CommandItemEntity) -> Unit
+    onOpenLinkedCommand: (CommandItemEntity) -> Unit,
+    onSaveSelectionToCommands: (selectedCommandText: String, linkedCategoryId: String?) -> Unit
 ) {
     val cloudTokens = LocalCloudTokens.current
     val tagAccent = if (note.tag.isNotBlank()) {
@@ -664,19 +674,44 @@ private fun NoteCard(
                 }
             }
 
-            // Note body text
+            // Note body text (selectable with "ذخیره در دستورات" alongside Copy & Select All)
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
             ) {
-                Text(
-                    text = note.content,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp)
+                val saveToCommandsLabel = stringResource(R.string.action_save_to_commands)
+                val capturingClipboard = rememberCapturingClipboardManager()
+                val selectionToolbar = rememberNoteSelectionTextToolbar(
+                    saveToCommandsLabel = saveToCommandsLabel,
+                    canSaveSelection = { note.content.isNotBlank() },
+                    onSaveToCommands = { copyAction ->
+                        val rawSelected = if (copyAction != null) {
+                            capturingClipboard.captureSelectionFrom(copyAction)
+                        } else {
+                            ""
+                        }
+                        val normalized = normalizeSelectedCommandText(rawSelected)
+                        if (normalized.isNotBlank()) {
+                            onSaveSelectionToCommands(normalized, note.linkedCategoryId)
+                        }
+                    }
                 )
+                CompositionLocalProvider(
+                    LocalClipboardManager provides capturingClipboard,
+                    LocalTextToolbar provides selectionToolbar
+                ) {
+                    SelectionContainer {
+                        Text(
+                            text = note.content,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp)
+                                .testTag("note_content_text_${note.id}")
+                        )
+                    }
+                }
             }
 
             // Copy & Edit actions row

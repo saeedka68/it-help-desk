@@ -10,12 +10,16 @@ import com.example.data.GitHubPullResult
 import com.example.data.GitHubPushResult
 import com.example.data.GitHubTwoWaySyncResult
 import com.example.data.OnlineUpdateResult
+import com.example.data.SelectiveGitHubSyncRepository
+import com.example.data.SelectiveGitHubSyncResult
 import com.example.data.local.AppChangelogEntryDto
 import com.example.data.local.AppDatabase
 import com.example.data.local.AppPreferences
 import com.example.data.local.AppSettings
 import com.example.data.local.AttachmentEntity
 import com.example.data.local.AttachmentStorage
+import com.example.data.local.BackupContainerKind
+import com.example.data.local.BackupCrypto
 import com.example.data.local.BackupPreviewSummary
 import com.example.data.local.CatalogSnapshotStorage
 import com.example.data.local.ChangelogRepository
@@ -26,7 +30,10 @@ import com.example.data.local.DraftStorage
 import com.example.data.local.FullBackupManager
 import com.example.data.local.NoteDraftDto
 import com.example.data.local.NoteEntity
+import com.example.data.local.ParameterProfileEntity
 import com.example.data.local.SavedAttachmentFile
+import com.example.data.local.SelectiveSyncSnapshotStorage
+import com.example.data.worker.BackupReminderScheduler
 import com.example.data.network.BlacklistCheckResult
 import com.example.data.network.DeviceIpInfo
 import com.example.data.network.DnsLookupResult
@@ -85,10 +92,25 @@ sealed interface GitHubPushUiState {
     data class Error(val messageFa: String) : GitHubPushUiState
 }
 
+sealed interface SelectiveSyncUiState {
+    data object Idle : SelectiveSyncUiState
+    data object Syncing : SelectiveSyncUiState
+    data class Success(val messageFa: String) : SelectiveSyncUiState
+    data class Conflict(val remoteSha: String, val messageFa: String) : SelectiveSyncUiState
+    data class Error(val messageFa: String, val rolledBack: Boolean = false) : SelectiveSyncUiState
+}
+
 sealed interface FullBackupUiState {
     data object Idle : FullBackupUiState
     data class Working(val messageFa: String) : FullBackupUiState
-    data class PreviewReady(val summary: BackupPreviewSummary) : FullBackupUiState
+    data class PassphraseRequiredForRestore(
+        val sourceUri: Uri,
+        val errorFa: String? = null
+    ) : FullBackupUiState
+    data class PreviewReady(
+        val summary: BackupPreviewSummary,
+        val passphraseUsed: String? = null
+    ) : FullBackupUiState
     data class Success(val messageFa: String) : FullBackupUiState
     data class Error(val messageFa: String) : FullBackupUiState
 }
@@ -105,6 +127,7 @@ data class MainUiState(
     val allCommands: List<CommandItemEntity> = emptyList(),
     val allAttachments: List<AttachmentEntity> = emptyList(),
     val allNotes: List<NoteEntity> = emptyList(),
+    val allParameterProfiles: List<ParameterProfileEntity> = emptyList(),
     val searchQuery: String = "",
     val selectedFilter: HomeFilter = HomeFilter.ALL_CATEGORIES,
     val noteSearchQuery: String = "",
@@ -113,7 +136,8 @@ data class MainUiState(
     val selectedNoteLinkedOnly: Boolean = false,
     val highlightedCommandId: String? = null,
     val settings: AppSettings = AppSettings(),
-    val hasPreSyncSnapshot: Boolean = false
+    val hasPreSyncSnapshot: Boolean = false,
+    val hasSelectiveSyncSnapshot: Boolean = false
 ) {
     val attachmentsByCommandId: Map<String, List<AttachmentEntity>>
         get() = allAttachments.groupBy { it.commandId }
@@ -292,11 +316,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _whatsNewEntry = MutableStateFlow<AppChangelogEntryDto?>(null)
     val whatsNewEntry: StateFlow<AppChangelogEntryDto?> = _whatsNewEntry.asStateFlow()
 
+    private val _selectiveSyncUiState = MutableStateFlow<SelectiveSyncUiState>(SelectiveSyncUiState.Idle)
+    val selectiveSyncUiState: StateFlow<SelectiveSyncUiState> = _selectiveSyncUiState.asStateFlow()
+
     private val _fullBackupUiState = MutableStateFlow<FullBackupUiState>(FullBackupUiState.Idle)
     val fullBackupUiState: StateFlow<FullBackupUiState> = _fullBackupUiState.asStateFlow()
 
     private val preferences = AppPreferences(application)
+    private val selectiveSyncRepository = SelectiveGitHubSyncRepository(
+        dao = dao,
+        preferences = preferences,
+        snapshotStorage = SelectiveSyncSnapshotStorage(application)
+    )
     private val draftStorage = DraftStorage(application)
+
+    @Volatile
+    var awaitingExternalPicker: Boolean = false
 
     private val _noteEditorState = MutableStateFlow<NoteEditorFormState?>(null)
     val noteEditorState: StateFlow<NoteEditorFormState?> = _noteEditorState.asStateFlow()
@@ -398,7 +433,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         selectedNotePinnedOnly,
         selectedNoteLinkedOnly,
         highlightedCommandId,
-        _isSeeded
+        _isSeeded,
+        repository.parameterProfilesFlow
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val cats = values[0] as List<CommandCategoryEntity>
@@ -417,6 +453,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val noteLinkedOnly = values[10] as Boolean
         val highlightedCmd = values[11] as String?
         val seeded = values[12] as Boolean
+        @Suppress("UNCHECKED_CAST")
+        val parameterProfiles = values[13] as List<ParameterProfileEntity>
 
         val countByCategory = cmds.groupingBy { it.categoryId }.eachCount()
         val catsWithCount = cats.map { cat ->
@@ -433,6 +471,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             allCommands = cmds,
             allAttachments = attachments,
             allNotes = notes,
+            allParameterProfiles = parameterProfiles,
             searchQuery = query,
             selectedFilter = filter,
             noteSearchQuery = noteQuery,
@@ -441,7 +480,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             selectedNoteLinkedOnly = noteLinkedOnly,
             highlightedCommandId = highlightedCmd,
             settings = settings,
-            hasPreSyncSnapshot = repository.hasPreSyncSnapshot() || settings.lastSnapshotAt > 0L
+            hasPreSyncSnapshot = repository.hasPreSyncSnapshot() || settings.lastSnapshotAt > 0L,
+            hasSelectiveSyncSnapshot = selectiveSyncRepository.hasSnapshot() || settings.lastSelectiveSyncSnapshotAt > 0L
         )
     }.stateIn(
         scope = viewModelScope,
@@ -1423,14 +1463,183 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
     // endregion
 
-    // region Full Local Backup & Restore
+    // region Parameter Profiles
+    fun saveParameterProfile(
+        existingId: String?,
+        name: String,
+        commandId: String,
+        valuesJson: String,
+        notes: String = "",
+        onResult: (Result<ParameterProfileEntity>) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val res = runCatching {
+                val cleanName = name.trim()
+                require(cleanName.isNotEmpty()) { "لطفاً نام پروفایل پارامتر را وارد کنید." }
+                repository.saveParameterProfile(
+                    existingId = existingId,
+                    name = cleanName,
+                    commandId = commandId,
+                    valuesJson = valuesJson,
+                    notes = notes
+                )
+            }
+            onResult(res)
+        }
+    }
+
+    fun deleteParameterProfile(profileId: String) {
+        viewModelScope.launch {
+            repository.deleteParameterProfile(profileId)
+        }
+    }
+    // endregion
+
+    // region Selective Encrypted GitHub Sync (excludes Vault Passwords & Topology)
+    fun setSelectiveSyncFilePath(filePath: String) {
+        viewModelScope.launch {
+            preferences.setSelectiveSyncGitHubFilePath(filePath)
+        }
+    }
+
+    fun twoWaySelectiveSync(passphrase: String, filePath: String) {
+        viewModelScope.launch {
+            _selectiveSyncUiState.value = SelectiveSyncUiState.Syncing
+            when (val res = selectiveSyncRepository.twoWaySync(passphrase = passphrase, customPath = filePath)) {
+                is SelectiveGitHubSyncResult.AlreadySynced -> {
+                    _selectiveSyncUiState.value = SelectiveSyncUiState.Success(res.messageFa)
+                }
+                is SelectiveGitHubSyncResult.Synced -> {
+                    _selectiveSyncUiState.value = SelectiveSyncUiState.Success(res.messageFa)
+                }
+                is SelectiveGitHubSyncResult.Conflict -> {
+                    _selectiveSyncUiState.value = SelectiveSyncUiState.Conflict(res.remoteSha, res.messageFa)
+                }
+                is SelectiveGitHubSyncResult.Error -> {
+                    _selectiveSyncUiState.value = SelectiveSyncUiState.Error(res.messageFa, res.rolledBack)
+                }
+            }
+        }
+    }
+
+    fun pullSelectiveSync(passphrase: String, filePath: String) {
+        viewModelScope.launch {
+            _selectiveSyncUiState.value = SelectiveSyncUiState.Syncing
+            when (val res = selectiveSyncRepository.pullFromGitHub(passphrase = passphrase, customPath = filePath)) {
+                is SelectiveGitHubSyncResult.AlreadySynced -> {
+                    _selectiveSyncUiState.value = SelectiveSyncUiState.Success(res.messageFa)
+                }
+                is SelectiveGitHubSyncResult.Synced -> {
+                    _selectiveSyncUiState.value = SelectiveSyncUiState.Success(res.messageFa)
+                }
+                is SelectiveGitHubSyncResult.Conflict -> {
+                    _selectiveSyncUiState.value = SelectiveSyncUiState.Conflict(res.remoteSha, res.messageFa)
+                }
+                is SelectiveGitHubSyncResult.Error -> {
+                    _selectiveSyncUiState.value = SelectiveSyncUiState.Error(res.messageFa, res.rolledBack)
+                }
+            }
+        }
+    }
+
+    fun pushSelectiveSync(passphrase: String, filePath: String) {
+        viewModelScope.launch {
+            _selectiveSyncUiState.value = SelectiveSyncUiState.Syncing
+            when (val res = selectiveSyncRepository.pushToGitHub(passphrase = passphrase, customPath = filePath)) {
+                is SelectiveGitHubSyncResult.AlreadySynced -> {
+                    _selectiveSyncUiState.value = SelectiveSyncUiState.Success(res.messageFa)
+                }
+                is SelectiveGitHubSyncResult.Synced -> {
+                    _selectiveSyncUiState.value = SelectiveSyncUiState.Success(res.messageFa)
+                }
+                is SelectiveGitHubSyncResult.Conflict -> {
+                    _selectiveSyncUiState.value = SelectiveSyncUiState.Conflict(res.remoteSha, res.messageFa)
+                }
+                is SelectiveGitHubSyncResult.Error -> {
+                    _selectiveSyncUiState.value = SelectiveSyncUiState.Error(res.messageFa, res.rolledBack)
+                }
+            }
+        }
+    }
+
+    fun restoreLastSelectiveSnapshot(onResult: (Result<String>) -> Unit = {}) {
+        viewModelScope.launch {
+            val res = selectiveSyncRepository.restoreLastSnapshot()
+            res.onSuccess { msg ->
+                _selectiveSyncUiState.value = SelectiveSyncUiState.Success(msg)
+            }.onFailure { err ->
+                _selectiveSyncUiState.value = SelectiveSyncUiState.Error(
+                    err.localizedMessage ?: "خطا در بازیابی اسنپ‌شات انتخابی"
+                )
+            }
+            onResult(res)
+        }
+    }
+
+    fun clearSelectiveSyncState() {
+        _selectiveSyncUiState.value = SelectiveSyncUiState.Idle
+    }
+    // endregion
+
+    // region Security, Biometric App Lock & Weekly Backup Reminder
+    fun setWeeklyBackupReminderEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setWeeklyBackupReminderEnabled(enabled)
+            if (enabled) {
+                BackupReminderScheduler.scheduleWeekly(getApplication())
+            } else {
+                BackupReminderScheduler.cancelWeekly(getApplication())
+            }
+        }
+    }
+
+    fun setAppBiometricLockEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferences.setAppBiometricLockEnabled(enabled)
+        }
+    }
+    // endregion
+
+    // region Full Encrypted Local Backup & Restore
+    fun exportEncryptedFullBackupToUri(outputUri: Uri, passphrase: String) {
+        viewModelScope.launch {
+            BackupCrypto.validateCreationPassphrase(passphrase).onFailure { err ->
+                _fullBackupUiState.value = FullBackupUiState.Error(
+                    err.localizedMessage ?: "رمز عبور انتخابی معتبر نیست."
+                )
+                return@launch
+            }
+            _fullBackupUiState.value = FullBackupUiState.Working(
+                "در حال رمزنگاری (AES-256-GCM) تمام جداول، تنظیمات و فایل‌های توپولوژی..."
+            )
+            val res = FullBackupManager.exportEncryptedBackupToUri(
+                context = getApplication(),
+                dao = dao,
+                preferences = preferences,
+                outputUri = outputUri,
+                passphrase = passphrase
+            )
+            res.onSuccess { summary ->
+                val sizeKb = (summary.archiveBytesCount / 1024L).coerceAtLeast(1L)
+                _fullBackupUiState.value = FullBackupUiState.Success(
+                    "بکاپ کامل رمزنگاری‌شده با موفقیت ذخیره شد (${summary.totalRecords} رکورد، ${summary.topologyFileCount} فایل نقشه، حدود $sizeKb کیلوبایت)."
+                )
+            }.onFailure { err ->
+                _fullBackupUiState.value = FullBackupUiState.Error(
+                    err.localizedMessage ?: "خطا در ایجاد فایل بکاپ رمزنگاری‌شده"
+                )
+            }
+        }
+    }
+
     fun exportFullBackupToUri(outputUri: Uri) {
         viewModelScope.launch {
             _fullBackupUiState.value = FullBackupUiState.Working("در حال جمع‌آوری تمام جداول و فایل‌های توپولوژی...")
             val res = FullBackupManager.exportBackupToUri(
                 context = getApplication(),
                 dao = dao,
-                outputUri = outputUri
+                outputUri = outputUri,
+                preferences = preferences
             )
             res.onSuccess { summary ->
                 val sizeKb = (summary.archiveBytesCount / 1024L).coerceAtLeast(1L)
@@ -1447,16 +1656,67 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun inspectBackupArchive(inputUri: Uri) {
         viewModelScope.launch {
-            _fullBackupUiState.value = FullBackupUiState.Working("در حال بررسی و اعتبارسنجی فایل بکاپ...")
+            _fullBackupUiState.value = FullBackupUiState.Working("در حال بررسی ساختار فایل بکاپ...")
+            val kindRes = FullBackupManager.detectBackupContainerKind(getApplication(), inputUri)
+            kindRes.onFailure { err ->
+                _fullBackupUiState.value = FullBackupUiState.Error(
+                    err.localizedMessage ?: "فایل بکاپ انتخاب‌شده قابل خواندن نیست."
+                )
+                return@launch
+            }
+            when (kindRes.getOrThrow()) {
+                BackupContainerKind.ENCRYPTED_V2 -> {
+                    _fullBackupUiState.value = FullBackupUiState.PassphraseRequiredForRestore(sourceUri = inputUri)
+                }
+                BackupContainerKind.LEGACY_ZIP -> {
+                    val res = FullBackupManager.inspectBackupUri(
+                        context = getApplication(),
+                        inputUri = inputUri
+                    )
+                    res.onSuccess { summary ->
+                        _fullBackupUiState.value = FullBackupUiState.PreviewReady(
+                            summary = summary,
+                            passphraseUsed = null
+                        )
+                    }.onFailure { err ->
+                        _fullBackupUiState.value = FullBackupUiState.Error(
+                            err.localizedMessage ?: "فایل بکاپ انتخاب‌شده نامعتبر یا آسیب‌دیده است."
+                        )
+                    }
+                }
+                BackupContainerKind.UNKNOWN -> {
+                    _fullBackupUiState.value = FullBackupUiState.Error(
+                        "فرمت فایل انتخاب‌شده معتبر نیست. تنها فایل‌های بکاپ IT Toolkit (.itbak یا ZIP) پشتیبانی می‌شوند."
+                    )
+                }
+            }
+        }
+    }
+
+    fun unlockAndInspectEncryptedBackup(inputUri: Uri, passphrase: String) {
+        viewModelScope.launch {
+            if (passphrase.isBlank()) {
+                _fullBackupUiState.value = FullBackupUiState.PassphraseRequiredForRestore(
+                    sourceUri = inputUri,
+                    errorFa = "لطفاً رمز عبور فایل بکاپ را وارد کنید."
+                )
+                return@launch
+            }
+            _fullBackupUiState.value = FullBackupUiState.Working("در حال رمزگشایی و اعتبارسنجی فایل بکاپ...")
             val res = FullBackupManager.inspectBackupUri(
                 context = getApplication(),
-                inputUri = inputUri
+                inputUri = inputUri,
+                passphrase = passphrase
             )
             res.onSuccess { summary ->
-                _fullBackupUiState.value = FullBackupUiState.PreviewReady(summary)
+                _fullBackupUiState.value = FullBackupUiState.PreviewReady(
+                    summary = summary,
+                    passphraseUsed = passphrase
+                )
             }.onFailure { err ->
-                _fullBackupUiState.value = FullBackupUiState.Error(
-                    err.localizedMessage ?: "فایل بکاپ انتخاب‌شده نامعتبر یا آسیب‌دیده است."
+                _fullBackupUiState.value = FullBackupUiState.PassphraseRequiredForRestore(
+                    sourceUri = inputUri,
+                    errorFa = err.localizedMessage ?: "رمز عبور اشتباه است یا فایل بکاپ آسیب دیده است."
                 )
             }
         }
@@ -1465,12 +1725,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun confirmRestoreFullBackup() {
         val current = _fullBackupUiState.value as? FullBackupUiState.PreviewReady ?: return
         val sourceUri = current.summary.sourceUri
+        val passphrase = current.passphraseUsed
         viewModelScope.launch {
-            _fullBackupUiState.value = FullBackupUiState.Working("در حال بازیابی دیتابیس و فایل‌های داخلی...")
+            _fullBackupUiState.value = FullBackupUiState.Working("در حال بازیابی امن دیتابیس، تنظیمات و فایل‌های داخلی...")
             val res = FullBackupManager.restoreBackupFromUri(
                 context = getApplication(),
                 dao = dao,
-                inputUri = sourceUri
+                inputUri = sourceUri,
+                preferences = preferences,
+                passphrase = passphrase
             )
             res.onSuccess { summary ->
                 val missingSuffix = if (summary.missingTopologyFilesCount > 0) {
@@ -1481,14 +1744,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }.onFailure { err ->
                 _fullBackupUiState.value = FullBackupUiState.Error(
-                    err.localizedMessage ?: "بازیابی بکاپ ناموفق بود؛ داده‌های قبلی دست‌نخورده باقی ماندند."
+                    err.localizedMessage ?: "بازیابی بکاپ ناموفق بود؛ داده‌های قبلی به حالت امن قبلی بازگردانده شدند."
                 )
             }
         }
     }
 
     fun dismissBackupPreview() {
-        if (_fullBackupUiState.value is FullBackupUiState.PreviewReady) {
+        val current = _fullBackupUiState.value
+        if (current is FullBackupUiState.PreviewReady || current is FullBackupUiState.PassphraseRequiredForRestore) {
             _fullBackupUiState.value = FullBackupUiState.Idle
         }
     }
@@ -1647,16 +1911,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _noteEditorState.value = null
     }
 
-    fun openNewCommandEditor(categoryId: String = "") {
+    fun openNewCommandEditor(categoryId: String = "", prefilledCommand: String = "") {
         val targetKey = DraftStorage.KEY_NEW
-        val existingDraft = _commandDrafts.value[targetKey] ?: draftStorage.getCommandDraft(targetKey)
+        val normalizedPrefill = com.example.ui.components.normalizeSelectedCommandText(prefilledCommand)
+        val existingDraft = if (normalizedPrefill.isNotBlank()) {
+            null
+        } else {
+            _commandDrafts.value[targetKey] ?: draftStorage.getCommandDraft(targetKey)
+        }
         val categories = uiState.value.allCategoriesRaw
         _commandDraftSavedAt.value = null
         _commandEditorState.value = CommandEditorFormState.fromCommand(
             editingCommand = null,
             initialCategoryId = categoryId,
             categories = categories,
-            recoveryDraft = existingDraft
+            recoveryDraft = existingDraft,
+            prefilledCommand = normalizedPrefill
         )
     }
 

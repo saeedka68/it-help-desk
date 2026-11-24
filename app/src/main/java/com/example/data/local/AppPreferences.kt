@@ -15,13 +15,16 @@ import kotlinx.coroutines.flow.map
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "it_commands_prefs")
 
-const val DEFAULT_MANIFEST_URL =
-    "https://raw.githubusercontent.com/saeedka68/it-help-desk/main/update.json"
+const val RELEASES_MANIFEST_URL =
+    "https://raw.githubusercontent.com/saeedka68/it-help-desk-releases/main/update.json"
+
+const val DEFAULT_MANIFEST_URL = RELEASES_MANIFEST_URL
 
 const val DEFAULT_GITHUB_REPO = "saeedka68/it-help-desk"
 const val DEFAULT_GITHUB_BRANCH = "main"
 const val DEFAULT_GITHUB_FILE_PATH = "update.json"
 const val DEFAULT_VAULT_GITHUB_FILE_PATH = "data/vault_sync.enc.json"
+const val DEFAULT_SELECTIVE_SYNC_GITHUB_FILE_PATH = "data/workspace_sync.enc.json"
 
 data class AppSettings(
     val catalogVersion: String = SeedCatalog.BUNDLED_VERSION,
@@ -48,7 +51,18 @@ data class AppSettings(
     val lastVaultSyncMessage: String = "",
     val lastVaultSnapshotAt: Long = 0L,
     val lastSeenAppVersionCode: Int = 0,
-    val checklistsStarterSeeded: Boolean = false
+    val checklistsStarterSeeded: Boolean = false,
+    // Selective Encrypted Workspace GitHub Sync (excludes passwords & topologies)
+    val selectiveSyncGitHubFilePath: String = DEFAULT_SELECTIVE_SYNC_GITHUB_FILE_PATH,
+    val lastSelectiveSyncGitHubFileSha: String = "",
+    val hasPendingSelectiveSyncChanges: Boolean = false,
+    val lastSelectiveSyncAt: Long = 0L,
+    val lastSelectiveSyncMessage: String = "",
+    val lastSelectiveSyncSnapshotAt: Long = 0L,
+    // Weekly Backup Reminder & App Biometric Lock
+    val weeklyBackupReminderEnabled: Boolean = false,
+    val lastLocalBackupAt: Long = 0L,
+    val appBiometricLockEnabled: Boolean = false
 )
 
 class AppPreferences(private val context: Context) {
@@ -78,6 +92,17 @@ class AppPreferences(private val context: Context) {
         val LAST_VAULT_SNAPSHOT_AT = longPreferencesKey("last_vault_snapshot_at")
         val LAST_SEEN_APP_VERSION_CODE = intPreferencesKey("last_seen_app_version_code")
         val CHECKLISTS_STARTER_SEEDED = booleanPreferencesKey("checklists_starter_seeded")
+        // Selective Sync keys
+        val SELECTIVE_SYNC_FILE_PATH = stringPreferencesKey("selective_sync_github_file_path")
+        val LAST_SELECTIVE_SYNC_SHA = stringPreferencesKey("last_selective_sync_github_file_sha")
+        val HAS_PENDING_SELECTIVE_CHANGES = booleanPreferencesKey("has_pending_selective_changes")
+        val LAST_SELECTIVE_SYNC_AT = longPreferencesKey("last_selective_sync_at")
+        val LAST_SELECTIVE_SYNC_MESSAGE = stringPreferencesKey("last_selective_sync_message")
+        val LAST_SELECTIVE_SNAPSHOT_AT = longPreferencesKey("last_selective_snapshot_at")
+        // Weekly backup reminder & App Biometric lock
+        val WEEKLY_BACKUP_REMINDER_ENABLED = booleanPreferencesKey("weekly_backup_reminder_enabled")
+        val LAST_LOCAL_BACKUP_AT = longPreferencesKey("last_local_backup_at")
+        val APP_BIOMETRIC_LOCK_ENABLED = booleanPreferencesKey("app_biometric_lock_enabled")
     }
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -86,7 +111,7 @@ class AppPreferences(private val context: Context) {
         val encryptedToken = prefs[Keys.GITHUB_TOKEN_ENC].orEmpty()
         AppSettings(
             catalogVersion = prefs[Keys.CATALOG_VERSION] ?: SeedCatalog.BUNDLED_VERSION,
-            remoteManifestUrl = prefs[Keys.REMOTE_MANIFEST_URL] ?: DEFAULT_MANIFEST_URL,
+            remoteManifestUrl = prefs[Keys.REMOTE_MANIFEST_URL]?.takeIf { it.isNotBlank() } ?: DEFAULT_MANIFEST_URL,
             lastUpdateCheckAt = prefs[Keys.LAST_UPDATE_CHECK_AT] ?: 0L,
             lastUpdateMessage = prefs[Keys.LAST_UPDATE_MESSAGE] ?: "",
             themeMode = themeMode,
@@ -109,7 +134,17 @@ class AppPreferences(private val context: Context) {
             lastVaultSyncMessage = prefs[Keys.LAST_VAULT_SYNC_MESSAGE] ?: "",
             lastVaultSnapshotAt = prefs[Keys.LAST_VAULT_SNAPSHOT_AT] ?: 0L,
             lastSeenAppVersionCode = prefs[Keys.LAST_SEEN_APP_VERSION_CODE] ?: 0,
-            checklistsStarterSeeded = prefs[Keys.CHECKLISTS_STARTER_SEEDED] ?: false
+            checklistsStarterSeeded = prefs[Keys.CHECKLISTS_STARTER_SEEDED] ?: false,
+            selectiveSyncGitHubFilePath = prefs[Keys.SELECTIVE_SYNC_FILE_PATH]?.takeIf { it.isNotBlank() }
+                ?: DEFAULT_SELECTIVE_SYNC_GITHUB_FILE_PATH,
+            lastSelectiveSyncGitHubFileSha = prefs[Keys.LAST_SELECTIVE_SYNC_SHA] ?: "",
+            hasPendingSelectiveSyncChanges = prefs[Keys.HAS_PENDING_SELECTIVE_CHANGES] ?: false,
+            lastSelectiveSyncAt = prefs[Keys.LAST_SELECTIVE_SYNC_AT] ?: 0L,
+            lastSelectiveSyncMessage = prefs[Keys.LAST_SELECTIVE_SYNC_MESSAGE] ?: "",
+            lastSelectiveSyncSnapshotAt = prefs[Keys.LAST_SELECTIVE_SNAPSHOT_AT] ?: 0L,
+            weeklyBackupReminderEnabled = prefs[Keys.WEEKLY_BACKUP_REMINDER_ENABLED] ?: false,
+            lastLocalBackupAt = prefs[Keys.LAST_LOCAL_BACKUP_AT] ?: 0L,
+            appBiometricLockEnabled = prefs[Keys.APP_BIOMETRIC_LOCK_ENABLED] ?: false
         )
     }
 
@@ -137,7 +172,10 @@ class AppPreferences(private val context: Context) {
     }
 
     suspend fun setRemoteManifestUrl(url: String) {
-        context.dataStore.edit { it[Keys.REMOTE_MANIFEST_URL] = url.trim() }
+        val cleanUrl = url.trim()
+        if (cleanUrl.isNotBlank()) {
+            context.dataStore.edit { it[Keys.REMOTE_MANIFEST_URL] = cleanUrl }
+        }
     }
 
     suspend fun setGitHubAutoPushEnabled(enabled: Boolean) {
@@ -173,6 +211,7 @@ class AppPreferences(private val context: Context) {
             }
             if (oldRepo != cleanRepo || oldBranch != cleanBranch) {
                 prefs[Keys.LAST_VAULT_GITHUB_FILE_SHA] = ""
+                prefs[Keys.LAST_SELECTIVE_SYNC_SHA] = ""
             }
             prefs[Keys.GITHUB_REPO] = cleanRepo
             prefs[Keys.GITHUB_BRANCH] = cleanBranch
@@ -343,4 +382,102 @@ class AppPreferences(private val context: Context) {
             prefs[Keys.LAST_VAULT_SYNC_MESSAGE] = message
         }
     }
+
+    // Selective Workspace GitHub Sync Helpers
+    suspend fun markSelectiveSyncChangesPending(pending: Boolean = true) {
+        context.dataStore.edit { it[Keys.HAS_PENDING_SELECTIVE_CHANGES] = pending }
+    }
+
+    suspend fun setSelectiveSyncGitHubFilePath(filePath: String) {
+        val cleanPath = filePath.trim().trimStart('/').ifBlank { DEFAULT_SELECTIVE_SYNC_GITHUB_FILE_PATH }
+        context.dataStore.edit { prefs ->
+            val oldPath = prefs[Keys.SELECTIVE_SYNC_FILE_PATH] ?: DEFAULT_SELECTIVE_SYNC_GITHUB_FILE_PATH
+            if (oldPath != cleanPath) {
+                prefs[Keys.LAST_SELECTIVE_SYNC_SHA] = ""
+            }
+            prefs[Keys.SELECTIVE_SYNC_FILE_PATH] = cleanPath
+        }
+    }
+
+    suspend fun recordSelectiveSync(
+        newFileSha: String? = null,
+        clearPendingChanges: Boolean? = null,
+        message: String,
+        syncedAt: Long = System.currentTimeMillis()
+    ) {
+        context.dataStore.edit { prefs ->
+            if (!newFileSha.isNullOrBlank()) {
+                prefs[Keys.LAST_SELECTIVE_SYNC_SHA] = newFileSha
+            }
+            if (clearPendingChanges != null) {
+                prefs[Keys.HAS_PENDING_SELECTIVE_CHANGES] = !clearPendingChanges
+            }
+            prefs[Keys.LAST_SELECTIVE_SYNC_AT] = syncedAt
+            prefs[Keys.LAST_SELECTIVE_SYNC_MESSAGE] = message
+        }
+    }
+
+    suspend fun recordSelectiveSyncSnapshot(snapshotAt: Long) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.LAST_SELECTIVE_SNAPSHOT_AT] = snapshotAt
+        }
+    }
+
+    suspend fun restoreSelectiveSyncSnapshotState(
+        lastFileSha: String,
+        hasPendingChanges: Boolean,
+        message: String
+    ) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.LAST_SELECTIVE_SYNC_SHA] = lastFileSha
+            prefs[Keys.HAS_PENDING_SELECTIVE_CHANGES] = hasPendingChanges
+            prefs[Keys.LAST_SELECTIVE_SYNC_MESSAGE] = message
+        }
+    }
+
+    // Weekly Backup Reminder & App Biometric Lock
+    suspend fun setWeeklyBackupReminderEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.WEEKLY_BACKUP_REMINDER_ENABLED] = enabled
+        }
+    }
+
+    suspend fun recordLocalBackupExport(exportedAt: Long = System.currentTimeMillis()) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.LAST_LOCAL_BACKUP_AT] = exportedAt
+        }
+    }
+
+    suspend fun setAppBiometricLockEnabled(enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.APP_BIOMETRIC_LOCK_ENABLED] = enabled
+        }
+    }
+
+    suspend fun applyRestoredSafeSettings(
+        themeMode: ThemeMode,
+        catalogVersion: String,
+        remoteManifestUrl: String,
+        githubRepo: String,
+        githubBranch: String,
+        githubFilePath: String,
+        selectiveSyncFilePath: String,
+        vaultGitHubFilePath: String,
+        weeklyBackupReminderEnabled: Boolean,
+        appBiometricLockEnabled: Boolean
+    ) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.THEME_MODE] = themeMode.name
+            if (catalogVersion.isNotBlank()) prefs[Keys.CATALOG_VERSION] = catalogVersion
+            if (remoteManifestUrl.isNotBlank()) prefs[Keys.REMOTE_MANIFEST_URL] = remoteManifestUrl
+            if (githubRepo.isNotBlank()) prefs[Keys.GITHUB_REPO] = githubRepo
+            if (githubBranch.isNotBlank()) prefs[Keys.GITHUB_BRANCH] = githubBranch
+            if (githubFilePath.isNotBlank()) prefs[Keys.GITHUB_FILE_PATH] = githubFilePath
+            if (selectiveSyncFilePath.isNotBlank()) prefs[Keys.SELECTIVE_SYNC_FILE_PATH] = selectiveSyncFilePath
+            if (vaultGitHubFilePath.isNotBlank()) prefs[Keys.VAULT_GITHUB_FILE_PATH] = vaultGitHubFilePath
+            prefs[Keys.WEEKLY_BACKUP_REMINDER_ENABLED] = weeklyBackupReminderEnabled
+            prefs[Keys.APP_BIOMETRIC_LOCK_ENABLED] = appBiometricLockEnabled
+        }
+    }
 }
+

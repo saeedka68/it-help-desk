@@ -309,7 +309,7 @@ fun CommandCard(
                 ) {
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.Top
                     ) {
                         Text(
                             text = shellPromptPrefix(item.shellType),

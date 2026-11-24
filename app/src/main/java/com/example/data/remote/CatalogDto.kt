@@ -100,3 +100,113 @@ data class VaultEncryptedEnvelopeDto(
     val updatedAt: Long = 0L
 )
 
+@JsonClass(generateAdapter = true)
+data class SelectiveSyncCategoryDto(
+    val id: String,
+    val titleFa: String,
+    val subtitleFa: String = "",
+    val iconKey: String = "custom",
+    val accentHex: Long = 0xFF1565C0L,
+    val sortOrder: Int = 100,
+    val isCustom: Boolean = false,
+    val updatedAt: Long = 0L
+)
+
+@JsonClass(generateAdapter = true)
+data class SelectiveSyncCommandDto(
+    val id: String,
+    val categoryId: String,
+    val command: String,
+    val titleFa: String,
+    val descriptionFa: String,
+    val notesFa: String = "",
+    val shellType: String = "PowerShell",
+    val requiresAdmin: Boolean = true,
+    val isFavorite: Boolean = false,
+    val isCustom: Boolean = false,
+    val lastCopiedAt: Long = 0L,
+    val copyCount: Int = 0,
+    val sortOrder: Int = 100,
+    val updatedAt: Long = 0L
+)
+
+@JsonClass(generateAdapter = true)
+data class SelectiveSyncNoteDto(
+    val id: String,
+    val title: String,
+    val content: String,
+    val tag: String = "",
+    val linkedCategoryId: String? = null,
+    val linkedCategoryTitleSnapshot: String = "",
+    val linkedCommandId: String? = null,
+    val linkedCommandTitleSnapshot: String = "",
+    val isPinned: Boolean = false,
+    val updatedAt: Long = 0L
+)
+
+@JsonClass(generateAdapter = true)
+data class SelectiveSyncContractDto(
+    val id: String,
+    val title: String,
+    val partyOrVendor: String = "",
+    val category: String = "",
+    val contractCode: String = "",
+    val startDateMillis: Long,
+    val endDateMillis: Long,
+    val reminderDaysBefore: Int = 30,
+    val autoNotify: Boolean = true,
+    val notes: String = "",
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L
+)
+
+@JsonClass(generateAdapter = true)
+data class SelectiveSyncChecklistDto(
+    val id: String,
+    val title: String,
+    val category: String = "",
+    val description: String = "",
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L
+)
+
+@JsonClass(generateAdapter = true)
+data class SelectiveSyncChecklistStepDto(
+    val id: String,
+    val checklistId: String,
+    val title: String,
+    val isCompleted: Boolean = false,
+    val sortOrder: Int = 0
+)
+
+@JsonClass(generateAdapter = true)
+data class SelectiveSyncParameterProfileDto(
+    val id: String,
+    val name: String,
+    val commandId: String = "",
+    val valuesJson: String = "{}",
+    val notes: String = "",
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L
+)
+
+/**
+ * Selective workspace payload for GitHub sync.
+ * Deliberately excludes Credential Vault passwords, remote SSH/RDP secrets, and Topology maps/images.
+ */
+@JsonClass(generateAdapter = true)
+data class SelectiveWorkspaceBundleDto(
+    val formatTag: String = "IT_TOOLKIT_SELECTIVE_WORKSPACE_SYNC",
+    val schemaVersion: Int = 1,
+    val updatedAt: Long = System.currentTimeMillis(),
+    val categories: List<SelectiveSyncCategoryDto> = emptyList(),
+    val commands: List<SelectiveSyncCommandDto> = emptyList(),
+    val favoriteCommandIds: List<String> = emptyList(),
+    val checklists: List<SelectiveSyncChecklistDto> = emptyList(),
+    val checklistSteps: List<SelectiveSyncChecklistStepDto> = emptyList(),
+    val notes: List<SelectiveSyncNoteDto> = emptyList(),
+    val contracts: List<SelectiveSyncContractDto> = emptyList(),
+    val parameterProfiles: List<SelectiveSyncParameterProfileDto> = emptyList()
+)
+
+

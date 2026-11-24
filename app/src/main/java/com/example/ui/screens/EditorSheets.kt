@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Clear
@@ -46,6 +47,7 @@ import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -93,6 +95,7 @@ import com.example.data.local.AttachmentEntity
 import com.example.data.local.AttachmentStorage
 import com.example.data.local.CommandCategoryEntity
 import com.example.data.local.CommandItemEntity
+import com.example.data.local.ParameterProfileEntity
 import com.example.data.local.SavedAttachmentFile
 import com.example.ui.CommandEditorFormState
 import com.example.ui.components.AttachmentPreviewGallery
@@ -109,11 +112,28 @@ import com.example.ui.theme.TerminalBorder
 import com.example.ui.theme.TerminalText
 import kotlinx.coroutines.launch
 
+private fun parseParameterProfileValues(json: String): Map<String, String> {
+    if (json.isBlank()) return emptyMap()
+    return runCatching {
+        val obj = org.json.JSONObject(json)
+        buildMap {
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                put(key, obj.optString(key, ""))
+            }
+        }
+    }.getOrDefault(emptyMap())
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ParameterBuilderSheet(
     item: CommandItemEntity,
     placeholders: List<String>,
+    savedProfiles: List<ParameterProfileEntity> = emptyList(),
+    onSaveProfile: (name: String, valuesJson: String) -> Unit = { _, _ -> },
+    onDeleteProfile: (profileId: String) -> Unit = {},
     onDismiss: () -> Unit,
     onCopyReady: (String, String) -> Unit,
     onShareReady: (String) -> Unit
@@ -123,6 +143,13 @@ fun ParameterBuilderSheet(
         mutableStateMapOf<String, String>().apply {
             placeholders.forEach { put(it, "") }
         }
+    }
+    var showSaveProfileDialog by rememberSaveable(item.id) { mutableStateOf(false) }
+    var newProfileName by rememberSaveable(item.id) { mutableStateOf("") }
+    var profileError by remember { mutableStateOf<String?>(null) }
+
+    val matchingProfiles = remember(savedProfiles, item.id) {
+        savedProfiles.filter { it.commandId == item.id || it.commandId.isBlank() }
     }
 
     val builtCommand = remember(item.command, values.toMap()) {
@@ -134,6 +161,76 @@ fun ParameterBuilderSheet(
             }
         }
         result
+    }
+
+    if (showSaveProfileDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                showSaveProfileDialog = false
+                profileError = null
+            },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.BookmarkAdd,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
+            title = { Text("ذخیره پروفایل پارامتر") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "نامی برای این مجموعه مقادیر پارامتر انتخاب کنید تا در استفاده‌های بعدی سریع اعمال شود:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = newProfileName,
+                        onValueChange = {
+                            newProfileName = it
+                            profileError = null
+                        },
+                        label = { Text("نام پروفایل (مثلاً سرور اصلی)") },
+                        singleLine = true,
+                        isError = profileError != null,
+                        supportingText = profileError?.let { err -> { Text(err) } },
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("param_profile_name_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val clean = newProfileName.trim()
+                        if (clean.isEmpty()) {
+                            profileError = "نام پروفایل نمی‌تواند خالی باشد."
+                        } else {
+                            val json = org.json.JSONObject(values.toMap()).toString()
+                            onSaveProfile(clean, json)
+                            newProfileName = ""
+                            profileError = null
+                            showSaveProfileDialog = false
+                        }
+                    },
+                    modifier = Modifier.testTag("confirm_save_param_profile_btn")
+                ) {
+                    Text("ذخیره پروفایل")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showSaveProfileDialog = false
+                        profileError = null
+                    }
+                ) {
+                    Text("انصراف")
+                }
+            }
+        )
     }
 
     ModalBottomSheet(
@@ -173,6 +270,67 @@ fun ParameterBuilderSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
+            if (matchingProfiles.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "پروفایل‌های ذخیره‌شده:",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        matchingProfiles.forEach { profile ->
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)
+                                ),
+                                modifier = Modifier.testTag("param_profile_chip_${profile.id}")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .clickable {
+                                            val parsed = parseParameterProfileValues(profile.valuesJson)
+                                            placeholders.forEach { key ->
+                                                parsed[key]?.let { restoredVal ->
+                                                    values[key] = restoredVal
+                                                }
+                                            }
+                                        }
+                                        .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
+                                ) {
+                                    Text(
+                                        text = profile.name,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    IconButton(
+                                        onClick = { onDeleteProfile(profile.id) },
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = "حذف پروفایل ${profile.name}",
+                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             placeholders.forEach { param ->
                 val hint = when (param.lowercase()) {
                     "username" -> "مثال: ali.rezaei"
@@ -193,6 +351,27 @@ fun ParameterBuilderSheet(
                         .fillMaxWidth()
                         .testTag("param_input_$param")
                 )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(
+                    onClick = {
+                        profileError = null
+                        showSaveProfileDialog = true
+                    },
+                    modifier = Modifier.testTag("open_save_param_profile_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.BookmarkAdd,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("ذخیره پروفایل پارامتر")
+                }
             }
 
             Text(
@@ -742,8 +921,9 @@ fun CommandEditorScreen(
                                 }
                             },
                             textStyle = CodeTextStyle,
-                            minLines = 3,
-                            maxLines = 6,
+                            singleLine = false,
+                            minLines = 4,
+                            maxLines = 14,
                             shape = RoundedCornerShape(18.dp),
                             modifier = Modifier
                                 .fillMaxWidth()

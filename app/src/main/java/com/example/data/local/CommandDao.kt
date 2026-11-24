@@ -52,8 +52,12 @@ interface CommandDao {
     @Update
     suspend fun updateCommand(command: CommandItemEntity)
 
-    @Query("UPDATE commands SET isFavorite = :isFavorite WHERE id = :commandId")
-    suspend fun setFavorite(commandId: String, isFavorite: Boolean)
+    @Query("UPDATE commands SET isFavorite = :isFavorite, updatedAt = :updatedAt WHERE id = :commandId")
+    suspend fun setFavorite(
+        commandId: String,
+        isFavorite: Boolean,
+        updatedAt: Long = System.currentTimeMillis()
+    )
 
     @Query("UPDATE commands SET lastCopiedAt = :timestamp, copyCount = copyCount + 1 WHERE id = :commandId")
     suspend fun markCopied(commandId: String, timestamp: Long)
@@ -452,6 +456,28 @@ interface CommandDao {
     @Query("DELETE FROM directory_contacts")
     suspend fun deleteAllDirectoryContacts()
 
+    // Parameter Profiles
+    @Query("SELECT * FROM parameter_profiles ORDER BY updatedAt DESC, name ASC")
+    fun observeAllParameterProfiles(): Flow<List<ParameterProfileEntity>>
+
+    @Query("SELECT * FROM parameter_profiles ORDER BY updatedAt DESC, name ASC")
+    suspend fun getAllParameterProfilesOnce(): List<ParameterProfileEntity>
+
+    @Query("SELECT * FROM parameter_profiles WHERE id = :id LIMIT 1")
+    suspend fun getParameterProfileById(id: String): ParameterProfileEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertParameterProfile(profile: ParameterProfileEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertParameterProfiles(profiles: List<ParameterProfileEntity>)
+
+    @Query("DELETE FROM parameter_profiles WHERE id = :id")
+    suspend fun deleteParameterProfileById(id: String)
+
+    @Query("DELETE FROM parameter_profiles")
+    suspend fun deleteAllParameterProfiles()
+
     @Transaction
     suspend fun restoreFullDatabaseBackup(
         categories: List<CommandCategoryEntity>,
@@ -465,7 +491,8 @@ interface CommandDao {
         topologyMaps: List<TopologyMapEntity>,
         checklists: List<ChecklistEntity>,
         checklistSteps: List<ChecklistStepEntity>,
-        directoryContacts: List<DirectoryContactEntity>
+        directoryContacts: List<DirectoryContactEntity>,
+        parameterProfiles: List<ParameterProfileEntity> = emptyList()
     ) {
         deleteAllCommands()
         deleteAllCategories()
@@ -479,6 +506,7 @@ interface CommandDao {
         deleteAllChecklistSteps()
         deleteAllChecklists()
         deleteAllDirectoryContacts()
+        deleteAllParameterProfiles()
 
         if (categories.isNotEmpty()) upsertCategories(categories)
         if (commands.isNotEmpty()) upsertCommands(commands)
@@ -492,6 +520,134 @@ interface CommandDao {
         if (checklists.isNotEmpty()) upsertChecklists(checklists)
         if (checklistSteps.isNotEmpty()) upsertChecklistSteps(checklistSteps)
         if (directoryContacts.isNotEmpty()) upsertDirectoryContacts(directoryContacts)
+        if (parameterProfiles.isNotEmpty()) upsertParameterProfiles(parameterProfiles)
+    }
+
+    /**
+     * Merges selective workspace entities (categories, commands, favorites, playbooks, notes,
+     * contracts, parameter profiles) without ever reading, modifying, or deleting credential vault,
+     * remote profiles, known hosts, directory contacts, attachments, or topology data.
+     */
+    @Transaction
+    suspend fun mergeSelectiveWorkspaceSync(
+        incomingCategories: List<CommandCategoryEntity>,
+        incomingCommands: List<CommandItemEntity>,
+        incomingFavoriteIds: Set<String>,
+        incomingChecklists: List<ChecklistEntity>,
+        incomingChecklistSteps: List<ChecklistStepEntity>,
+        incomingNotes: List<NoteEntity>,
+        incomingContracts: List<ContractEntity>,
+        incomingParameterProfiles: List<ParameterProfileEntity>,
+        preserveNewerLocalEdits: Boolean
+    ) {
+        // 1. Categories
+        val existingCats = getAllCategoriesOnce().associateBy { it.id }
+        val mergedCats = incomingCategories.map { inc ->
+            val local = existingCats[inc.id]
+            when {
+                local == null -> inc
+                preserveNewerLocalEdits && local.updatedAt > inc.updatedAt -> local
+                else -> inc
+            }
+        }
+        if (mergedCats.isNotEmpty()) upsertCategories(mergedCats)
+
+        // 2. Commands & Favorites
+        val existingCmds = getAllCommandsOnce().associateBy { it.id }
+        val mergedCmds = incomingCommands.map { inc ->
+            val local = existingCmds[inc.id]
+            val incomingFav = inc.isFavorite || inc.id in incomingFavoriteIds
+            when {
+                local == null -> inc.copy(isFavorite = incomingFav)
+                preserveNewerLocalEdits && local.updatedAt > inc.updatedAt -> local.copy(
+                    copyCount = maxOf(local.copyCount, inc.copyCount),
+                    lastCopiedAt = maxOf(local.lastCopiedAt, inc.lastCopiedAt)
+                )
+                else -> inc.copy(
+                    isFavorite = incomingFav || (preserveNewerLocalEdits && local.isFavorite),
+                    copyCount = maxOf(local.copyCount, inc.copyCount),
+                    lastCopiedAt = maxOf(local.lastCopiedAt, inc.lastCopiedAt)
+                )
+            }
+        }
+        if (mergedCmds.isNotEmpty()) upsertCommands(mergedCmds)
+
+        // Apply incoming favorite IDs onto existing commands not overwritten above
+        if (incomingFavoriteIds.isNotEmpty()) {
+            val updatedIds = mergedCmds.map { it.id }.toSet()
+            val extraFavUpdates = existingCmds.values
+                .filter { it.id !in updatedIds && it.id in incomingFavoriteIds && !it.isFavorite }
+                .map { it.copy(isFavorite = true) }
+            if (extraFavUpdates.isNotEmpty()) upsertCommands(extraFavUpdates)
+        }
+
+        // 3. Playbooks (Checklists + Steps)
+        val existingChecklists = getAllChecklistsOnce().associateBy { it.id }
+        val stepsByChecklist = incomingChecklistSteps.groupBy { it.checklistId }
+        for (incChk in incomingChecklists) {
+            val localChk = existingChecklists[incChk.id]
+            val useLocal = localChk != null && preserveNewerLocalEdits && localChk.updatedAt > incChk.updatedAt
+            if (!useLocal) {
+                val incSteps = stepsByChecklist[incChk.id].orEmpty()
+                saveChecklistWithSteps(incChk, incSteps)
+            }
+        }
+
+        // 4. Notes
+        val existingNotes = getAllNotesOnce().associateBy { it.id }
+        val mergedNotes = incomingNotes.map { inc ->
+            val local = existingNotes[inc.id]
+            if (local != null && preserveNewerLocalEdits && local.updatedAt > inc.updatedAt) local else inc
+        }
+        if (mergedNotes.isNotEmpty()) upsertNotes(mergedNotes)
+
+        // 5. Contracts
+        val existingContracts = getAllContractsOnce().associateBy { it.id }
+        val mergedContracts = incomingContracts.map { inc ->
+            val local = existingContracts[inc.id]
+            if (local != null && preserveNewerLocalEdits && local.updatedAt > inc.updatedAt) local else inc
+        }
+        if (mergedContracts.isNotEmpty()) upsertContracts(mergedContracts)
+
+        // 6. Parameter Profiles
+        val existingProfiles = getAllParameterProfilesOnce().associateBy { it.id }
+        val mergedProfiles = incomingParameterProfiles.map { inc ->
+            val local = existingProfiles[inc.id]
+            if (local != null && preserveNewerLocalEdits && local.updatedAt > inc.updatedAt) local else inc
+        }
+        if (mergedProfiles.isNotEmpty()) upsertParameterProfiles(mergedProfiles)
+    }
+
+    /**
+     * Restores ONLY the selective sync tables from a pre-sync snapshot without touching
+     * passwords (vault/remote/known_hosts), topology_maps, contacts, or attachments.
+     */
+    @Transaction
+    suspend fun restoreSelectiveWorkspaceSnapshot(
+        categories: List<CommandCategoryEntity>,
+        commands: List<CommandItemEntity>,
+        checklists: List<ChecklistEntity>,
+        checklistSteps: List<ChecklistStepEntity>,
+        notes: List<NoteEntity>,
+        contracts: List<ContractEntity>,
+        parameterProfiles: List<ParameterProfileEntity>
+    ) {
+        deleteAllCommands()
+        deleteAllCategories()
+        deleteAllChecklistSteps()
+        deleteAllChecklists()
+        deleteAllNotes()
+        deleteAllContracts()
+        deleteAllParameterProfiles()
+
+        if (categories.isNotEmpty()) upsertCategories(categories)
+        if (commands.isNotEmpty()) upsertCommands(commands)
+        if (checklists.isNotEmpty()) upsertChecklists(checklists)
+        if (checklistSteps.isNotEmpty()) upsertChecklistSteps(checklistSteps)
+        if (notes.isNotEmpty()) upsertNotes(notes)
+        if (contracts.isNotEmpty()) upsertContracts(contracts)
+        if (parameterProfiles.isNotEmpty()) upsertParameterProfiles(parameterProfiles)
     }
 }
+
 

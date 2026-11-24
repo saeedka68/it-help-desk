@@ -236,3 +236,21 @@ data class DirectoryContactEntity(
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 )
+
+@Entity(
+    tableName = "parameter_profiles",
+    indices = [
+        Index(value = ["commandId"]),
+        Index(value = ["updatedAt"])
+    ]
+)
+data class ParameterProfileEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val commandId: String = "",
+    val valuesJson: String = "{}",
+    val notes: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+

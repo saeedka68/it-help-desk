@@ -596,4 +596,73 @@ class CommandRepositorySyncTest {
         assertTrue(errRes is com.example.data.OnlineUpdateResult.Error)
         assertTrue((errRes as com.example.data.OnlineUpdateResult.Error).messageFa.contains("404"))
     }
+
+    @Test
+    fun `manifest URL defaults to releases repo, stays independent of private GitHub sync edits, and errors never leak tokens`() {
+        runBlocking {
+            val initialSettings = prefs.settingsFlow.first()
+            assertEquals(com.example.data.local.RELEASES_MANIFEST_URL, initialSettings.remoteManifestUrl)
+
+            val customManifest = "https://example.com/custom/update.json"
+            prefs.setRemoteManifestUrl(customManifest)
+
+            // Updating private GitHub sync repo, branch, path, PAT, or clearing PAT must NOT overwrite manifest URL
+            prefs.saveGitHubSyncConfig(
+                repo = "private-org/private-sync-repo",
+                branch = "private-branch",
+                filePath = "custom/sync.json",
+                plainToken = "github_pat_secret_abc_999",
+                autoPushEnabled = true
+            )
+            assertEquals(customManifest, prefs.settingsFlow.first().remoteManifestUrl)
+
+            prefs.clearGitHubToken()
+            assertEquals(customManifest, prefs.settingsFlow.first().remoteManifestUrl)
+
+            // Blank manifest input must not overwrite saved manifest URL
+            prefs.setRemoteManifestUrl("   ")
+            assertEquals(customManifest, prefs.settingsFlow.first().remoteManifestUrl)
+
+            // JSON/network error during checkOnlineUpdate produces Persian message without leaking any token/secret
+            val leakingApi = object : UpdateApi {
+                override suspend fun fetchManifest(manifestUrl: String): RemoteManifestDto {
+                    throw IllegalStateException("Failed Bearer secret_bearer_val github_pat_leak999 token=topsecret123")
+                }
+            }
+            val repo = CommandRepository(
+                dao = db.commandDao(),
+                preferences = prefs,
+                updateApi = leakingApi,
+                moshi = moshi,
+                gitHubSyncApi = FakeGitHubSyncApi({ _, _, _, _, _ -> error("unused") }),
+                snapshotStorage = snapshotStorage,
+                tokenDecryptor = { "" }
+            )
+            val err = repo.checkOnlineUpdate(com.example.data.local.RELEASES_MANIFEST_URL, "1.0.0")
+            assertTrue(err is com.example.data.OnlineUpdateResult.Error)
+            val msg = (err as com.example.data.OnlineUpdateResult.Error).messageFa
+            assertFalse(msg.contains("secret_bearer_val"))
+            assertFalse(msg.contains("github_pat_leak999"))
+            assertFalse(msg.contains("topsecret123"))
+
+            // Malformed JSON / EOF error maps cleanly to Persian error
+            val eofApi = object : UpdateApi {
+                override suspend fun fetchManifest(manifestUrl: String): RemoteManifestDto {
+                    throw java.io.EOFException("End of input")
+                }
+            }
+            val eofRepo = CommandRepository(
+                dao = db.commandDao(),
+                preferences = prefs,
+                updateApi = eofApi,
+                moshi = moshi,
+                gitHubSyncApi = FakeGitHubSyncApi({ _, _, _, _, _ -> error("unused") }),
+                snapshotStorage = snapshotStorage,
+                tokenDecryptor = { "" }
+            )
+            val eofErr = eofRepo.checkOnlineUpdate(com.example.data.local.RELEASES_MANIFEST_URL, "1.0.0")
+            assertTrue(eofErr is com.example.data.OnlineUpdateResult.Error)
+            assertTrue((eofErr as com.example.data.OnlineUpdateResult.Error).messageFa.contains("JSON"))
+        }
+    }
 }

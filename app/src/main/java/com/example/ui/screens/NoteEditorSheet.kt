@@ -49,6 +49,8 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,9 +60,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -68,6 +73,9 @@ import com.example.data.local.CommandCategoryEntity
 import com.example.data.local.CommandItemEntity
 import com.example.ui.NoteEditorFormState
 import com.example.ui.components.CloudPillButton
+import com.example.ui.components.extractSelectedText
+import com.example.ui.components.normalizeSelectedCommandText
+import com.example.ui.components.rememberNoteSelectionTextToolbar
 import com.example.ui.editorPresetNoteTags
 import com.example.ui.theme.LocalCloudTokens
 
@@ -84,6 +92,7 @@ fun NoteEditorScreen(
     onNavigateBackClean: () -> Unit,
     onDiscardAndExit: () -> Unit,
     onSave: (linkedCategoryTitleSnapshot: String, linkedCommandTitleSnapshot: String) -> Unit,
+    onSaveSelectionToCommands: (selectedCommandText: String, linkedCategoryId: String?) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val cloudTokens = LocalCloudTokens.current
@@ -365,21 +374,64 @@ fun NoteEditorScreen(
                             .testTag("input_note_title")
                     )
 
-                    OutlinedTextField(
-                        value = form.content,
-                        onValueChange = { newVal ->
-                            validationError = null
-                            onUpdateForm { it.copy(content = newVal) }
+                    var contentFieldValue by remember(form.editingNoteId) {
+                        mutableStateOf(
+                            TextFieldValue(
+                                text = form.content,
+                                selection = TextRange(form.content.length)
+                            )
+                        )
+                    }
+                    LaunchedEffect(form.content) {
+                        if (contentFieldValue.text != form.content) {
+                            contentFieldValue = TextFieldValue(
+                                text = form.content,
+                                selection = TextRange(form.content.length)
+                            )
+                        }
+                    }
+
+                    val saveToCommandsLabel = stringResource(R.string.action_save_to_commands)
+                    val editorSelectionToolbar = rememberNoteSelectionTextToolbar(
+                        saveToCommandsLabel = saveToCommandsLabel,
+                        canSaveSelection = {
+                            !contentFieldValue.selection.collapsed &&
+                                extractSelectedText(contentFieldValue).isNotBlank()
                         },
-                        label = { Text("متن یادداشت *") },
-                        placeholder = { Text("جزئیات، IPها، نکات عیب‌یابی یا خروجی مهم را بنویسید...") },
-                        minLines = 5,
-                        maxLines = 12,
-                        shape = RoundedCornerShape(18.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("input_note_content")
+                        onSaveToCommands = { _ ->
+                            val rawSelected = extractSelectedText(contentFieldValue)
+                            val normalized = normalizeSelectedCommandText(rawSelected)
+                            if (normalized.isNotBlank()) {
+                                val collapsePos = maxOf(
+                                    contentFieldValue.selection.start,
+                                    contentFieldValue.selection.end
+                                ).coerceIn(0, contentFieldValue.text.length)
+                                contentFieldValue = contentFieldValue.copy(selection = TextRange(collapsePos))
+                                onSaveSelectionToCommands(normalized, form.linkedCategoryId)
+                            }
+                        }
                     )
+
+                    CompositionLocalProvider(LocalTextToolbar provides editorSelectionToolbar) {
+                        OutlinedTextField(
+                            value = contentFieldValue,
+                            onValueChange = { nextValue ->
+                                contentFieldValue = nextValue
+                                if (nextValue.text != form.content) {
+                                    validationError = null
+                                    onUpdateForm { it.copy(content = nextValue.text) }
+                                }
+                            },
+                            label = { Text("متن یادداشت *") },
+                            placeholder = { Text("جزئیات، IPها، نکات عیب‌یابی یا خروجی مهم را بنویسید...") },
+                            minLines = 5,
+                            maxLines = 12,
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("input_note_content")
+                        )
+                    }
 
                     // Optional Tag Selector
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

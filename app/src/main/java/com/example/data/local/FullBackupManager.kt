@@ -3,13 +3,17 @@ package com.example.data.local
 import android.content.Context
 import android.net.Uri
 import com.example.BuildConfig
+import com.example.data.worker.BackupReminderScheduler
 import com.example.data.worker.ContractNotificationScheduler
+import com.example.ui.theme.ThemeMode
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.BufferedInputStream
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
@@ -18,6 +22,10 @@ import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
+
+class BackupPassphraseRequiredException(
+    message: String = "برای باز کردن و بررسی این فایل بکاپ رمزنگاری‌شده، رمز عبور را وارد کنید."
+) : IllegalStateException(message)
 
 @JsonClass(generateAdapter = true)
 data class BackupCategoryDto(
@@ -59,7 +67,8 @@ data class BackupAttachmentDto(
     val sizeBytes: Long,
     val isImage: Boolean,
     val captionFa: String = "",
-    val createdAt: Long = 0L
+    val createdAt: Long = 0L,
+    val archiveFileName: String = ""
 )
 
 @JsonClass(generateAdapter = true)
@@ -86,7 +95,8 @@ data class BackupVaultEntryDto(
     val encryptedPassword: String = "",
     val notes: String = "",
     val createdAt: Long = 0L,
-    val updatedAt: Long = 0L
+    val updatedAt: Long = 0L,
+    val portablePlainPassword: String? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -108,7 +118,10 @@ data class BackupRemoteProfileDto(
     val rdpHeight: Int = 1080,
     val notes: String = "",
     val lastConnectedAt: Long = 0L,
-    val updatedAt: Long = 0L
+    val updatedAt: Long = 0L,
+    val portablePlainPassword: String? = null,
+    val portablePlainPrivateKey: String? = null,
+    val portablePlainKeyPassphrase: String? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -186,6 +199,35 @@ data class BackupDirectoryContactDto(
 )
 
 @JsonClass(generateAdapter = true)
+data class BackupParameterProfileDto(
+    val id: String,
+    val name: String,
+    val commandId: String = "",
+    val valuesJson: String = "{}",
+    val notes: String = "",
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L
+)
+
+/**
+ * Non-secret application configuration persisted inside encrypted local backups.
+ * Never stores GitHub PAT tokens or raw credentials.
+ */
+@JsonClass(generateAdapter = true)
+data class BackupAppSettingsDto(
+    val themeMode: String = ThemeMode.SYSTEM.name,
+    val catalogVersion: String = SeedCatalog.BUNDLED_VERSION,
+    val remoteManifestUrl: String = DEFAULT_MANIFEST_URL,
+    val githubRepo: String = DEFAULT_GITHUB_REPO,
+    val githubBranch: String = DEFAULT_GITHUB_BRANCH,
+    val githubFilePath: String = DEFAULT_GITHUB_FILE_PATH,
+    val selectiveSyncGitHubFilePath: String = DEFAULT_SELECTIVE_SYNC_GITHUB_FILE_PATH,
+    val vaultGitHubFilePath: String = DEFAULT_VAULT_GITHUB_FILE_PATH,
+    val weeklyBackupReminderEnabled: Boolean = false,
+    val appBiometricLockEnabled: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
 data class FullBackupArchiveDto(
     val formatTag: String = FullBackupManager.FORMAT_TAG,
     val schemaVersion: Int = FullBackupManager.CURRENT_SCHEMA_VERSION,
@@ -203,7 +245,9 @@ data class FullBackupArchiveDto(
     val topologyMaps: List<BackupTopologyMapDto> = emptyList(),
     val checklists: List<BackupChecklistDto> = emptyList(),
     val checklistSteps: List<BackupChecklistStepDto> = emptyList(),
-    val directoryContacts: List<BackupDirectoryContactDto> = emptyList()
+    val directoryContacts: List<BackupDirectoryContactDto> = emptyList(),
+    val parameterProfiles: List<BackupParameterProfileDto> = emptyList(),
+    val appSettings: BackupAppSettingsDto? = null
 )
 
 data class BackupPreviewSummary(
@@ -220,28 +264,61 @@ data class BackupPreviewSummary(
     val checklistCount: Int,
     val contactCount: Int,
     val vaultCount: Int,
-    val remoteProfileCount: Int
+    val remoteProfileCount: Int,
+    val parameterProfileCount: Int = 0,
+    val attachmentFileCount: Int = 0,
+    val includesAppSettings: Boolean = false,
+    val isEncrypted: Boolean = false
 )
 
 data class BackupExportSummary(
     val exportedAt: Long,
     val totalRecords: Int,
     val topologyFileCount: Int,
-    val archiveBytesCount: Long
+    val archiveBytesCount: Long,
+    val attachmentFileCount: Int = 0,
+    val isEncrypted: Boolean = false
 )
 
 data class BackupRestoreSummary(
     val totalRecords: Int,
     val restoredTopologyFiles: Int,
-    val missingTopologyFilesCount: Int
+    val missingTopologyFilesCount: Int,
+    val restoredAttachmentFiles: Int = 0,
+    val missingAttachmentFilesCount: Int = 0,
+    val isEncrypted: Boolean = false
+)
+
+private data class LiveDatabaseSnapshot(
+    val categories: List<CommandCategoryEntity>,
+    val commands: List<CommandItemEntity>,
+    val attachments: List<AttachmentEntity>,
+    val notes: List<NoteEntity>,
+    val vaultEntries: List<VaultEntryEntity>,
+    val remoteProfiles: List<RemoteProfileEntity>,
+    val sshKnownHosts: List<SshKnownHostEntity>,
+    val contracts: List<ContractEntity>,
+    val topologyMaps: List<TopologyMapEntity>,
+    val checklists: List<ChecklistEntity>,
+    val checklistSteps: List<ChecklistStepEntity>,
+    val directoryContacts: List<DirectoryContactEntity>,
+    val parameterProfiles: List<ParameterProfileEntity>,
+    val settings: AppSettings?
+)
+
+private data class ExtractedArchiveContent(
+    val payload: FullBackupArchiveDto,
+    val topologyFileNames: List<String>,
+    val attachmentFileNames: List<String>
 )
 
 object FullBackupManager {
     const val FORMAT_TAG = "IT_TOOLKIT_FULL_BACKUP"
-    const val CURRENT_SCHEMA_VERSION = 1
+    const val CURRENT_SCHEMA_VERSION = 2
     private const val BACKUP_JSON_ENTRY = "backup_data.json"
     private const val TOPOLOGIES_ENTRY_PREFIX = "topologies/"
-    private const val MAX_JSON_ENTRY_BYTES = 16L * 1024L * 1024L // 16 MB
+    private const val ATTACHMENTS_ENTRY_PREFIX = "attachments/"
+    private const val MAX_JSON_ENTRY_BYTES = 24L * 1024L * 1024L // 24 MB
     private const val MAX_TOTAL_RESTORE_BYTES = 200L * 1024L * 1024L // 200 MB safety ceiling
 
     private val moshi: Moshi by lazy {
@@ -254,16 +331,26 @@ object FullBackupManager {
         moshi.adapter(FullBackupArchiveDto::class.java)
     }
 
+    /**
+     * Exports a legacy unencrypted ZIP backup (retained for backwards API compatibility).
+     * Never decrypts Keystore secrets into plaintext inside unencrypted archives.
+     */
     suspend fun exportBackupToUri(
         context: Context,
         dao: CommandDao,
-        outputUri: Uri
+        outputUri: Uri,
+        preferences: AppPreferences? = null
     ): Result<BackupExportSummary> = withContext(Dispatchers.IO) {
         runCatching {
-            val payload = collectBackupPayload(context, dao)
-            val jsonBytes = payloadAdapter.toJson(payload).toByteArray(Charsets.UTF_8)
+            val payload = collectBackupPayload(
+                dao = dao,
+                preferences = preferences,
+                includePortableSecrets = false
+            )
             val topologiesDir = TopologyStorage.getTopologiesDir(context)
+            val attachmentsDir = getAttachmentsDir(context)
             val topologyFiles = topologiesDir.listFiles()?.filter { it.isFile && it.length() > 0L }.orEmpty()
+            val attachmentFiles = attachmentsDir.listFiles()?.filter { it.isFile && it.length() > 0L }.orEmpty()
 
             var writtenBytes = 0L
             context.contentResolver.openOutputStream(outputUri)?.use { rawOut ->
@@ -282,55 +369,126 @@ object FullBackupManager {
                         rawOut.flush()
                     }
                 }
-                ZipOutputStream(countingStream).use { zipOut ->
-                    zipOut.putNextEntry(ZipEntry(BACKUP_JSON_ENTRY))
-                    zipOut.write(jsonBytes)
-                    zipOut.closeEntry()
-
-                    topologyFiles.forEach { file ->
-                        val cleanName = sanitizeFileName(file.name)
-                        if (cleanName.isNotBlank()) {
-                            zipOut.putNextEntry(ZipEntry("$TOPOLOGIES_ENTRY_PREFIX$cleanName"))
-                            file.inputStream().use { input ->
-                                input.copyTo(zipOut, bufferSize = 16 * 1024)
-                            }
-                            zipOut.closeEntry()
-                        }
-                    }
-                }
+                writeZipArchive(countingStream, payload, topologyFiles, attachmentFiles)
             } ?: error("امکان نوشتن در فایل بکاپ انتخاب‌شده وجود ندارد.")
-
-            val totalRecords = payload.categories.size +
-                payload.commands.size +
-                payload.attachments.size +
-                payload.notes.size +
-                payload.vaultEntries.size +
-                payload.remoteProfiles.size +
-                payload.sshKnownHosts.size +
-                payload.contracts.size +
-                payload.topologyMaps.size +
-                payload.checklists.size +
-                payload.checklistSteps.size +
-                payload.directoryContacts.size
 
             BackupExportSummary(
                 exportedAt = payload.exportedAt,
-                totalRecords = totalRecords,
+                totalRecords = countPayloadRecords(payload),
                 topologyFileCount = topologyFiles.size,
-                archiveBytesCount = writtenBytes
+                archiveBytesCount = writtenBytes,
+                attachmentFileCount = attachmentFiles.size,
+                isEncrypted = false
             )
+        }
+    }
+
+    /**
+     * Exports a complete AES-256-GCM encrypted backup protected by a user passphrase
+     * (PBKDF2WithHmacSHA256 + random salt + random IV per archive) covering all database
+     * tables, safe settings, attachments, and topology files.
+     */
+    suspend fun exportEncryptedBackupToUri(
+        context: Context,
+        dao: CommandDao,
+        preferences: AppPreferences? = null,
+        outputUri: Uri,
+        passphrase: String
+    ): Result<BackupExportSummary> = withContext(Dispatchers.IO) {
+        runCatching {
+            BackupCrypto.validateCreationPassphrase(passphrase).getOrThrow()
+
+            val payload = collectBackupPayload(
+                dao = dao,
+                preferences = preferences,
+                includePortableSecrets = true
+            )
+            val topologiesDir = TopologyStorage.getTopologiesDir(context)
+            val attachmentsDir = getAttachmentsDir(context)
+            val topologyFiles = topologiesDir.listFiles()?.filter { it.isFile && it.length() > 0L }.orEmpty()
+            val attachmentFiles = attachmentsDir.listFiles()?.filter { it.isFile && it.length() > 0L }.orEmpty()
+
+            val zipBaos = ByteArrayOutputStream(64 * 1024)
+            writeZipArchive(zipBaos, payload, topologyFiles, attachmentFiles)
+            val plainZipBytes = zipBaos.toByteArray()
+
+            val encryptedBytes = BackupCrypto.encryptLocalBackupArchive(
+                plainZipBytes = plainZipBytes,
+                passphrase = passphrase,
+                exportedAt = payload.exportedAt
+            ).getOrThrow()
+
+            context.contentResolver.openOutputStream(outputUri)?.use { out ->
+                out.write(encryptedBytes)
+                out.flush()
+            } ?: error("امکان نوشتن در فایل بکاپ رمزنگاری‌شده وجود ندارد.")
+
+            preferences?.recordLocalBackupExport(payload.exportedAt)
+
+            BackupExportSummary(
+                exportedAt = payload.exportedAt,
+                totalRecords = countPayloadRecords(payload),
+                topologyFileCount = topologyFiles.size,
+                archiveBytesCount = encryptedBytes.size.toLong(),
+                attachmentFileCount = attachmentFiles.size,
+                isEncrypted = true
+            )
+        }
+    }
+
+    suspend fun detectBackupContainerKind(
+        context: Context,
+        inputUri: Uri
+    ): Result<BackupContainerKind> = withContext(Dispatchers.IO) {
+        runCatching {
+            val stream = context.contentResolver.openInputStream(inputUri)
+                ?: error("دسترسی به فایل بکاپ انتخاب‌شده امکان‌پذیر نیست.")
+            stream.use { input ->
+                BackupCrypto.peekContainerKind(input)
+            }
         }
     }
 
     suspend fun inspectBackupUri(
         context: Context,
-        inputUri: Uri
+        inputUri: Uri,
+        passphrase: String? = null
     ): Result<BackupPreviewSummary> = withContext(Dispatchers.IO) {
         runCatching {
-            val (payload, topologyFileNames) = context.contentResolver.openInputStream(inputUri)?.use { stream ->
-                readAndValidateArchive(stream = stream, stagingDir = null)
-            } ?: error("دسترسی به فایل بکاپ انتخاب‌شده امکان‌پذیر نیست.")
+            val rawBytes = readUriBytesBounded(context, inputUri)
+            val containerKind = BackupCrypto.peekContainerKind(ByteArrayInputStream(rawBytes))
 
+            val (extracted, isEncrypted) = when (containerKind) {
+                BackupContainerKind.ENCRYPTED_V2 -> {
+                    if (passphrase.isNullOrBlank()) {
+                        throw BackupPassphraseRequiredException()
+                    }
+                    val decrypted = BackupCrypto.decryptLocalBackupArchive(rawBytes, passphrase).getOrThrow()
+                    val parsed = ByteArrayInputStream(decrypted.zipBytes).use { zipStream ->
+                        readAndValidateArchive(
+                            stream = zipStream,
+                            topologiesStagingDir = null,
+                            attachmentsStagingDir = null
+                        )
+                    }
+                    parsed to true
+                }
+                BackupContainerKind.LEGACY_ZIP -> {
+                    val parsed = ByteArrayInputStream(rawBytes).use { zipStream ->
+                        readAndValidateArchive(
+                            stream = zipStream,
+                            topologiesStagingDir = null,
+                            attachmentsStagingDir = null
+                        )
+                    }
+                    parsed to false
+                }
+                BackupContainerKind.UNKNOWN -> {
+                    error("فایل انتخاب‌شده یک فایل بکاپ معتبر (رمزنگاری‌شده یا ZIP) نیست یا آسیب دیده است.")
+                }
+            }
+
+            val payload = extracted.payload
             BackupPreviewSummary(
                 sourceUri = inputUri,
                 appVersionName = payload.appVersionName,
@@ -341,11 +499,15 @@ object FullBackupManager {
                 noteCount = payload.notes.size,
                 contractCount = payload.contracts.size,
                 topologyCount = payload.topologyMaps.size,
-                topologyFileCount = topologyFileNames.size,
+                topologyFileCount = extracted.topologyFileNames.size,
                 checklistCount = payload.checklists.size,
                 contactCount = payload.directoryContacts.size,
                 vaultCount = payload.vaultEntries.size,
-                remoteProfileCount = payload.remoteProfiles.size
+                remoteProfileCount = payload.remoteProfiles.size,
+                parameterProfileCount = payload.parameterProfiles.size,
+                attachmentFileCount = extracted.attachmentFileNames.size,
+                includesAppSettings = payload.appSettings != null,
+                isEncrypted = isEncrypted
             )
         }
     }
@@ -353,45 +515,84 @@ object FullBackupManager {
     suspend fun restoreBackupFromUri(
         context: Context,
         dao: CommandDao,
-        inputUri: Uri
+        inputUri: Uri,
+        passphrase: String? = null,
+        preferences: AppPreferences? = null
     ): Result<BackupRestoreSummary> = withContext(Dispatchers.IO) {
-        val stagingDir = File(context.cacheDir, "backup_restore_${UUID.randomUUID().toString().take(10)}").apply {
-            mkdirs()
-        }
+        val workId = UUID.randomUUID().toString().take(10)
+        val stagingRoot = File(context.cacheDir, "backup_restore_$workId")
+        val stagingTopologiesDir = File(stagingRoot, "topologies").apply { mkdirs() }
+        val stagingAttachmentsDir = File(stagingRoot, "attachments").apply { mkdirs() }
+        val rollbackTopologiesDir = File(stagingRoot, "rollback_topologies").apply { mkdirs() }
+        val rollbackAttachmentsDir = File(stagingRoot, "rollback_attachments").apply { mkdirs() }
+
+        var liveSnapshot: LiveDatabaseSnapshot? = null
+        var liveMutated = false
+
         try {
             runCatching {
-                val (payload, extractedFiles) = context.contentResolver.openInputStream(inputUri)?.use { stream ->
-                    readAndValidateArchive(stream = stream, stagingDir = stagingDir)
-                } ?: error("دسترسی به فایل بکاپ انتخاب‌شده امکان‌پذیر نیست.")
+                val rawBytes = readUriBytesBounded(context, inputUri)
+                val containerKind = BackupCrypto.peekContainerKind(ByteArrayInputStream(rawBytes))
 
-                val targetTopologiesDir = TopologyStorage.getTopologiesDir(context)
-                // Clean old internal topology files only AFTER archive extraction & JSON validation passed
-                targetTopologiesDir.listFiles()?.forEach { oldFile ->
-                    if (oldFile.isFile) oldFile.delete()
-                }
-
-                var restoredFilesCount = 0
-                val restoredPathByName = mutableMapOf<String, String>()
-                extractedFiles.forEach { fileName ->
-                    val staged = File(stagingDir, fileName)
-                    if (staged.exists() && staged.isFile) {
-                        val dest = File(targetTopologiesDir, fileName)
-                        staged.inputStream().use { input ->
-                            dest.outputStream().use { out ->
-                                input.copyTo(out, bufferSize = 16 * 1024)
-                            }
+                val (extracted, isEncrypted) = when (containerKind) {
+                    BackupContainerKind.ENCRYPTED_V2 -> {
+                        if (passphrase.isNullOrBlank()) {
+                            throw BackupPassphraseRequiredException()
                         }
-                        restoredPathByName[fileName] = dest.absolutePath
-                        restoredFilesCount++
+                        val decrypted = BackupCrypto.decryptLocalBackupArchive(rawBytes, passphrase).getOrThrow()
+                        val parsed = ByteArrayInputStream(decrypted.zipBytes).use { zipStream ->
+                            readAndValidateArchive(
+                                stream = zipStream,
+                                topologiesStagingDir = stagingTopologiesDir,
+                                attachmentsStagingDir = stagingAttachmentsDir
+                            )
+                        }
+                        parsed to true
+                    }
+                    BackupContainerKind.LEGACY_ZIP -> {
+                        val parsed = ByteArrayInputStream(rawBytes).use { zipStream ->
+                            readAndValidateArchive(
+                                stream = zipStream,
+                                topologiesStagingDir = stagingTopologiesDir,
+                                attachmentsStagingDir = stagingAttachmentsDir
+                            )
+                        }
+                        parsed to false
+                    }
+                    BackupContainerKind.UNKNOWN -> {
+                        error("فایل انتخاب‌شده یک آرشیو بکاپ معتبر نیست یا آسیب دیده است.")
                     }
                 }
+
+                val payload = extracted.payload
+
+                // 1. Capture pre-restore rollback snapshot AFTER decryption + full validation succeeded
+                liveSnapshot = captureLiveSnapshot(dao, preferences)
+                val targetTopologiesDir = TopologyStorage.getTopologiesDir(context)
+                val targetAttachmentsDir = getAttachmentsDir(context)
+                copyDirectoryFiles(targetTopologiesDir, rollbackTopologiesDir)
+                copyDirectoryFiles(targetAttachmentsDir, rollbackAttachmentsDir)
+
+                liveMutated = true
+
+                // 2. Replace topology & attachment internal files atomically from validated staging
+                val restoredTopoPaths = replaceDirectoryFiles(
+                    stagingDir = stagingTopologiesDir,
+                    fileNames = extracted.topologyFileNames,
+                    targetDir = targetTopologiesDir
+                )
+                val restoredAttachmentPaths = replaceDirectoryFiles(
+                    stagingDir = stagingAttachmentsDir,
+                    fileNames = extracted.attachmentFileNames,
+                    targetDir = targetAttachmentsDir
+                )
 
                 var missingTopologyFilesCount = 0
                 val mappedTopologies = payload.topologyMaps.map { dto ->
                     val candidateName = dto.archiveFileName.ifBlank {
                         File(dto.filePath).name
                     }.let(::sanitizeFileName)
-                    val restoredPath = restoredPathByName[candidateName]
+                    val restoredPath = restoredTopoPaths[candidateName]
                     if (restoredPath == null && candidateName.isNotBlank()) {
                         missingTopologyFilesCount++
                     }
@@ -407,6 +608,80 @@ object FullBackupManager {
                     )
                 }
 
+                var missingAttachmentFilesCount = 0
+                val mappedAttachments = payload.attachments.map { dto ->
+                    val candidateName = dto.archiveFileName.ifBlank {
+                        File(dto.localPath).name
+                    }.let(::sanitizeFileName)
+                    val restoredPath = restoredAttachmentPaths[candidateName]
+                    if (restoredPath == null && candidateName.isNotBlank() && extracted.attachmentFileNames.isNotEmpty()) {
+                        missingAttachmentFilesCount++
+                    }
+                    AttachmentEntity(
+                        id = dto.id,
+                        commandId = dto.commandId,
+                        fileName = dto.fileName,
+                        mimeType = dto.mimeType,
+                        localPath = restoredPath ?: File(targetAttachmentsDir, candidateName).absolutePath,
+                        sizeBytes = dto.sizeBytes,
+                        isImage = dto.isImage,
+                        captionFa = dto.captionFa,
+                        createdAt = dto.createdAt
+                    )
+                }
+
+                // 3. Re-encrypt portable vault & SSH/RDP secrets into this device's Keystore
+                val mappedVaultEntries = payload.vaultEntries.map { dto ->
+                    val reEncrypted = dto.portablePlainPassword?.let { plain ->
+                        if (plain.isEmpty()) ""
+                        else VaultCrypto.encryptLocal(plain).getOrDefault(dto.encryptedPassword)
+                    } ?: dto.encryptedPassword
+                    VaultEntryEntity(
+                        id = dto.id,
+                        title = dto.title,
+                        category = dto.category,
+                        host = dto.host,
+                        username = dto.username,
+                        encryptedPassword = reEncrypted,
+                        notes = dto.notes,
+                        createdAt = dto.createdAt,
+                        updatedAt = dto.updatedAt
+                    )
+                }
+
+                val mappedRemoteProfiles = payload.remoteProfiles.map { dto ->
+                    val reEncPassword = dto.portablePlainPassword?.let { plain ->
+                        if (plain.isEmpty()) "" else VaultCrypto.encryptLocal(plain).getOrDefault(dto.encryptedPassword)
+                    } ?: dto.encryptedPassword
+                    val reEncPrivateKey = dto.portablePlainPrivateKey?.let { plain ->
+                        if (plain.isEmpty()) "" else VaultCrypto.encryptLocal(plain).getOrDefault(dto.encryptedPrivateKey)
+                    } ?: dto.encryptedPrivateKey
+                    val reEncKeyPassphrase = dto.portablePlainKeyPassphrase?.let { plain ->
+                        if (plain.isEmpty()) "" else VaultCrypto.encryptLocal(plain).getOrDefault(dto.encryptedKeyPassphrase)
+                    } ?: dto.encryptedKeyPassphrase
+                    RemoteProfileEntity(
+                        id = dto.id,
+                        protocol = dto.protocol,
+                        title = dto.title,
+                        host = dto.host,
+                        port = dto.port,
+                        username = dto.username,
+                        domain = dto.domain,
+                        authType = dto.authType,
+                        saveSecret = dto.saveSecret,
+                        encryptedPassword = reEncPassword,
+                        encryptedPrivateKey = reEncPrivateKey,
+                        encryptedKeyPassphrase = reEncKeyPassphrase,
+                        rdpFullscreen = dto.rdpFullscreen,
+                        rdpWidth = dto.rdpWidth,
+                        rdpHeight = dto.rdpHeight,
+                        notes = dto.notes,
+                        lastConnectedAt = dto.lastConnectedAt,
+                        updatedAt = dto.updatedAt
+                    )
+                }
+
+                // 4. Commit all 13 Room tables atomically inside a @Transaction
                 dao.restoreFullDatabaseBackup(
                     categories = payload.categories.map {
                         CommandCategoryEntity(it.id, it.titleFa, it.subtitleFa, it.iconKey, it.accentHex, it.sortOrder, it.isCustom, it.updatedAt)
@@ -414,18 +689,12 @@ object FullBackupManager {
                     commands = payload.commands.map {
                         CommandItemEntity(it.id, it.categoryId, it.command, it.titleFa, it.descriptionFa, it.notesFa, it.shellType, it.requiresAdmin, it.isFavorite, it.isCustom, it.lastCopiedAt, it.copyCount, it.sortOrder, it.updatedAt)
                     },
-                    attachments = payload.attachments.map {
-                        AttachmentEntity(it.id, it.commandId, it.fileName, it.mimeType, it.localPath, it.sizeBytes, it.isImage, it.captionFa, it.createdAt)
-                    },
+                    attachments = mappedAttachments,
                     notes = payload.notes.map {
                         NoteEntity(it.id, it.title, it.content, it.tag, it.linkedCategoryId, it.linkedCategoryTitleSnapshot, it.linkedCommandId, it.linkedCommandTitleSnapshot, it.isPinned, it.updatedAt)
                     },
-                    vaultEntries = payload.vaultEntries.map {
-                        VaultEntryEntity(it.id, it.title, it.category, it.host, it.username, it.encryptedPassword, it.notes, it.createdAt, it.updatedAt)
-                    },
-                    remoteProfiles = payload.remoteProfiles.map {
-                        RemoteProfileEntity(it.id, it.protocol, it.title, it.host, it.port, it.username, it.domain, it.authType, it.saveSecret, it.encryptedPassword, it.encryptedPrivateKey, it.encryptedKeyPassphrase, it.rdpFullscreen, it.rdpWidth, it.rdpHeight, it.notes, it.lastConnectedAt, it.updatedAt)
-                    },
+                    vaultEntries = mappedVaultEntries,
+                    remoteProfiles = mappedRemoteProfiles,
                     sshKnownHosts = payload.sshKnownHosts.map {
                         SshKnownHostEntity(it.hostPortKey, it.host, it.port, it.keyType, it.fingerprintSha256, it.publicKeyBase64, it.firstTrustedAt, it.lastVerifiedAt)
                     },
@@ -441,39 +710,123 @@ object FullBackupManager {
                     },
                     directoryContacts = payload.directoryContacts.map {
                         DirectoryContactEntity(it.id, it.name, it.roleOrCompany, it.phone, it.extensionOrEmail, it.notes, it.tag, it.isPinned, it.createdAt, it.updatedAt)
+                    },
+                    parameterProfiles = payload.parameterProfiles.map {
+                        ParameterProfileEntity(it.id, it.name, it.commandId, it.valuesJson, it.notes, it.createdAt, it.updatedAt)
                     }
                 )
+
+                // 5. Restore safe settings (never overwriting GitHub PAT token)
+                val restoredSettings = payload.appSettings
+                if (preferences != null && restoredSettings != null) {
+                    val themeMode = runCatching { ThemeMode.valueOf(restoredSettings.themeMode) }
+                        .getOrDefault(ThemeMode.SYSTEM)
+                    preferences.applyRestoredSafeSettings(
+                        themeMode = themeMode,
+                        catalogVersion = restoredSettings.catalogVersion,
+                        remoteManifestUrl = restoredSettings.remoteManifestUrl,
+                        githubRepo = restoredSettings.githubRepo,
+                        githubBranch = restoredSettings.githubBranch,
+                        githubFilePath = restoredSettings.githubFilePath,
+                        selectiveSyncFilePath = restoredSettings.selectiveSyncGitHubFilePath,
+                        vaultGitHubFilePath = restoredSettings.vaultGitHubFilePath,
+                        weeklyBackupReminderEnabled = restoredSettings.weeklyBackupReminderEnabled,
+                        appBiometricLockEnabled = restoredSettings.appBiometricLockEnabled
+                    )
+                    if (restoredSettings.weeklyBackupReminderEnabled) {
+                        BackupReminderScheduler.scheduleWeekly(context)
+                    } else {
+                        BackupReminderScheduler.cancelWeekly(context)
+                    }
+                }
 
                 if (payload.contracts.isNotEmpty()) {
                     ContractNotificationScheduler.ensurePeriodicScheduled(context)
                     ContractNotificationScheduler.triggerImmediateCheck(context)
                 }
 
-                val totalRecords = payload.categories.size +
-                    payload.commands.size +
-                    payload.attachments.size +
-                    payload.notes.size +
-                    payload.vaultEntries.size +
-                    payload.remoteProfiles.size +
-                    payload.sshKnownHosts.size +
-                    payload.contracts.size +
-                    mappedTopologies.size +
-                    payload.checklists.size +
-                    payload.checklistSteps.size +
-                    payload.directoryContacts.size
-
                 BackupRestoreSummary(
-                    totalRecords = totalRecords,
-                    restoredTopologyFiles = restoredFilesCount,
-                    missingTopologyFilesCount = missingTopologyFilesCount
+                    totalRecords = countPayloadRecords(payload),
+                    restoredTopologyFiles = restoredTopoPaths.size,
+                    missingTopologyFilesCount = missingTopologyFilesCount,
+                    restoredAttachmentFiles = restoredAttachmentPaths.size,
+                    missingAttachmentFilesCount = missingAttachmentFilesCount,
+                    isEncrypted = isEncrypted
                 )
+            }.recoverCatching { err ->
+                if (liveMutated && liveSnapshot != null) {
+                    rollbackLiveState(
+                        context = context,
+                        dao = dao,
+                        preferences = preferences,
+                        snapshot = liveSnapshot!!,
+                        rollbackTopologiesDir = rollbackTopologiesDir,
+                        rollbackAttachmentsDir = rollbackAttachmentsDir
+                    )
+                }
+                throw err
             }
         } finally {
-            runCatching { stagingDir.deleteRecursively() }
+            runCatching { stagingRoot.deleteRecursively() }
         }
     }
 
-    private suspend fun collectBackupPayload(context: Context, dao: CommandDao): FullBackupArchiveDto {
+    private fun writeZipArchive(
+        outStream: OutputStream,
+        payload: FullBackupArchiveDto,
+        topologyFiles: List<File>,
+        attachmentFiles: List<File>
+    ) {
+        val jsonBytes = payloadAdapter.toJson(payload).toByteArray(Charsets.UTF_8)
+        ZipOutputStream(outStream).use { zipOut ->
+            zipOut.putNextEntry(ZipEntry(BACKUP_JSON_ENTRY))
+            zipOut.write(jsonBytes)
+            zipOut.closeEntry()
+
+            topologyFiles.forEach { file ->
+                val cleanName = sanitizeFileName(file.name)
+                if (cleanName.isNotBlank()) {
+                    zipOut.putNextEntry(ZipEntry("$TOPOLOGIES_ENTRY_PREFIX$cleanName"))
+                    file.inputStream().use { input ->
+                        input.copyTo(zipOut, bufferSize = 16 * 1024)
+                    }
+                    zipOut.closeEntry()
+                }
+            }
+
+            attachmentFiles.forEach { file ->
+                val cleanName = sanitizeFileName(file.name)
+                if (cleanName.isNotBlank()) {
+                    zipOut.putNextEntry(ZipEntry("$ATTACHMENTS_ENTRY_PREFIX$cleanName"))
+                    file.inputStream().use { input ->
+                        input.copyTo(zipOut, bufferSize = 16 * 1024)
+                    }
+                    zipOut.closeEntry()
+                }
+            }
+        }
+    }
+
+    private suspend fun collectBackupPayload(
+        dao: CommandDao,
+        preferences: AppPreferences?,
+        includePortableSecrets: Boolean
+    ): FullBackupArchiveDto {
+        val safeSettings = preferences?.settingsFlow?.first()?.let { s ->
+            BackupAppSettingsDto(
+                themeMode = s.themeMode.name,
+                catalogVersion = s.catalogVersion,
+                remoteManifestUrl = s.remoteManifestUrl,
+                githubRepo = s.githubRepo,
+                githubBranch = s.githubBranch,
+                githubFilePath = s.githubFilePath,
+                selectiveSyncGitHubFilePath = s.selectiveSyncGitHubFilePath,
+                vaultGitHubFilePath = s.vaultGitHubFilePath,
+                weeklyBackupReminderEnabled = s.weeklyBackupReminderEnabled,
+                appBiometricLockEnabled = s.appBiometricLockEnabled
+            )
+        }
+
         return FullBackupArchiveDto(
             exportedAt = System.currentTimeMillis(),
             categories = dao.getAllCategoriesOnce().map {
@@ -483,16 +836,73 @@ object FullBackupManager {
                 BackupCommandDto(it.id, it.categoryId, it.command, it.titleFa, it.descriptionFa, it.notesFa, it.shellType, it.requiresAdmin, it.isFavorite, it.isCustom, it.lastCopiedAt, it.copyCount, it.sortOrder, it.updatedAt)
             },
             attachments = dao.getAllAttachmentsOnce().map {
-                BackupAttachmentDto(it.id, it.commandId, it.fileName, it.mimeType, it.localPath, it.sizeBytes, it.isImage, it.captionFa, it.createdAt)
+                BackupAttachmentDto(
+                    id = it.id,
+                    commandId = it.commandId,
+                    fileName = it.fileName,
+                    mimeType = it.mimeType,
+                    localPath = it.localPath,
+                    sizeBytes = it.sizeBytes,
+                    isImage = it.isImage,
+                    captionFa = it.captionFa,
+                    createdAt = it.createdAt,
+                    archiveFileName = sanitizeFileName(File(it.localPath).name)
+                )
             },
             notes = dao.getAllNotesOnce().map {
                 BackupNoteDto(it.id, it.title, it.content, it.tag, it.linkedCategoryId, it.linkedCategoryTitleSnapshot, it.linkedCommandId, it.linkedCommandTitleSnapshot, it.isPinned, it.updatedAt)
             },
-            vaultEntries = dao.getAllVaultEntriesOnce().map {
-                BackupVaultEntryDto(it.id, it.title, it.category, it.host, it.username, it.encryptedPassword, it.notes, it.createdAt, it.updatedAt)
+            vaultEntries = dao.getAllVaultEntriesOnce().map { entry ->
+                val portablePlain = if (includePortableSecrets && entry.encryptedPassword.isNotBlank()) {
+                    VaultCrypto.decryptLocal(entry.encryptedPassword).getOrNull()
+                } else null
+                BackupVaultEntryDto(
+                    id = entry.id,
+                    title = entry.title,
+                    category = entry.category,
+                    host = entry.host,
+                    username = entry.username,
+                    encryptedPassword = if (portablePlain != null) "" else entry.encryptedPassword,
+                    notes = entry.notes,
+                    createdAt = entry.createdAt,
+                    updatedAt = entry.updatedAt,
+                    portablePlainPassword = portablePlain
+                )
             },
-            remoteProfiles = dao.getAllRemoteProfilesOnce().map {
-                BackupRemoteProfileDto(it.id, it.protocol, it.title, it.host, it.port, it.username, it.domain, it.authType, it.saveSecret, it.encryptedPassword, it.encryptedPrivateKey, it.encryptedKeyPassphrase, it.rdpFullscreen, it.rdpWidth, it.rdpHeight, it.notes, it.lastConnectedAt, it.updatedAt)
+            remoteProfiles = dao.getAllRemoteProfilesOnce().map { profile ->
+                val portablePass = if (includePortableSecrets && profile.encryptedPassword.isNotBlank()) {
+                    VaultCrypto.decryptLocal(profile.encryptedPassword).getOrNull()
+                } else null
+                val portableKey = if (includePortableSecrets && profile.encryptedPrivateKey.isNotBlank()) {
+                    VaultCrypto.decryptLocal(profile.encryptedPrivateKey).getOrNull()
+                } else null
+                val portableKeyPass = if (includePortableSecrets && profile.encryptedKeyPassphrase.isNotBlank()) {
+                    VaultCrypto.decryptLocal(profile.encryptedKeyPassphrase).getOrNull()
+                } else null
+
+                BackupRemoteProfileDto(
+                    id = profile.id,
+                    protocol = profile.protocol,
+                    title = profile.title,
+                    host = profile.host,
+                    port = profile.port,
+                    username = profile.username,
+                    domain = profile.domain,
+                    authType = profile.authType,
+                    saveSecret = profile.saveSecret,
+                    encryptedPassword = if (portablePass != null) "" else profile.encryptedPassword,
+                    encryptedPrivateKey = if (portableKey != null) "" else profile.encryptedPrivateKey,
+                    encryptedKeyPassphrase = if (portableKeyPass != null) "" else profile.encryptedKeyPassphrase,
+                    rdpFullscreen = profile.rdpFullscreen,
+                    rdpWidth = profile.rdpWidth,
+                    rdpHeight = profile.rdpHeight,
+                    notes = profile.notes,
+                    lastConnectedAt = profile.lastConnectedAt,
+                    updatedAt = profile.updatedAt,
+                    portablePlainPassword = portablePass,
+                    portablePlainPrivateKey = portableKey,
+                    portablePlainKeyPassphrase = portableKeyPass
+                )
             },
             sshKnownHosts = dao.getAllKnownHostsOnce().map {
                 BackupKnownHostDto(it.hostPortKey, it.host, it.port, it.keyType, it.fingerprintSha256, it.publicKeyBase64, it.firstTrustedAt, it.lastVerifiedAt)
@@ -521,14 +931,173 @@ object FullBackupManager {
             },
             directoryContacts = dao.getAllDirectoryContactsOnce().map {
                 BackupDirectoryContactDto(it.id, it.name, it.roleOrCompany, it.phone, it.extensionOrEmail, it.notes, it.tag, it.isPinned, it.createdAt, it.updatedAt)
-            }
+            },
+            parameterProfiles = dao.getAllParameterProfilesOnce().map {
+                BackupParameterProfileDto(it.id, it.name, it.commandId, it.valuesJson, it.notes, it.createdAt, it.updatedAt)
+            },
+            appSettings = safeSettings
         )
     }
 
-    internal fun readAndValidateArchive(
+    private fun countPayloadRecords(payload: FullBackupArchiveDto): Int {
+        return payload.categories.size +
+            payload.commands.size +
+            payload.attachments.size +
+            payload.notes.size +
+            payload.vaultEntries.size +
+            payload.remoteProfiles.size +
+            payload.sshKnownHosts.size +
+            payload.contracts.size +
+            payload.topologyMaps.size +
+            payload.checklists.size +
+            payload.checklistSteps.size +
+            payload.directoryContacts.size +
+            payload.parameterProfiles.size
+    }
+
+    private suspend fun captureLiveSnapshot(
+        dao: CommandDao,
+        preferences: AppPreferences?
+    ): LiveDatabaseSnapshot {
+        return LiveDatabaseSnapshot(
+            categories = dao.getAllCategoriesOnce(),
+            commands = dao.getAllCommandsOnce(),
+            attachments = dao.getAllAttachmentsOnce(),
+            notes = dao.getAllNotesOnce(),
+            vaultEntries = dao.getAllVaultEntriesOnce(),
+            remoteProfiles = dao.getAllRemoteProfilesOnce(),
+            sshKnownHosts = dao.getAllKnownHostsOnce(),
+            contracts = dao.getAllContractsOnce(),
+            topologyMaps = dao.getAllTopologyMapsOnce(),
+            checklists = dao.getAllChecklistsOnce(),
+            checklistSteps = dao.getAllChecklistStepsOnce(),
+            directoryContacts = dao.getAllDirectoryContactsOnce(),
+            parameterProfiles = dao.getAllParameterProfilesOnce(),
+            settings = preferences?.settingsFlow?.first()
+        )
+    }
+
+    private suspend fun rollbackLiveState(
+        context: Context,
+        dao: CommandDao,
+        preferences: AppPreferences?,
+        snapshot: LiveDatabaseSnapshot,
+        rollbackTopologiesDir: File,
+        rollbackAttachmentsDir: File
+    ) {
+        runCatching {
+            val targetTopologiesDir = TopologyStorage.getTopologiesDir(context)
+            val topoNames = rollbackTopologiesDir.listFiles()?.filter { it.isFile }?.map { it.name }.orEmpty()
+            replaceDirectoryFiles(rollbackTopologiesDir, topoNames, targetTopologiesDir)
+
+            val targetAttachmentsDir = getAttachmentsDir(context)
+            val attNames = rollbackAttachmentsDir.listFiles()?.filter { it.isFile }?.map { it.name }.orEmpty()
+            replaceDirectoryFiles(rollbackAttachmentsDir, attNames, targetAttachmentsDir)
+        }
+        runCatching {
+            dao.restoreFullDatabaseBackup(
+                categories = snapshot.categories,
+                commands = snapshot.commands,
+                attachments = snapshot.attachments,
+                notes = snapshot.notes,
+                vaultEntries = snapshot.vaultEntries,
+                remoteProfiles = snapshot.remoteProfiles,
+                sshKnownHosts = snapshot.sshKnownHosts,
+                contracts = snapshot.contracts,
+                topologyMaps = snapshot.topologyMaps,
+                checklists = snapshot.checklists,
+                checklistSteps = snapshot.checklistSteps,
+                directoryContacts = snapshot.directoryContacts,
+                parameterProfiles = snapshot.parameterProfiles
+            )
+        }
+        runCatching {
+            val prev = snapshot.settings
+            if (preferences != null && prev != null) {
+                preferences.applyRestoredSafeSettings(
+                    themeMode = prev.themeMode,
+                    catalogVersion = prev.catalogVersion,
+                    remoteManifestUrl = prev.remoteManifestUrl,
+                    githubRepo = prev.githubRepo,
+                    githubBranch = prev.githubBranch,
+                    githubFilePath = prev.githubFilePath,
+                    selectiveSyncFilePath = prev.selectiveSyncGitHubFilePath,
+                    vaultGitHubFilePath = prev.vaultGitHubFilePath,
+                    weeklyBackupReminderEnabled = prev.weeklyBackupReminderEnabled,
+                    appBiometricLockEnabled = prev.appBiometricLockEnabled
+                )
+            }
+        }
+    }
+
+    private fun copyDirectoryFiles(srcDir: File, destDir: File) {
+        destDir.mkdirs()
+        srcDir.listFiles()?.forEach { file ->
+            if (file.isFile) {
+                file.inputStream().use { input ->
+                    File(destDir, file.name).outputStream().use { out ->
+                        input.copyTo(out, bufferSize = 16 * 1024)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun replaceDirectoryFiles(
+        stagingDir: File,
+        fileNames: List<String>,
+        targetDir: File
+    ): Map<String, String> {
+        targetDir.mkdirs()
+        targetDir.listFiles()?.forEach { oldFile ->
+            if (oldFile.isFile) oldFile.delete()
+        }
+        val restoredPaths = mutableMapOf<String, String>()
+        fileNames.forEach { fileName ->
+            val staged = File(stagingDir, fileName)
+            if (staged.exists() && staged.isFile) {
+                val dest = File(targetDir, fileName)
+                staged.inputStream().use { input ->
+                    dest.outputStream().use { out ->
+                        input.copyTo(out, bufferSize = 16 * 1024)
+                    }
+                }
+                restoredPaths[fileName] = dest.absolutePath
+            }
+        }
+        return restoredPaths
+    }
+
+    private fun getAttachmentsDir(context: Context): File {
+        return File(context.filesDir, "attachments").apply { mkdirs() }
+    }
+
+    private fun readUriBytesBounded(context: Context, uri: Uri): ByteArray {
+        val stream = context.contentResolver.openInputStream(uri)
+            ?: error("دسترسی به فایل بکاپ انتخاب‌شده امکان‌پذیر نیست.")
+        return stream.use { input ->
+            val buf = ByteArray(16 * 1024)
+            val baos = ByteArrayOutputStream()
+            var total = 0L
+            val maxAllowed = MAX_TOTAL_RESTORE_BYTES + 2L * 1024L * 1024L
+            while (true) {
+                val r = input.read(buf)
+                if (r <= 0) break
+                total += r
+                if (total > maxAllowed) {
+                    error("حجم فایل بکاپ از سقف مجاز ایمنی (۲۰۰ مگابایت) بیشتر است.")
+                }
+                baos.write(buf, 0, r)
+            }
+            baos.toByteArray()
+        }
+    }
+
+    private fun readAndValidateArchive(
         stream: InputStream,
-        stagingDir: File?
-    ): Pair<FullBackupArchiveDto, List<String>> {
+        topologiesStagingDir: File?,
+        attachmentsStagingDir: File?
+    ): ExtractedArchiveContent {
         val buffered = BufferedInputStream(stream, 16 * 1024)
         buffered.mark(4)
         val header = ByteArray(2)
@@ -540,6 +1109,7 @@ object FullBackupManager {
 
         var jsonText: String? = null
         val topologyFiles = mutableListOf<String>()
+        val attachmentFiles = mutableListOf<String>()
         var totalExtractedBytes = 0L
 
         ZipInputStream(buffered).use { zipIn ->
@@ -548,52 +1118,48 @@ object FullBackupManager {
             while (entry != null) {
                 if (!entry.isDirectory) {
                     val name = entry.name.replace('\\', '/')
-                    if (name == BACKUP_JSON_ENTRY) {
-                        val baos = ByteArrayOutputStream()
-                        var entryBytes = 0L
-                        while (true) {
-                            val r = zipIn.read(buf)
-                            if (r <= 0) break
-                            entryBytes += r
-                            totalExtractedBytes += r
-                            if (entryBytes > MAX_JSON_ENTRY_BYTES || totalExtractedBytes > MAX_TOTAL_RESTORE_BYTES) {
-                                error("حجم فایل بکاپ از سقف مجاز ایمنی بیشتر است.")
+                    when {
+                        name == BACKUP_JSON_ENTRY -> {
+                            val baos = ByteArrayOutputStream()
+                            var entryBytes = 0L
+                            while (true) {
+                                val r = zipIn.read(buf)
+                                if (r <= 0) break
+                                entryBytes += r
+                                totalExtractedBytes += r
+                                if (entryBytes > MAX_JSON_ENTRY_BYTES || totalExtractedBytes > MAX_TOTAL_RESTORE_BYTES) {
+                                    error("حجم فایل بکاپ از سقف مجاز ایمنی بیشتر است.")
+                                }
+                                baos.write(buf, 0, r)
                             }
-                            baos.write(buf, 0, r)
+                            jsonText = baos.toString(Charsets.UTF_8.name())
                         }
-                        jsonText = baos.toString(Charsets.UTF_8.name())
-                    } else if (name.startsWith(TOPOLOGIES_ENTRY_PREFIX)) {
-                        val rawLeaf = name.removePrefix(TOPOLOGIES_ENTRY_PREFIX)
-                        val cleanLeaf = sanitizeFileName(rawLeaf)
-                        if (cleanLeaf.isNotBlank() && !rawLeaf.contains("..")) {
-                            topologyFiles.add(cleanLeaf)
-                            if (stagingDir != null) {
-                                val outFile = File(stagingDir, cleanLeaf)
-                                // Zip Slip canonical guard
-                                if (!outFile.canonicalPath.startsWith(stagingDir.canonicalPath + File.separator)) {
-                                    error("مسیر نامعتبر داخل آرشیو بکاپ شناسایی شد.")
-                                }
-                                outFile.outputStream().use { out ->
-                                    while (true) {
-                                        val r = zipIn.read(buf)
-                                        if (r <= 0) break
-                                        totalExtractedBytes += r
-                                        if (totalExtractedBytes > MAX_TOTAL_RESTORE_BYTES) {
-                                            error("حجم کل فایل‌های داخل بکاپ از سقف مجاز بیشتر است.")
-                                        }
-                                        out.write(buf, 0, r)
-                                    }
-                                }
-                            } else {
-                                // Validate readability without writing to disk during preview
-                                while (true) {
-                                    val r = zipIn.read(buf)
-                                    if (r <= 0) break
-                                    totalExtractedBytes += r
-                                    if (totalExtractedBytes > MAX_TOTAL_RESTORE_BYTES) {
-                                        error("حجم کل فایل‌های داخل بکاپ از سقف مجاز بیشتر است.")
-                                    }
-                                }
+                        name.startsWith(TOPOLOGIES_ENTRY_PREFIX) -> {
+                            val rawLeaf = name.removePrefix(TOPOLOGIES_ENTRY_PREFIX)
+                            val cleanLeaf = sanitizeFileName(rawLeaf)
+                            if (cleanLeaf.isNotBlank() && !rawLeaf.contains("..")) {
+                                topologyFiles.add(cleanLeaf)
+                                totalExtractedBytes = extractOrMeasureZipEntry(
+                                    zipIn = zipIn,
+                                    buf = buf,
+                                    stagingDir = topologiesStagingDir,
+                                    cleanLeaf = cleanLeaf,
+                                    currentTotalBytes = totalExtractedBytes
+                                )
+                            }
+                        }
+                        name.startsWith(ATTACHMENTS_ENTRY_PREFIX) -> {
+                            val rawLeaf = name.removePrefix(ATTACHMENTS_ENTRY_PREFIX)
+                            val cleanLeaf = sanitizeFileName(rawLeaf)
+                            if (cleanLeaf.isNotBlank() && !rawLeaf.contains("..")) {
+                                attachmentFiles.add(cleanLeaf)
+                                totalExtractedBytes = extractOrMeasureZipEntry(
+                                    zipIn = zipIn,
+                                    buf = buf,
+                                    stagingDir = attachmentsStagingDir,
+                                    cleanLeaf = cleanLeaf,
+                                    currentTotalBytes = totalExtractedBytes
+                                )
                             }
                         }
                     }
@@ -621,12 +1187,54 @@ object FullBackupManager {
         if (payload.commands.any { it.id.isBlank() } ||
             payload.categories.any { it.id.isBlank() } ||
             payload.checklists.any { it.id.isBlank() } ||
-            payload.directoryContacts.any { it.id.isBlank() }
+            payload.directoryContacts.any { it.id.isBlank() } ||
+            payload.parameterProfiles.any { it.id.isBlank() }
         ) {
             error("برخی رکوردهای داخل فایل بکاپ فاقد شناسه معتبر هستند.")
         }
 
-        return payload to topologyFiles.distinct()
+        return ExtractedArchiveContent(
+            payload = payload,
+            topologyFileNames = topologyFiles.distinct(),
+            attachmentFileNames = attachmentFiles.distinct()
+        )
+    }
+
+    private fun extractOrMeasureZipEntry(
+        zipIn: ZipInputStream,
+        buf: ByteArray,
+        stagingDir: File?,
+        cleanLeaf: String,
+        currentTotalBytes: Long
+    ): Long {
+        var total = currentTotalBytes
+        if (stagingDir != null) {
+            val outFile = File(stagingDir, cleanLeaf)
+            if (!outFile.canonicalPath.startsWith(stagingDir.canonicalPath + File.separator)) {
+                error("مسیر نامعتبر داخل آرشیو بکاپ شناسایی شد.")
+            }
+            outFile.outputStream().use { out ->
+                while (true) {
+                    val r = zipIn.read(buf)
+                    if (r <= 0) break
+                    total += r
+                    if (total > MAX_TOTAL_RESTORE_BYTES) {
+                        error("حجم کل فایل‌های داخل بکاپ از سقف مجاز بیشتر است.")
+                    }
+                    out.write(buf, 0, r)
+                }
+            }
+        } else {
+            while (true) {
+                val r = zipIn.read(buf)
+                if (r <= 0) break
+                total += r
+                if (total > MAX_TOTAL_RESTORE_BYTES) {
+                    error("حجم کل فایل‌های داخل بکاپ از سقف مجاز بیشتر است.")
+                }
+            }
+        }
+        return total
     }
 
     private fun sanitizeFileName(raw: String): String {

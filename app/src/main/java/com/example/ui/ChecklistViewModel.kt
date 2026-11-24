@@ -118,8 +118,8 @@ data class ChecklistsUiState(
 
 class ChecklistViewModel(application: Application) : AndroidViewModel(application) {
     private val dao = AppDatabase.getInstance(application).commandDao()
-    private val repository = ChecklistRepository(dao)
     private val preferences = AppPreferences(application)
+    private val repository = ChecklistRepository(dao, preferences)
 
     private val _searchQuery = MutableStateFlow("")
     private val _selectedCategory = MutableStateFlow("همه")
@@ -230,6 +230,7 @@ class ChecklistViewModel(application: Application) : AndroidViewModel(applicatio
             }
             _isSaving.value = false
             res.onSuccess {
+                preferences.markSelectiveSyncChangesPending(true)
                 _editorForm.value = null
                 onResult(Result.success(isNew))
             }.onFailure { err ->
@@ -244,12 +245,14 @@ class ChecklistViewModel(application: Application) : AndroidViewModel(applicatio
     fun toggleStep(stepId: String, isCompleted: Boolean) {
         viewModelScope.launch {
             repository.toggleStepCompleted(stepId, isCompleted)
+            preferences.markSelectiveSyncChangesPending(true)
         }
     }
 
     fun resetChecklistSteps(checklistId: String, onDone: () -> Unit = {}) {
         viewModelScope.launch {
             repository.resetSteps(checklistId)
+            preferences.markSelectiveSyncChangesPending(true)
             onDone()
         }
     }
@@ -257,6 +260,7 @@ class ChecklistViewModel(application: Application) : AndroidViewModel(applicatio
     fun deleteChecklist(checklistId: String, onDone: () -> Unit = {}) {
         viewModelScope.launch {
             repository.deleteChecklist(checklistId)
+            preferences.markSelectiveSyncChangesPending(true)
             onDone()
         }
     }

@@ -11,6 +11,7 @@ import com.example.data.local.CommandCategoryEntity
 import com.example.data.local.CommandDao
 import com.example.data.local.CommandItemEntity
 import com.example.data.local.NoteEntity
+import com.example.data.local.ParameterProfileEntity
 import com.example.data.local.SavedAttachmentFile
 import com.example.data.local.SeedCatalog
 import com.example.data.local.TokenCrypto
@@ -127,6 +128,7 @@ class CommandRepository(
     val commandsFlow: Flow<List<CommandItemEntity>> = dao.observeAllCommands()
     val attachmentsFlow: Flow<List<AttachmentEntity>> = dao.observeAllAttachments()
     val notesFlow: Flow<List<NoteEntity>> = dao.observeAllNotes()
+    val parameterProfilesFlow: Flow<List<ParameterProfileEntity>> = dao.observeAllParameterProfiles()
     val settingsFlow: Flow<AppSettings> = preferences.settingsFlow
 
     suspend fun ensureSeeded() {
@@ -141,6 +143,7 @@ class CommandRepository(
     suspend fun toggleFavorite(commandId: String, current: Boolean) {
         withContext(Dispatchers.IO) {
             dao.setFavorite(commandId, !current)
+            preferences.markSelectiveSyncChangesPending(true)
         }
     }
 
@@ -163,11 +166,15 @@ class CommandRepository(
         return withContext(Dispatchers.IO) {
             val existing = existingId?.let { dao.getCommandById(it) }
             val normalizedShell = shellType.trim().ifBlank { "Terminal" }
+            val normalizedCommand = command
+                .replace("\r\n", "\n")
+                .replace('\r', '\n')
+                .trim('\n')
             val entity = if (existing != null) {
                 existing.copy(
                     categoryId = categoryId,
                     titleFa = titleFa.trim(),
-                    command = command.trim(),
+                    command = normalizedCommand,
                     descriptionFa = descriptionFa.trim(),
                     notesFa = notesFa.trim(),
                     shellType = normalizedShell,
@@ -179,7 +186,7 @@ class CommandRepository(
                 CommandItemEntity(
                     id = "custom_cmd_${UUID.randomUUID().toString().take(8)}",
                     categoryId = categoryId,
-                    command = command.trim(),
+                    command = normalizedCommand,
                     titleFa = titleFa.trim(),
                     descriptionFa = descriptionFa.trim(),
                     notesFa = notesFa.trim(),
@@ -192,6 +199,7 @@ class CommandRepository(
             }
             dao.upsertCommand(entity)
             preferences.markLocalChangesPending(true)
+            preferences.markSelectiveSyncChangesPending(true)
             entity.id
         }
     }
@@ -203,6 +211,7 @@ class CommandRepository(
             dao.deleteAttachmentsForCommand(commandId)
             dao.deleteCommandById(commandId)
             preferences.markLocalChangesPending(true)
+            preferences.markSelectiveSyncChangesPending(true)
         }
     }
 
@@ -270,6 +279,7 @@ class CommandRepository(
             }
             dao.upsertCategory(entity)
             preferences.markLocalChangesPending(true)
+            preferences.markSelectiveSyncChangesPending(true)
             entity.id
         }
     }
@@ -278,6 +288,7 @@ class CommandRepository(
         withContext(Dispatchers.IO) {
             dao.deleteCustomCategoryWithCommands(categoryId)
             preferences.markLocalChangesPending(true)
+            preferences.markSelectiveSyncChangesPending(true)
         }
     }
 
@@ -309,6 +320,7 @@ class CommandRepository(
                 updatedAt = System.currentTimeMillis()
             )
             dao.upsertNote(entity)
+            preferences.markSelectiveSyncChangesPending(true)
             entity.id
         }
     }
@@ -320,12 +332,46 @@ class CommandRepository(
                 isPinned = !currentPinned,
                 updatedAt = System.currentTimeMillis()
             )
+            preferences.markSelectiveSyncChangesPending(true)
         }
     }
 
     suspend fun deleteNote(noteId: String) {
         withContext(Dispatchers.IO) {
             dao.deleteNoteById(noteId)
+            preferences.markSelectiveSyncChangesPending(true)
+        }
+    }
+
+    suspend fun saveParameterProfile(
+        existingId: String?,
+        name: String,
+        commandId: String,
+        valuesJson: String,
+        notes: String = ""
+    ): ParameterProfileEntity {
+        return withContext(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            val existing = existingId?.let { dao.getParameterProfileById(it) }
+            val entity = ParameterProfileEntity(
+                id = existing?.id ?: "param_prof_${UUID.randomUUID().toString().take(10)}",
+                name = name.trim(),
+                commandId = commandId.trim(),
+                valuesJson = valuesJson,
+                notes = notes.trim(),
+                createdAt = existing?.createdAt ?: now,
+                updatedAt = now
+            )
+            dao.upsertParameterProfile(entity)
+            preferences.markSelectiveSyncChangesPending(true)
+            entity
+        }
+    }
+
+    suspend fun deleteParameterProfile(profileId: String) {
+        withContext(Dispatchers.IO) {
+            dao.deleteParameterProfileById(profileId)
+            preferences.markSelectiveSyncChangesPending(true)
         }
     }
 
@@ -962,7 +1008,7 @@ class CommandRepository(
                 401, 403 -> "دسترسی به فایل مانیفست محدود یا غیرمجاز است (${e.code()})."
                 else -> "خطای سرور هنگام دریافت اطلاعات (کد ${e.code()}). دسترسی آفلاین فعال است."
             }
-            is JsonDataException, is JsonEncodingException ->
+            is JsonDataException, is JsonEncodingException, is java.io.EOFException ->
                 "ساختار فایل JSON دریافتی معتبر نیست یا ناقص است."
             is UnknownHostException, is ConnectException ->
                 "اتصال به اینترنت یا سرور GitHub برقرار نیست. دسترسی آفلاین به دستورات محلی فعال است."
@@ -985,6 +1031,8 @@ class CommandRepository(
         msg = msg.replace(Regex("Bearer\\s+\\S+", RegexOption.IGNORE_CASE), "Bearer ***")
         msg = msg.replace(Regex("github_pat_[A-Za-z0-9_]+"), "github_pat_***")
         msg = msg.replace(Regex("gh[pousr]_[A-Za-z0-9_]+"), "gh_***")
+        msg = msg.replace(Regex("(access_token|token|password|secret)=([^&\\s]+)", RegexOption.IGNORE_CASE), "$1=***")
+        msg = msg.replace(Regex("https?://[^/@\\s]+:[^/@\\s]+@"), "https://***:***@")
         return msg.take(180)
     }
 
@@ -1048,7 +1096,11 @@ class CommandRepository(
                     )
                 }
             } catch (e: Exception) {
-                val msg = mapNetworkOrGeneralError(e, null)
+                val storedToken = runCatching {
+                    val enc = preferences.encryptedGitHubTokenFlow.first()
+                    tokenDecryptor(enc).trim().ifBlank { null }
+                }.getOrNull()
+                val msg = mapNetworkOrGeneralError(e, storedToken)
                 preferences.recordUpdateCheck(message = "خطا در بررسی آپدیت")
                 OnlineUpdateResult.Error(msg)
             }
@@ -1223,6 +1275,7 @@ class CommandRepository(
                     dao.upsertCategories(catEntities)
                     dao.upsertCommands(cmdEntities)
                     preferences.markLocalChangesPending(true)
+                    preferences.markSelectiveSyncChangesPending(true)
                     Result.success(catEntities.size to cmdEntities.size)
                 } catch (dbErr: Exception) {
                     restoreLastSnapshot()
@@ -1241,6 +1294,7 @@ class CommandRepository(
             createPreSyncSnapshot("بکاپ خودکار پیش از بازنشانی به نسخه پایه")
             dao.resetToBundledDefaults(SeedCatalog.categories, SeedCatalog.commands)
             preferences.resetCatalogVersion()
+            preferences.markSelectiveSyncChangesPending(true)
         }
     }
 

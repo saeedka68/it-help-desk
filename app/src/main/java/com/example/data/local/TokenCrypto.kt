@@ -3,6 +3,7 @@ package com.example.data.local
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import androidx.annotation.VisibleForTesting
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -16,7 +17,11 @@ object TokenCrypto {
     private const val GCM_TAG_BITS = 128
     private const val PREFIX_ENC = "enc_v1:"
 
+    @VisibleForTesting
+    internal var localKeyProviderOverride: (() -> SecretKey)? = null
+
     private fun getOrCreateSecretKey(): SecretKey {
+        localKeyProviderOverride?.let { return it() }
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
         if (existing != null) return existing

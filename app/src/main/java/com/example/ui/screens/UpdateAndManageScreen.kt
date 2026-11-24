@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudSync
@@ -42,14 +43,12 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FileOpen
-import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.RestartAlt
-import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.SettingsBrightness
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.UploadFile
@@ -57,7 +56,6 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -68,6 +66,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -89,13 +88,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
+import com.example.data.local.RELEASES_MANIFEST_URL
 import com.example.ui.FullBackupUiState
 import com.example.ui.GitHubPushUiState
 import com.example.ui.MainUiState
+import com.example.ui.SelectiveSyncUiState
 import com.example.ui.UpdateUiState
 import com.example.ui.components.CloudPillButton
 import com.example.ui.components.CloudSurfaceCard
@@ -137,12 +139,24 @@ fun UpdateAndManageScreen(
     onRestoreLastSnapshot: () -> Unit = {},
     onOpenChangelog: () -> Unit = {},
     onOpenCatalog: () -> Unit = {},
+    selectiveSyncState: SelectiveSyncUiState = SelectiveSyncUiState.Idle,
+    onTwoWaySelectiveSync: (passphrase: String, filePath: String) -> Unit = { _, _ -> },
+    onPullSelectiveSync: (passphrase: String, filePath: String) -> Unit = { _, _ -> },
+    onPushSelectiveSync: (passphrase: String, filePath: String) -> Unit = { _, _ -> },
+    onRestoreLastSelectiveSnapshot: () -> Unit = {},
+    onClearSelectiveSyncState: () -> Unit = {},
     fullBackupState: FullBackupUiState = FullBackupUiState.Idle,
     onExportFullBackup: (Uri) -> Unit = {},
+    onExportEncryptedFullBackup: (Uri, String) -> Unit = { _, _ -> },
     onInspectFullBackup: (Uri) -> Unit = {},
+    onUnlockAndInspectEncryptedBackup: (Uri, String) -> Unit = { _, _ -> },
     onConfirmRestoreFullBackup: () -> Unit = {},
     onDismissBackupPreview: () -> Unit = {},
-    onClearFullBackupState: () -> Unit = {}
+    onClearFullBackupState: () -> Unit = {},
+    onToggleWeeklyBackupReminder: (Boolean) -> Unit = {},
+    onSetAppBiometricLockEnabled: (Boolean) -> Unit = {},
+    onSetAwaitingExternalPicker: (Boolean) -> Unit = {},
+    onSaveManifestUrl: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     var manifestUrlInput by remember(uiState.settings.remoteManifestUrl) {
@@ -166,10 +180,12 @@ fun UpdateAndManageScreen(
     var showResetConfirm by remember { mutableStateOf(false) }
     var showRestoreSnapshotConfirm by remember { mutableStateOf(false) }
     var pendingExportJson by remember { mutableStateOf<String?>(null) }
+    var pendingEncryptedBackupPassphrase by remember { mutableStateOf<String?>(null) }
 
     val createJsonFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
+        onSetAwaitingExternalPicker(false)
         val json = pendingExportJson
         pendingExportJson = null
         if (uri != null && json != null) {
@@ -188,6 +204,7 @@ fun UpdateAndManageScreen(
     val openJsonFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
+        onSetAwaitingExternalPicker(false)
         if (uri != null) {
             runCatching {
                 context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
@@ -206,78 +223,24 @@ fun UpdateAndManageScreen(
         }
     }
 
-    val createFullBackupZipLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/zip")
+    val createEncryptedBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri ->
-        if (uri != null) {
-            onExportFullBackup(uri)
+        onSetAwaitingExternalPicker(false)
+        val passphrase = pendingEncryptedBackupPassphrase
+        pendingEncryptedBackupPassphrase = null
+        if (uri != null && !passphrase.isNullOrBlank()) {
+            onExportEncryptedFullBackup(uri, passphrase)
         }
     }
 
     val openFullBackupZipLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
+        onSetAwaitingExternalPicker(false)
         if (uri != null) {
             onInspectFullBackup(uri)
         }
-    }
-
-    if (fullBackupState is FullBackupUiState.PreviewReady) {
-        val summary = fullBackupState.summary
-        val dateText = remember(summary.exportedAt) {
-            SimpleDateFormat("yyyy/MM/dd - HH:mm", Locale.getDefault()).format(Date(summary.exportedAt))
-        }
-        AlertDialog(
-            onDismissRequest = onDismissBackupPreview,
-            icon = {
-                Icon(
-                    imageVector = Icons.Rounded.Restore,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
-            },
-            title = { Text("تایید بازیابی بکاپ کامل") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "فایل بکاپ معتبر است (نسخه برنامه ${summary.appVersionName} • تاریخ $dateText).",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "• ${summary.categoryCount} دسته‌بندی و ${summary.commandCount} دستور\n" +
-                            "• ${summary.noteCount} یادداشت • ${summary.contractCount} قرارداد\n" +
-                            "• ${summary.topologyCount} نقشه توپولوژی (${summary.topologyFileCount} فایل داخلی)\n" +
-                            "• ${summary.checklistCount} چک‌لیست • ${summary.contactCount} مخاطب\n" +
-                            "• ${summary.vaultCount} حساب خزانه • ${summary.remoteProfileCount} پروفایل ریموت",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = "هشدار: بازیابی این بکاپ جایگزین داده‌های فعلی دیتابیس و فایل‌های نقشه داخلی خواهد شد.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = onConfirmRestoreFullBackup,
-                    modifier = Modifier.testTag("full_backup_confirm_restore_btn")
-                ) {
-                    Text("تایید و بازیابی")
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = onDismissBackupPreview,
-                    modifier = Modifier.testTag("full_backup_cancel_restore_btn")
-                ) {
-                    Text("انصراف")
-                }
-            }
-        )
     }
 
     if (showPasteImportDialog) {
@@ -491,8 +454,8 @@ fun UpdateAndManageScreen(
                                 manifestUrlInput = it
                                 if (updateState !is UpdateUiState.Idle) onClearUpdateState()
                             },
-                            label = { Text("Remote Update Manifest URL (JSON)") },
-                            placeholder = { Text("https://raw.githubusercontent.com/.../manifest.json") },
+                            label = { Text("آدرس مانیفست آپدیت آنلاین (JSON)") },
+                            placeholder = { Text(RELEASES_MANIFEST_URL) },
                             singleLine = true,
                             shape = RoundedCornerShape(18.dp),
                             modifier = Modifier
@@ -500,6 +463,65 @@ fun UpdateAndManageScreen(
                                 .testTag("manifest_url_input")
                         )
                     }
+
+                    Surface(
+                        onClick = {
+                            manifestUrlInput = RELEASES_MANIFEST_URL
+                            if (updateState !is UpdateUiState.Idle) onClearUpdateState()
+                            onSaveManifestUrl(RELEASES_MANIFEST_URL)
+                            onShowMessage("آدرس مخزن عمومی Releases جایگذاری و ذخیره شد.")
+                        },
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                        border = BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .testTag("manifest_quick_fill_releases_btn")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoFixHigh,
+                                contentDescription = "پر کردن خودکار آدرس مخزن Releases",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "پر کردن خودکار آدرس مخزن عمومی Releases",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                    Text(
+                                        text = RELEASES_MANIFEST_URL,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "آدرس آپدیت آنلاین مستقل از مخزن خصوصی همگام‌سازی GitHub نگهداری می‌شود.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
 
                     CloudPillButton(
                         text = if (updateState is UpdateUiState.Checking) "در حال بررسی..." else "بررسی و دریافت آپدیت آنلاین",
@@ -1107,6 +1129,20 @@ fun UpdateAndManageScreen(
             }
         }
 
+        // 1.75 Selective Encrypted GitHub Sync (Excludes Passwords & Topology)
+        item {
+            SelectiveEncryptedWorkspaceSyncCard(
+                uiState = uiState,
+                selectiveSyncState = selectiveSyncState,
+                onTwoWaySelectiveSync = onTwoWaySelectiveSync,
+                onPullSelectiveSync = onPullSelectiveSync,
+                onPushSelectiveSync = onPushSelectiveSync,
+                onRestoreLastSelectiveSnapshot = onRestoreLastSelectiveSnapshot,
+                onClearSelectiveSyncState = onClearSelectiveSyncState,
+                onShowMessage = onShowMessage
+            )
+        }
+
         // 2. Extensibility & Backup (Import/Export)
         item {
             CloudSurfaceCard(
@@ -1162,6 +1198,7 @@ fun UpdateAndManageScreen(
                             onClick = {
                                 onExportJson(false) { json ->
                                     pendingExportJson = json
+                                    onSetAwaitingExternalPicker(true)
                                     createJsonFileLauncher.launch("it-commands-backup.json")
                                 }
                             },
@@ -1175,6 +1212,7 @@ fun UpdateAndManageScreen(
                             contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                             shadowTint = MaterialTheme.colorScheme.secondary,
                             onClick = {
+                                onSetAwaitingExternalPicker(true)
                                 openJsonFileLauncher.launch(arrayOf("application/json", "text/plain"))
                             },
                             modifier = Modifier.weight(1f)
@@ -1224,114 +1262,37 @@ fun UpdateAndManageScreen(
             }
         }
 
-        // 2.5 Full Local Backup & Restore (All Tables + Internal Topologies ZIP)
+        // 2.5 Full Encrypted Local Backup & Restore (All Modules + Internal Topologies)
         item {
-            CloudSurfaceCard(
-                cornerRadius = 28.dp,
-                elevation = 8.dp,
-                modifier = Modifier.testTag("full_backup_section_card")
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.FolderZip,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(26.dp)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "پشتیبان‌گیری و بازیابی کامل محلی (ZIP)",
-                                style = MaterialTheme.typography.titleLarge
-                            )
-                            Text(
-                                text = "ذخیره یک‌پارچه تمام جداول دیتابیس (دستورات، یادداشت‌ها، قراردادها، چک‌لیست‌ها، مخاطبین، ریموت، خزانه و توپولوژی) همراه فایل‌های نقشه داخلی",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
+            EncryptedFullBackupCard(
+                uiState = uiState,
+                fullBackupState = fullBackupState,
+                onRequestCreateEncryptedBackup = { chosenPassphrase ->
+                    pendingEncryptedBackupPassphrase = chosenPassphrase
+                    val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
+                    onSetAwaitingExternalPicker(true)
+                    createEncryptedBackupLauncher.launch("it-toolkit-backup-$stamp.itbak")
+                },
+                onRequestOpenBackupFile = {
+                    onSetAwaitingExternalPicker(true)
+                    openFullBackupZipLauncher.launch(arrayOf("*/*"))
+                },
+                onUnlockAndInspectEncryptedBackup = onUnlockAndInspectEncryptedBackup,
+                onConfirmRestoreFullBackup = onConfirmRestoreFullBackup,
+                onDismissBackupPreview = onDismissBackupPreview,
+                onClearFullBackupState = onClearFullBackupState
+            )
+        }
 
-                    val isBusy = fullBackupState is FullBackupUiState.Working
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        CloudPillButton(
-                            text = "ساخت بکاپ کامل",
-                            icon = Icons.Rounded.UploadFile,
-                            isCompact = true,
-                            enabled = !isBusy,
-                            onClick = {
-                                onClearFullBackupState()
-                                val stamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())
-                                createFullBackupZipLauncher.launch("it-toolkit-backup-$stamp.zip")
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("full_backup_export_btn")
-                        )
-
-                        CloudPillButton(
-                            text = "بازیابی از فایل بکاپ",
-                            icon = Icons.Rounded.Restore,
-                            isCompact = true,
-                            enabled = !isBusy,
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                            shadowTint = MaterialTheme.colorScheme.secondary,
-                            onClick = {
-                                onClearFullBackupState()
-                                openFullBackupZipLauncher.launch(
-                                    arrayOf("application/zip", "application/x-zip-compressed", "*/*")
-                                )
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("full_backup_restore_btn")
-                        )
-                    }
-
-                    when (fullBackupState) {
-                        is FullBackupUiState.Working -> {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.5.dp)
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(fullBackupState.messageFa, style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                        is FullBackupUiState.Success -> {
-                            StatusBannerCard(
-                                icon = Icons.Rounded.CheckCircle,
-                                tint = Color(0xFF2E7D32),
-                                title = "عملیات بکاپ کامل انجام شد",
-                                body = fullBackupState.messageFa
-                            )
-                        }
-                        is FullBackupUiState.Error -> {
-                            StatusBannerCard(
-                                icon = Icons.Rounded.ErrorOutline,
-                                tint = MaterialTheme.colorScheme.error,
-                                title = "خطا در بکاپ یا بازیابی فایل",
-                                body = fullBackupState.messageFa
-                            )
-                        }
-                        else -> Unit
-                    }
-                }
-            }
+        // 2.75 Security (Biometric App Lock) & Weekly Backup Reminder Settings
+        item {
+            SecurityAndRemindersCard(
+                uiState = uiState,
+                onToggleWeeklyBackupReminder = onToggleWeeklyBackupReminder,
+                onSetAppBiometricLockEnabled = onSetAppBiometricLockEnabled,
+                onSetAwaitingExternalPicker = onSetAwaitingExternalPicker,
+                onShowMessage = onShowMessage
+            )
         }
 
         // 3. Appearance & Reset
