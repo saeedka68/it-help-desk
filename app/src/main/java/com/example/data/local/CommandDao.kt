@@ -246,6 +246,9 @@ interface CommandDao {
     @Query("DELETE FROM vault_entries WHERE id = :entryId")
     suspend fun deleteVaultEntryById(entryId: String)
 
+    @Query("DELETE FROM vault_entries WHERE id IN (:ids)")
+    suspend fun deleteVaultEntriesByIds(ids: List<String>)
+
     @Query("DELETE FROM vault_entries")
     suspend fun deleteAllVaultEntries()
 

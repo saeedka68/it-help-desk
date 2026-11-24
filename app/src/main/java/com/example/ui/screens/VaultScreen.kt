@@ -24,10 +24,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Fingerprint
@@ -37,6 +39,7 @@ import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.UploadFile
@@ -96,6 +99,12 @@ fun VaultScreen(
     onClearClipboardNow: () -> Unit,
     onOpenImportSheet: () -> Unit,
     onOpenVaultSync: () -> Unit,
+    onToggleMultiSelect: (Boolean) -> Unit = {},
+    onToggleSelectEntry: (String) -> Unit = {},
+    onSelectAllEntries: () -> Unit = {},
+    onClearSelection: () -> Unit = {},
+    onDeleteSelected: () -> Unit = {},
+    onDeleteAll: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val cloudTokens = LocalCloudTokens.current
@@ -121,6 +130,56 @@ fun VaultScreen(
     }
 
     var deleteTarget by remember { mutableStateOf<VaultEntryEntity?>(null) }
+    var showDeleteSelectedConfirm by remember { mutableStateOf(false) }
+    var showDeleteAllConfirm by remember { mutableStateOf(false) }
+
+    if (showDeleteSelectedConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteSelectedConfirm = false },
+            title = { Text("حذف حساب‌های انتخاب‌شده") },
+            text = { Text("آیا مطمئن هستید که می‌خواهید ${uiState.selectedEntryIds.size} حساب انتخاب‌شده را حذف کنید؟ این عملیات قابل بازگشت نیست.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteSelectedConfirm = false
+                        onDeleteSelected()
+                    },
+                    modifier = Modifier.testTag("confirm_delete_selected_btn")
+                ) {
+                    Text("حذف موارد", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteSelectedConfirm = false }) {
+                    Text("انصراف")
+                }
+            }
+        )
+    }
+
+    if (showDeleteAllConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteAllConfirm = false },
+            title = { Text("حذف تمام حساب‌های خزانه") },
+            text = { Text("هشدار: تمام ${uiState.entries.size} حساب ذخیره‌شده در خزانه برای همیشه حذف خواهند شد! این عملیات غیرقابل بازگشت است.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteAllConfirm = false
+                        onDeleteAll()
+                    },
+                    modifier = Modifier.testTag("confirm_delete_all_btn")
+                ) {
+                    Text("حذف همه", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteAllConfirm = false }) {
+                    Text("انصراف")
+                }
+            }
+        )
+    }
 
     deleteTarget?.let { target ->
         AlertDialog(
@@ -292,6 +351,136 @@ fun VaultScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
+                }
+
+                // Always-accessible Action Controls (Select / Delete All) if entries are present
+                if (uiState.entries.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = { onToggleMultiSelect(!uiState.isMultiSelectMode) },
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, if (uiState.isMultiSelectMode) accent else accent.copy(alpha = 0.4f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("vault_toggle_multiselect_btn")
+                        ) {
+                            Icon(
+                                imageVector = if (uiState.isMultiSelectMode) Icons.Rounded.CheckCircle else Icons.Rounded.SelectAll,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (uiState.isMultiSelectMode) "لغو انتخاب" else "انتخاب",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = { showDeleteAllConfirm = true },
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("vault_delete_all_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteSweep,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "حذف همه",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.error,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Multi-Select Action Bar
+        AnimatedVisibility(visible = uiState.isMultiSelectMode) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "${uiState.selectedEntryIds.size} مورد انتخاب شد",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        TextButton(
+                            onClick = onClearSelection,
+                            modifier = Modifier.testTag("vault_clear_selection_btn")
+                        ) {
+                            Text("پاک کردن انتخاب‌ها")
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onSelectAllEntries,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("vault_select_all_btn")
+                        ) {
+                            Text("انتخاب همه")
+                        }
+
+                        OutlinedButton(
+                            onClick = { showDeleteSelectedConfirm = true },
+                            enabled = uiState.selectedEntryIds.isNotEmpty(),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error
+                            ),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = if (uiState.selectedEntryIds.isNotEmpty()) 0.6f else 0.2f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("vault_delete_selected_btn")
+                        ) {
+                            Icon(imageVector = Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("حذف انتخاب‌شده‌ها (${uiState.selectedEntryIds.size})")
+                        }
                     }
                 }
             }
@@ -479,6 +668,15 @@ fun VaultScreen(
                         entry = entry,
                         revealedPlainPassword = uiState.revealedPasswords[entry.id],
                         accent = accent,
+                        isMultiSelectMode = uiState.isMultiSelectMode,
+                        isSelected = uiState.selectedEntryIds.contains(entry.id),
+                        onToggleSelect = { onToggleSelectEntry(entry.id) },
+                        onLongPress = {
+                            if (!uiState.isMultiSelectMode) {
+                                onToggleMultiSelect(true)
+                                onToggleSelectEntry(entry.id)
+                            }
+                        },
                         onToggleReveal = { onToggleRevealPassword(entry) },
                         onCopyUsername = { onCopyUsername(entry) },
                         onCopyPassword = { onCopyPassword(entry) },
@@ -601,6 +799,10 @@ private fun VaultEntryCard(
     entry: VaultEntryEntity,
     revealedPlainPassword: String?,
     accent: Color,
+    isMultiSelectMode: Boolean,
+    isSelected: Boolean,
+    onToggleSelect: () -> Unit,
+    onLongPress: () -> Unit,
     onToggleReveal: () -> Unit,
     onCopyUsername: () -> Unit,
     onCopyPassword: () -> Unit,
@@ -614,10 +816,18 @@ private fun VaultEntryCard(
     CloudSurfaceCard(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .clickable(
+                onClick = {
+                    if (isMultiSelectMode) {
+                        onToggleSelect()
+                    }
+                }
+            )
             .testTag("vault_card_${entry.id}"),
         cornerRadius = 24.dp,
-        elevation = 8.dp,
-        accentBorderColor = accent.copy(alpha = 0.25f)
+        elevation = if (isSelected) 12.dp else 8.dp,
+        accentBorderColor = if (isSelected) accent else accent.copy(alpha = 0.25f)
     ) {
         Column(
             modifier = Modifier
@@ -625,34 +835,47 @@ private fun VaultEntryCard(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Top Title + Category Badge + Edit/Delete
+            // Top Title + Category Badge + Checkbox/Edit/Delete
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = entry.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (entry.category.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = accent.copy(alpha = 0.14f),
-                            border = BorderStroke(0.8.dp, accent.copy(alpha = 0.3f))
-                        ) {
-                            Text(
-                                text = entry.category,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = accent,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
-                            )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    if (isMultiSelectMode) {
+                        androidx.compose.material3.Checkbox(
+                            checked = isSelected,
+                            onCheckedChange = { onToggleSelect() },
+                            modifier = Modifier.testTag("vault_checkbox_${entry.id}")
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = entry.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (entry.category.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = accent.copy(alpha = 0.14f),
+                                border = BorderStroke(0.8.dp, accent.copy(alpha = 0.3f))
+                            ) {
+                                Text(
+                                    text = entry.category,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = accent,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                )
+                            }
                         }
                     }
                 }

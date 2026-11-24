@@ -63,7 +63,9 @@ data class VaultUiState(
     val pendingCsvTable: ParsedCsvTable? = null,
     val pendingJsonImport: JsonVaultParseResult? = null,
     val lastJsonImportSummary: VaultJsonImportSummary? = null,
-    val editorSession: VaultEditorSession? = null
+    val editorSession: VaultEditorSession? = null,
+    val isMultiSelectMode: Boolean = false,
+    val selectedEntryIds: Set<String> = emptySet()
 ) {
     val availableCategories: List<String>
         get() = entries
@@ -115,6 +117,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     private val pendingJsonImport = MutableStateFlow<JsonVaultParseResult?>(null)
     private val lastJsonImportSummary = MutableStateFlow<VaultJsonImportSummary?>(null)
     private val editorSession = MutableStateFlow<VaultEditorSession?>(null)
+    private val isMultiSelectMode = MutableStateFlow(false)
+    private val selectedEntryIds = MutableStateFlow<Set<String>>(emptySet())
 
     private var clipboardClearJob: Job? = null
     private var lastCopiedSecretValue: String? = null
@@ -145,7 +149,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         pendingCsvTable,
         editorSession,
         pendingJsonImport,
-        lastJsonImportSummary
+        lastJsonImportSummary,
+        isMultiSelectMode,
+        selectedEntryIds
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val entries = values[3] as List<VaultEntryEntity>
@@ -169,7 +175,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             pendingCsvTable = values[11] as ParsedCsvTable?,
             editorSession = values[12] as VaultEditorSession?,
             pendingJsonImport = values[13] as JsonVaultParseResult?,
-            lastJsonImportSummary = values[14] as VaultJsonImportSummary?
+            lastJsonImportSummary = values[14] as VaultJsonImportSummary?,
+            isMultiSelectMode = values[15] as Boolean,
+            selectedEntryIds = values[16] as Set<String>
         )
     }.stateIn(
         scope = viewModelScope,
@@ -207,6 +215,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         pendingJsonImport.value = null
         lastJsonImportSummary.value = null
         editorSession.value = null
+        isMultiSelectMode.value = false
+        selectedEntryIds.value = emptySet()
     }
 
     fun updateSearchQuery(query: String) {
@@ -349,6 +359,49 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.deleteVaultEntry(entryId)
             revealedPasswords.value = revealedPasswords.value - entryId
+            selectedEntryIds.value = selectedEntryIds.value - entryId
+        }
+    }
+
+    fun toggleMultiSelectMode(enable: Boolean) {
+        isMultiSelectMode.value = enable
+        if (!enable) {
+            selectedEntryIds.value = emptySet()
+        }
+    }
+
+    fun toggleSelectEntry(entryId: String) {
+        val current = selectedEntryIds.value
+        selectedEntryIds.value = if (current.contains(entryId)) current - entryId else current + entryId
+    }
+
+    fun selectAllFilteredEntries(entries: List<VaultEntryEntity>) {
+        selectedEntryIds.value = entries.map { it.id }.toSet()
+    }
+
+    fun clearSelectedEntries() {
+        selectedEntryIds.value = emptySet()
+    }
+
+    fun deleteSelectedEntries(onResult: (Int) -> Unit) {
+        val ids = selectedEntryIds.value.toList()
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            val count = repository.deleteVaultEntries(ids).getOrDefault(0)
+            revealedPasswords.value = revealedPasswords.value.filterKeys { it !in ids }
+            selectedEntryIds.value = emptySet()
+            isMultiSelectMode.value = false
+            onResult(count)
+        }
+    }
+
+    fun deleteAllEntries(onResult: (Int) -> Unit) {
+        viewModelScope.launch {
+            val count = repository.deleteAllVaultEntries().getOrDefault(0)
+            revealedPasswords.value = emptyMap()
+            selectedEntryIds.value = emptySet()
+            isMultiSelectMode.value = false
+            onResult(count)
         }
     }
 

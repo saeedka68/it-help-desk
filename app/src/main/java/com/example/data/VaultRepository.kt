@@ -181,6 +181,24 @@ class VaultRepository(
         }
     }
 
+    suspend fun deleteVaultEntries(ids: List<String>): Result<Int> {
+        if (ids.isEmpty()) return Result.success(0)
+        return withContext(Dispatchers.IO) {
+            dao.deleteVaultEntriesByIds(ids)
+            preferences.markVaultChangesPending(true)
+            Result.success(ids.size)
+        }
+    }
+
+    suspend fun deleteAllVaultEntries(): Result<Int> {
+        return withContext(Dispatchers.IO) {
+            val count = dao.getAllVaultEntriesOnce().size
+            dao.deleteAllVaultEntries()
+            preferences.markVaultChangesPending(true)
+            Result.success(count)
+        }
+    }
+
     fun decryptEntryPassword(entry: VaultEntryEntity): Result<String> {
         return VaultCrypto.decryptLocal(entry.encryptedPassword)
     }
