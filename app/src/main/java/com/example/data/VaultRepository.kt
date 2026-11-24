@@ -5,10 +5,12 @@ import com.example.data.local.AppPreferences
 import com.example.data.local.AppSettings
 import com.example.data.local.CommandDao
 import com.example.data.local.DEFAULT_VAULT_GITHUB_FILE_PATH
+import com.example.data.local.JsonVaultParseResult
 import com.example.data.local.MappedCsvVaultRow
 import com.example.data.local.TokenCrypto
 import com.example.data.local.VaultCrypto
 import com.example.data.local.VaultEntryEntity
+import com.example.data.local.VaultJsonImportSummary
 import com.example.data.local.VaultSnapshotStorage
 import com.example.data.remote.GitHubPutContentRequestDto
 import com.example.data.remote.GitHubSyncApi
@@ -132,6 +134,43 @@ class VaultRepository(
             dao.upsertVaultEntries(entities)
             preferences.markVaultChangesPending(true)
             Result.success(entities.size)
+        }
+    }
+
+    suspend fun importJsonItems(parseResult: JsonVaultParseResult): Result<VaultJsonImportSummary> {
+        if (parseResult.items.isEmpty()) {
+            return Result.failure(IllegalArgumentException("هیچ حساب معتبری برای ورود در فایل JSON یافت نشد."))
+        }
+        return withContext(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            val entities = mutableListOf<VaultEntryEntity>()
+            for ((idx, item) in parseResult.items.withIndex()) {
+                val encrypted = VaultCrypto.encryptLocal(item.password).getOrElse {
+                    return@withContext Result.failure(
+                        IllegalStateException("خطا در رمزنگاری رمز عبور ردیف ${idx + 1} با Keystore.")
+                    )
+                }
+                entities += VaultEntryEntity(
+                    id = "vault_${UUID.randomUUID().toString().take(12)}",
+                    title = item.title,
+                    category = item.category,
+                    host = item.url,
+                    username = item.username,
+                    encryptedPassword = encrypted,
+                    notes = item.notes,
+                    createdAt = now + idx,
+                    updatedAt = now + idx
+                )
+            }
+            dao.upsertVaultEntries(entities)
+            preferences.markVaultChangesPending(true)
+            Result.success(
+                VaultJsonImportSummary(
+                    importedCount = entities.size,
+                    skippedCount = parseResult.skippedCount,
+                    nonSensitiveDetails = parseResult.nonSensitiveErrors
+                )
+            )
         }
     }
 

@@ -94,7 +94,7 @@ fun VaultScreen(
     onCopyUsername: (VaultEntryEntity) -> Unit,
     onCopyPassword: (VaultEntryEntity) -> Unit,
     onClearClipboardNow: () -> Unit,
-    onImportCsvClick: () -> Unit,
+    onOpenImportSheet: () -> Unit,
     onOpenVaultSync: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -239,18 +239,18 @@ fun VaultScreen(
                     }
                 }
 
-                // Quick actions row: CSV Import & Encrypted GitHub Sync
+                // Quick actions row: JSON/CSV Import & Encrypted GitHub Sync
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedButton(
-                        onClick = onImportCsvClick,
+                        onClick = onOpenImportSheet,
                         shape = RoundedCornerShape(16.dp),
                         border = BorderStroke(1.dp, accent.copy(alpha = 0.4f)),
                         modifier = Modifier
                             .weight(1f)
-                            .testTag("vault_import_csv_btn")
+                            .testTag("vault_import_btn")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.UploadFile,
@@ -260,7 +260,7 @@ fun VaultScreen(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "ورود از فایل CSV",
+                            text = "ورود JSON / CSV",
                             style = MaterialTheme.typography.labelMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -439,7 +439,7 @@ fun VaultScreen(
                         )
                         Text(
                             text = if (uiState.entries.isEmpty()) {
-                                "می‌توانید حساب جدید اضافه کنید یا جدول خروجی اکسل/ورد (CSV) را یک‌جا وارد نمایید."
+                                "می‌توانید حساب جدید اضافه کنید یا فایل‌های JSON و CSV (اکسل/مرورگر) را یک‌جا وارد نمایید."
                             } else {
                                 "عبارت جستجو یا فیلتر دسته‌بندی را تغییر دهید."
                             },
@@ -457,10 +457,10 @@ fun VaultScreen(
                                     isCompact = true
                                 )
                                 CloudPillButton(
-                                    text = "ورود CSV",
+                                    text = "ورود JSON / CSV",
                                     icon = Icons.Rounded.UploadFile,
                                     containerColor = MaterialTheme.colorScheme.secondary,
-                                    onClick = onImportCsvClick,
+                                    onClick = onOpenImportSheet,
                                     isCompact = true
                                 )
                             }

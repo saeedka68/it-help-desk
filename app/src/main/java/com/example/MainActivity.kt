@@ -131,6 +131,8 @@ import com.example.ui.screens.FavoritesAndRecentScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.HubDashboardScreen
 import com.example.ui.screens.IpToolsScreen
+import com.example.ui.screens.JsonImportPreviewDialog
+import com.example.ui.screens.JsonImportSummaryDialog
 import com.example.ui.screens.NoteEditorScreen
 import com.example.ui.screens.NotesScreen
 import com.example.ui.screens.ParameterBuilderSheet
@@ -140,6 +142,7 @@ import com.example.ui.screens.TopologyScreen
 import com.example.ui.screens.UpdateAndManageScreen
 import com.example.ui.screens.VaultEntryEditorSheet
 import com.example.ui.screens.VaultGitHubSyncSheet
+import com.example.ui.screens.VaultImportSheet
 import com.example.ui.screens.VaultScreen
 import com.example.ui.theme.ITCommandsTheme
 import com.example.ui.theme.LocalCloudTokens
@@ -290,6 +293,7 @@ fun ITCommandsApp(
     var showCategoryEditor by rememberSaveable { mutableStateOf(false) }
     var editingCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
     var showVaultSyncSheet by rememberSaveable { mutableStateOf(false) }
+    var showVaultImportSheet by rememberSaveable { mutableStateOf(false) }
     var showChangelogDialog by rememberSaveable { mutableStateOf(false) }
 
     var parameterTarget by remember { mutableStateOf<Pair<CommandItemEntity, List<String>>?>(null) }
@@ -443,8 +447,35 @@ fun ITCommandsApp(
         vaultViewModel.awaitingExternalPicker = false
         viewModel.awaitingExternalPicker = false
         if (uri != null) {
+            showVaultImportSheet = false
             vaultViewModel.parseCsvFromUri(uri) { err ->
                 showToastMessage(err)
+            }
+        }
+    }
+
+    val jsonVaultPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        vaultViewModel.awaitingExternalPicker = false
+        viewModel.awaitingExternalPicker = false
+        if (uri != null) {
+            showVaultImportSheet = false
+            vaultViewModel.parseJsonFromUri(uri) { err ->
+                showToastMessage(err)
+            }
+        }
+    }
+
+    val jsonTemplateExportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        vaultViewModel.awaitingExternalPicker = false
+        viewModel.awaitingExternalPicker = false
+        if (uri != null) {
+            vaultViewModel.exportJsonTemplateToUri(uri) { res ->
+                res.onSuccess { showToastMessage(it) }
+                    .onFailure { showToastMessage(it.localizedMessage ?: "خطا در ذخیره فایل قالب.") }
             }
         }
     }
@@ -1240,18 +1271,7 @@ fun ITCommandsApp(
                                             vaultViewModel.clearSensitiveClipboardNow()
                                             showToastMessage("کلیپ‌بورد پاک‌سازی شد.")
                                         },
-                                        onImportCsvClick = {
-                                            vaultViewModel.awaitingExternalPicker = true
-                                            csvVaultPickerLauncher.launch(
-                                                arrayOf(
-                                                    "text/csv",
-                                                    "text/comma-separated-values",
-                                                    "application/csv",
-                                                    "text/plain",
-                                                    "*/*"
-                                                )
-                                            )
-                                        },
+                                        onOpenImportSheet = { showVaultImportSheet = true },
                                         onOpenVaultSync = { showVaultSyncSheet = true }
                                     )
                                 }
@@ -1684,6 +1704,69 @@ fun ITCommandsApp(
                 }
             }
         )
+    }
+
+    if (showVaultImportSheet && vaultUiState.isUnlocked) {
+        VaultImportSheet(
+            onDismiss = { showVaultImportSheet = false },
+            onPickJsonFile = {
+                vaultViewModel.awaitingExternalPicker = true
+                jsonVaultPickerLauncher.launch(
+                    arrayOf("application/json", "text/json", "text/plain", "*/*")
+                )
+            },
+            onPickCsvFile = {
+                vaultViewModel.awaitingExternalPicker = true
+                csvVaultPickerLauncher.launch(
+                    arrayOf(
+                        "text/csv",
+                        "text/comma-separated-values",
+                        "application/csv",
+                        "text/plain",
+                        "*/*"
+                    )
+                )
+            },
+            onCopyJsonTemplate = {
+                vaultViewModel.copyJsonTemplate { msg -> showToastMessage(msg) }
+            },
+            onExportJsonTemplate = {
+                vaultViewModel.awaitingExternalPicker = true
+                jsonTemplateExportLauncher.launch("vault_passwords_template.json")
+            }
+        )
+    }
+
+    vaultUiState.pendingJsonImport?.let { parsedJson ->
+        if (vaultUiState.isUnlocked) {
+            JsonImportPreviewDialog(
+                parseResult = parsedJson,
+                onDismiss = vaultViewModel::dismissJsonImport,
+                onConfirmImport = {
+                    vaultViewModel.confirmJsonImport { res ->
+                        res.onSuccess { summary ->
+                            val toastText = if (summary.skippedCount > 0) {
+                                "${summary.importedCount} حساب وارد شد (${summary.skippedCount} مورد نادیده گرفته شد)."
+                            } else {
+                                "${summary.importedCount} حساب با موفقیت رمزنگاری و وارد خزانه شد."
+                            }
+                            showToastMessage(toastText)
+                        }.onFailure { err ->
+                            showToastMessage(err.localizedMessage ?: "خطا در ورود فایل JSON.")
+                        }
+                    }
+                }
+            )
+        }
+    }
+
+    vaultUiState.lastJsonImportSummary?.let { summary ->
+        if (vaultUiState.isUnlocked) {
+            JsonImportSummaryDialog(
+                summary = summary,
+                onDismiss = vaultViewModel::dismissJsonImportSummary
+            )
+        }
     }
 
     if (showVaultSyncSheet) {

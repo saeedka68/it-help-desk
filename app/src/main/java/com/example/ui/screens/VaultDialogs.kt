@@ -26,15 +26,20 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -74,12 +79,16 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.local.AppSettings
 import com.example.data.local.CsvVaultParser
+import com.example.data.local.JsonVaultParseResult
+import com.example.data.local.JsonVaultParser
 import com.example.data.local.MappedCsvVaultRow
 import com.example.data.local.ParsedCsvTable
 import com.example.data.local.VaultCrypto
 import com.example.data.local.VaultEntryEntity
+import com.example.data.local.VaultJsonImportSummary
 import com.example.ui.VaultSyncUiState
 import com.example.ui.components.CloudPillButton
+import com.example.ui.components.CloudSurfaceCard
 import com.example.ui.theme.LocalCloudTokens
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -888,4 +897,435 @@ fun VaultGitHubSyncSheet(
             }
         }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun VaultImportSheet(
+    onDismiss: () -> Unit,
+    onPickJsonFile: () -> Unit,
+    onPickCsvFile: () -> Unit,
+    onCopyJsonTemplate: () -> Unit,
+    onExportJsonTemplate: () -> Unit
+) {
+    val cloudTokens = LocalCloudTokens.current
+    val accent = cloudTokens.navVaultAccent
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp)
+                .navigationBarsPadding(),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "ورود گروهی حساب‌ها به خزانه",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "پشتیبانی از فایل استاندارد JSON و CSV با رمزنگاری Keystore",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("vault_import_sheet_close_btn")
+                ) {
+                    Icon(imageVector = Icons.Rounded.Close, contentDescription = "بستن")
+                }
+            }
+
+            // Import Action Buttons
+            CloudPillButton(
+                text = "انتخاب فایل JSON (قالب استاندارد)",
+                icon = Icons.Rounded.Code,
+                containerColor = accent,
+                onClick = onPickJsonFile,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("vault_pick_json_btn")
+            )
+
+            OutlinedButton(
+                onClick = onPickCsvFile,
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .testTag("vault_pick_csv_btn")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.UploadFile,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("انتخاب فایل CSV (خروجی اکسل یا مرورگر)")
+            }
+
+            // Soft-3D JSON Template Helper Card
+            CloudSurfaceCard(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 22.dp,
+                elevation = 6.dp,
+                accentBorderColor = accent.copy(alpha = 0.35f)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "راهنمای قالب استاندارد JSON",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = accent
+                    )
+                    Text(
+                        text = "فایل با رمزگذاری UTF-8 باید شامل آرایه‌ای از آبجکت‌ها با کلیدهای title، username، password، url و notes باشد. تمام کاراکترها (اسلش، نقطه، فاصله، نمادها و متن فارسی) بدون تغییر حفظ شده و حساب‌های فعلی دست‌نخورده باقی می‌مانند.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = JsonVaultParser.SAMPLE_TEMPLATE_JSON,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                                textDirection = TextDirection.Ltr
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(12.dp)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onCopyJsonTemplate,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("vault_copy_json_template_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCopy,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "کپی قالب خالی",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = onExportJsonTemplate,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("vault_export_json_template_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "ذخیره فایل قالب",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun JsonImportPreviewDialog(
+    parseResult: JsonVaultParseResult,
+    onDismiss: () -> Unit,
+    onConfirmImport: () -> Unit
+) {
+    val cloudTokens = LocalCloudTokens.current
+    val accent = cloudTokens.navVaultAccent
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(imageVector = Icons.Rounded.Code, contentDescription = null, tint = accent)
+                Text("پیش‌نمایش ورود فایل JSON")
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 440.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = accent.copy(alpha = 0.12f),
+                    border = BorderStroke(0.8.dp, accent.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = if (parseResult.items.isNotEmpty()) {
+                                "${parseResult.items.size} حساب معتبر آماده ورود و رمزنگاری با Keystore است."
+                            } else {
+                                "هیچ حساب معتبری برای ورود در فایل یافت نشد."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (parseResult.skippedCount > 0) {
+                            Text(
+                                text = "${parseResult.skippedCount} مورد خالی یا نامعتبر به صورت امن نادیده گرفته شد.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                if (parseResult.nonSensitiveErrors.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Warning,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "موارد ردشده:",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                            }
+                            parseResult.nonSensitiveErrors.forEach { detail ->
+                                Text(
+                                    text = "• $detail",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (parseResult.items.isNotEmpty()) {
+                    Text(
+                        text = "پیش‌نمایش موارد (${minOf(parseResult.items.size, 3)} از ${parseResult.items.size}):",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    parseResult.items.take(3).forEach { item ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "عنوان: ${item.title}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (item.url.isNotBlank()) {
+                                    Text(
+                                        text = "آدرس: ${item.url}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (item.username.isNotBlank()) {
+                                    Text(
+                                        text = "کاربر: ${item.username}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    text = "رمز عبور: ${if (item.password.isNotEmpty()) "•••••••• (تنظیم‌شده)" else "خالی"}",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = parseResult.items.isNotEmpty(),
+                onClick = onConfirmImport,
+                modifier = Modifier.testTag("confirm_json_import_btn")
+            ) {
+                Text("ورود ${parseResult.items.size} حساب")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("انصراف")
+            }
+        }
+    )
+}
+
+@Composable
+fun JsonImportSummaryDialog(
+    summary: VaultJsonImportSummary,
+    onDismiss: () -> Unit
+) {
+    val cloudTokens = LocalCloudTokens.current
+    val accent = cloudTokens.navVaultAccent
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(imageVector = Icons.Rounded.CheckCircle, contentDescription = null, tint = accent)
+                Text("خلاصه ورود فایل JSON")
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = accent.copy(alpha = 0.12f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "حساب‌های واردشده: ${summary.importedCount} مورد",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = accent
+                        )
+                        Text(
+                            text = "موارد ردشده (خالی یا نامعتبر): ${summary.skippedCount} مورد",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text(
+                            text = "تمام رمزهای عبور با Android Keystore رمزنگاری شدند و حساب‌های قبلی خزانه بدون تغییر باقی ماندند.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                if (summary.nonSensitiveDetails.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "جزئیات موارد نادیده گرفته‌شده:",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            summary.nonSensitiveDetails.forEach { line ->
+                                Text(text = "• $line", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("close_json_summary_btn")
+            ) {
+                Text("تایید")
+            }
+        }
+    )
 }

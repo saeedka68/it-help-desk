@@ -16,9 +16,12 @@ import com.example.data.local.AppDatabase
 import com.example.data.local.AppPreferences
 import com.example.data.local.AppSettings
 import com.example.data.local.CsvVaultParser
+import com.example.data.local.JsonVaultParseResult
+import com.example.data.local.JsonVaultParser
 import com.example.data.local.MappedCsvVaultRow
 import com.example.data.local.ParsedCsvTable
 import com.example.data.local.VaultEntryEntity
+import com.example.data.local.VaultJsonImportSummary
 import com.example.data.local.VaultSnapshotStorage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -58,6 +61,8 @@ data class VaultUiState(
     val hasVaultSnapshot: Boolean = false,
     val syncState: VaultSyncUiState = VaultSyncUiState.Idle,
     val pendingCsvTable: ParsedCsvTable? = null,
+    val pendingJsonImport: JsonVaultParseResult? = null,
+    val lastJsonImportSummary: VaultJsonImportSummary? = null,
     val editorSession: VaultEditorSession? = null
 ) {
     val availableCategories: List<String>
@@ -107,6 +112,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     private val clipboardCopiedTitle = MutableStateFlow("")
     private val syncState = MutableStateFlow<VaultSyncUiState>(VaultSyncUiState.Idle)
     private val pendingCsvTable = MutableStateFlow<ParsedCsvTable?>(null)
+    private val pendingJsonImport = MutableStateFlow<JsonVaultParseResult?>(null)
+    private val lastJsonImportSummary = MutableStateFlow<VaultJsonImportSummary?>(null)
     private val editorSession = MutableStateFlow<VaultEditorSession?>(null)
 
     private var clipboardClearJob: Job? = null
@@ -136,7 +143,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         preferences.settingsFlow,
         syncState,
         pendingCsvTable,
-        editorSession
+        editorSession,
+        pendingJsonImport,
+        lastJsonImportSummary
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val entries = values[3] as List<VaultEntryEntity>
@@ -158,7 +167,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             hasVaultSnapshot = repository.hasVaultSnapshot() || settings.lastVaultSnapshotAt > 0L,
             syncState = values[10] as VaultSyncUiState,
             pendingCsvTable = values[11] as ParsedCsvTable?,
-            editorSession = values[12] as VaultEditorSession?
+            editorSession = values[12] as VaultEditorSession?,
+            pendingJsonImport = values[13] as JsonVaultParseResult?,
+            lastJsonImportSummary = values[14] as VaultJsonImportSummary?
         )
     }.stateIn(
         scope = viewModelScope,
@@ -193,6 +204,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         isUnlocked.value = false
         revealedPasswords.value = emptyMap()
         pendingCsvTable.value = null
+        pendingJsonImport.value = null
+        lastJsonImportSummary.value = null
         editorSession.value = null
     }
 
@@ -365,6 +378,70 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             val res = repository.importCsvRows(rows)
             if (res.isSuccess) {
                 pendingCsvTable.value = null
+            }
+            onResult(res)
+        }
+    }
+
+    fun parseJsonFromUri(uri: Uri, onError: (String) -> Unit) {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    getApplication<Application>().contentResolver.openInputStream(uri)?.use { stream ->
+                        JsonVaultParser.parseStream(stream).getOrThrow()
+                    } ?: throw IllegalStateException("امکان خواندن فایل انتخاب‌شده وجود ندارد.")
+                }
+            }
+            res.onSuccess { parsed ->
+                pendingJsonImport.value = parsed
+            }.onFailure { err ->
+                onError(err.localizedMessage ?: "خطا در پردازش فایل JSON.")
+            }
+        }
+    }
+
+    fun dismissJsonImport() {
+        pendingJsonImport.value = null
+    }
+
+    fun confirmJsonImport(onResult: (Result<VaultJsonImportSummary>) -> Unit) {
+        val pending = pendingJsonImport.value ?: return
+        viewModelScope.launch {
+            val res = repository.importJsonItems(pending)
+            res.onSuccess { summary ->
+                pendingJsonImport.value = null
+                lastJsonImportSummary.value = summary
+            }
+            onResult(res)
+        }
+    }
+
+    fun dismissJsonImportSummary() {
+        lastJsonImportSummary.value = null
+    }
+
+    fun copyJsonTemplate(includeSample: Boolean = false, onMessage: (String) -> Unit) {
+        val text = if (includeSample) JsonVaultParser.SAMPLE_TEMPLATE_JSON else JsonVaultParser.EMPTY_TEMPLATE_JSON
+        val clipboard = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("Vault JSON Template", text))
+        onMessage(if (includeSample) "نمونه JSON با داده مثال کپی شد." else "قالب خالی JSON در کلیپ‌بورد کپی شد.")
+    }
+
+    fun exportJsonTemplateToUri(uri: Uri, includeSample: Boolean = false, onResult: (Result<String>) -> Unit) {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val content = if (includeSample) {
+                        JsonVaultParser.SAMPLE_TEMPLATE_JSON
+                    } else {
+                        JsonVaultParser.EMPTY_TEMPLATE_JSON
+                    }
+                    getApplication<Application>().contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(content.toByteArray(Charsets.UTF_8))
+                        out.flush()
+                    } ?: throw IllegalStateException("امکان ذخیره فایل قالب در مسیر انتخاب‌شده وجود ندارد.")
+                    "فایل قالب JSON با موفقیت ذخیره شد."
+                }
             }
             onResult(res)
         }
