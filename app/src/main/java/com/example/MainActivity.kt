@@ -1764,6 +1764,20 @@ fun ITCommandsApp(
             onExportJsonTemplate = {
                 vaultViewModel.awaitingExternalPicker = true
                 jsonTemplateExportLauncher.launch("vault_passwords_template.json")
+            },
+            onImportJsonText = { rawJson, onDone ->
+                vaultViewModel.importJsonFromText(rawJson) { res ->
+                    onDone(res)
+                    res.onSuccess { summary ->
+                        showVaultImportSheet = false
+                        val toastText = if (summary.skippedCount > 0) {
+                            "${summary.importedCount} حساب وارد شد (${summary.skippedCount} مورد نادیده گرفته شد)."
+                        } else {
+                            "${summary.importedCount} حساب با موفقیت رمزنگاری و وارد خزانه شد."
+                        }
+                        showToastMessage(toastText)
+                    }
+                }
             }
         )
     }

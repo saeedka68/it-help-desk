@@ -501,6 +501,37 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun importJsonFromText(rawJsonText: String, onResult: (Result<VaultJsonImportSummary>) -> Unit) {
+        if (rawJsonText.isBlank()) {
+            onResult(Result.failure(IllegalArgumentException("متن JSON خالی است؛ لطفاً آرایه حساب‌ها را وارد کنید.")))
+            return
+        }
+        viewModelScope.launch {
+            val parsedResult = withContext(Dispatchers.IO) {
+                JsonVaultParser.parseText(rawJsonText)
+            }
+            val parsed = parsedResult.getOrElse { err ->
+                onResult(Result.failure(IllegalArgumentException(err.localizedMessage ?: "ساختار JSON معتبر نیست.")))
+                return@launch
+            }
+            if (parsed.items.isEmpty()) {
+                val msg = if (parsed.skippedCount > 0) {
+                    "هیچ حساب معتبری در متن JSON یافت نشد (${parsed.skippedCount} مورد خالی یا نامعتبر نادیده گرفته شد)."
+                } else {
+                    "هیچ حسابی در متن JSON یافت نشد."
+                }
+                onResult(Result.failure(IllegalArgumentException(msg)))
+                return@launch
+            }
+            val importRes = repository.importJsonItems(parsed)
+            importRes.onSuccess { summary ->
+                pendingJsonImport.value = null
+                lastJsonImportSummary.value = summary
+            }
+            onResult(importRes)
+        }
+    }
+
     fun dismissJsonImportSummary() {
         lastJsonImportSummary.value = null
     }

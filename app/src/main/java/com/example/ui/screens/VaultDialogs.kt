@@ -32,6 +32,8 @@ import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Save
@@ -66,6 +68,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -906,11 +909,17 @@ fun VaultImportSheet(
     onPickJsonFile: () -> Unit,
     onPickCsvFile: () -> Unit,
     onCopyJsonTemplate: () -> Unit,
-    onExportJsonTemplate: () -> Unit
+    onExportJsonTemplate: () -> Unit,
+    onImportJsonText: (rawJson: String, onResult: (Result<VaultJsonImportSummary>) -> Unit) -> Unit
 ) {
     val cloudTokens = LocalCloudTokens.current
     val accent = cloudTokens.navVaultAccent
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val clipboardManager = LocalClipboardManager.current
+
+    var rawJsonText by rememberSaveable { mutableStateOf("") }
+    var jsonTextError by rememberSaveable { mutableStateOf<String?>(null) }
+    var isImportingJsonText by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -921,6 +930,7 @@ fun VaultImportSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
+                .imePadding()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp)
                 .navigationBarsPadding(),
@@ -938,7 +948,7 @@ fun VaultImportSheet(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "پشتیبانی از فایل استاندارد JSON و CSV با رمزنگاری Keystore",
+                        text = "از طریق انتخاب فایل JSON/CSV یا چسباندن مستقیم متن JSON",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -953,9 +963,9 @@ fun VaultImportSheet(
                 }
             }
 
-            // Import Action Buttons
+            // Import Action Buttons (File Picker)
             CloudPillButton(
-                text = "انتخاب فایل JSON (قالب استاندارد)",
+                text = "انتخاب فایل JSON",
                 icon = Icons.Rounded.Code,
                 containerColor = accent,
                 onClick = onPickJsonFile,
@@ -980,6 +990,175 @@ fun VaultImportSheet(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("انتخاب فایل CSV (خروجی اکسل یا مرورگر)")
+            }
+
+            // Direct Paste JSON Text Section
+            CloudSurfaceCard(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 22.dp,
+                elevation = 6.dp,
+                accentBorderColor = accent.copy(alpha = 0.35f)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentPaste,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "ورود با چسباندن متن JSON",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = accent
+                            )
+                        }
+
+                        if (rawJsonText.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    rawJsonText = ""
+                                    jsonTextError = null
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("vault_clear_json_text_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = "پاک کردن متن",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = rawJsonText,
+                        onValueChange = {
+                            rawJsonText = it
+                            jsonTextError = null
+                        },
+                        label = { Text("چسباندن متن JSON") },
+                        placeholder = {
+                            Text(
+                                text = "[{\"title\": \"...\", \"username\": \"...\", \"password\": \"\", \"url\": \"...\", \"notes\": \"...\"}]",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    textDirection = TextDirection.Ltr
+                                )
+                            )
+                        },
+                        minLines = 4,
+                        maxLines = 8,
+                        isError = jsonTextError != null,
+                        textStyle = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            textDirection = TextDirection.Ltr
+                        ),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("vault_json_text_input")
+                    )
+
+                    if (!jsonTextError.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("vault_json_text_error")
+                        ) {
+                            Text(
+                                text = jsonTextError.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            enabled = !isImportingJsonText,
+                            onClick = {
+                                val pasted = clipboardManager.getText()?.text.orEmpty()
+                                if (pasted.isBlank()) {
+                                    jsonTextError = "کلیپ‌بورد خالی است یا متنی برای چسباندن ندارد."
+                                } else {
+                                    rawJsonText = pasted
+                                    jsonTextError = null
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("vault_paste_json_clipboard_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentPaste,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "چسباندن از کلیپبورد",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        CloudPillButton(
+                            text = if (isImportingJsonText) "در حال ثبت..." else "ثبت و ایمپورت",
+                            icon = Icons.Rounded.CheckCircle,
+                            containerColor = accent,
+                            enabled = !isImportingJsonText,
+                            isCompact = true,
+                            onClick = {
+                                if (rawJsonText.isBlank()) {
+                                    jsonTextError = "متن JSON خالی است؛ لطفاً آرایه حساب‌ها را وارد کنید یا از دکمه چسباندن استفاده کنید."
+                                    return@CloudPillButton
+                                }
+                                isImportingJsonText = true
+                                jsonTextError = null
+                                onImportJsonText(rawJsonText) { res ->
+                                    isImportingJsonText = false
+                                    res.onSuccess {
+                                        rawJsonText = ""
+                                        jsonTextError = null
+                                    }.onFailure { err ->
+                                        jsonTextError = err.localizedMessage ?: "ساختار متن JSON معتبر نیست."
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("vault_submit_json_text_btn")
+                        )
+                    }
+                }
             }
 
             // Soft-3D JSON Template Helper Card

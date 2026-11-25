@@ -109,7 +109,7 @@ object JsonVaultParser {
     fun parseText(rawText: String): Result<JsonVaultParseResult> {
         val outer = rawText.removePrefix(UTF8_BOM).trim()
         if (outer.isEmpty()) {
-            return Result.failure(IllegalArgumentException("فایل JSON انتخاب‌شده خالی است."))
+            return Result.failure(IllegalArgumentException("محتوای JSON واردشده خالی است."))
         }
 
         val rootValue = try {
@@ -119,14 +119,14 @@ object JsonVaultParser {
                 val trailing = outer.substringAfterLast(if (value is JSONArray) "]" else "}").trim()
                 if (trailing.isNotEmpty()) {
                     return Result.failure(
-                        IllegalArgumentException("ساختار فایل JSON معتبر نیست؛ پس از پایان آرایه یا آبجکت داده‌های اضافی وجود دارد.")
+                        IllegalArgumentException("ساختار JSON معتبر نیست؛ پس از پایان آرایه یا آبجکت داده‌های اضافی وجود دارد.")
                     )
                 }
             }
             value
         } catch (_: JSONException) {
             return Result.failure(
-                IllegalArgumentException("ساختار فایل JSON معتبر نیست؛ لطفاً قالب آرایه ([...]) و ویرگول‌ها را بررسی کنید.")
+                IllegalArgumentException("ساختار JSON معتبر نیست؛ لطفاً قالب آرایه ([...]) و ویرگول‌ها را بررسی کنید.")
             )
         } catch (_: Exception) {
             return Result.failure(IllegalArgumentException("خطا در پردازش ساختار JSON."))

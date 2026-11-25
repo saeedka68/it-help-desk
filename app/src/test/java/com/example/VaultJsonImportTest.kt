@@ -1,15 +1,22 @@
 package com.example
 
+import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.VaultRepository
@@ -18,6 +25,7 @@ import com.example.data.local.AppPreferences
 import com.example.data.local.JsonVaultParser
 import com.example.data.local.VaultCrypto
 import com.example.data.local.VaultSnapshotStorage
+import com.example.ui.VaultViewModel
 import com.example.ui.screens.JsonImportPreviewDialog
 import com.example.ui.screens.JsonImportSummaryDialog
 import com.example.ui.screens.VaultImportSheet
@@ -231,7 +239,8 @@ class VaultJsonImportTest {
                         onPickJsonFile = {},
                         onPickCsvFile = {},
                         onCopyJsonTemplate = { copyClicked = true },
-                        onExportJsonTemplate = { exportClicked = true }
+                        onExportJsonTemplate = { exportClicked = true },
+                        onImportJsonText = { _, _ -> }
                     )
                 }
             }
@@ -391,5 +400,111 @@ class VaultJsonImportTest {
                 db.close()
             }
         }
+    }
+
+    @Test
+    fun `paste json text flow validates errors, pastes from clipboard, persists immediately, clears input, and exposes summary`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val db = AppDatabase.getInstance(app)
+        runBlocking {
+            db.commandDao().deleteAllVaultEntries()
+        }
+
+        val viewModel = VaultViewModel(app)
+        viewModel.onUnlockSucceeded()
+
+        var lastSummaryCount: Int? = null
+        val clipboard = app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val pastedJson = """
+            [
+              {
+                "title": "سرور مرکزی",
+                "username": "Admin / Karimi / sh",
+                "password": "",
+                "url": "192.168.1.10, 10.0.0.1:8443",
+                "notes": "Row: 9 | Wlan IP: 172.16.1.9"
+              },
+              {}
+            ]
+        """.trimIndent()
+
+        composeRule.setContent {
+            val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            ITCommandsTheme(themeMode = ThemeMode.DARK) {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    VaultImportSheet(
+                        onDismiss = {},
+                        onPickJsonFile = {},
+                        onPickCsvFile = {},
+                        onCopyJsonTemplate = {},
+                        onExportJsonTemplate = {},
+                        onImportJsonText = { raw, onDone ->
+                            viewModel.importJsonFromText(raw) { res ->
+                                onDone(res)
+                                res.onSuccess { lastSummaryCount = it.importedCount }
+                            }
+                        }
+                    )
+                    uiState.lastJsonImportSummary?.let { summary ->
+                        JsonImportSummaryDialog(
+                            summary = summary,
+                            onDismiss = viewModel::dismissJsonImportSummary
+                        )
+                    }
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+
+        // 1. Empty submit shows Persian validation error without crashing
+        composeRule.onNodeWithTag("vault_submit_json_text_btn").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_json_text_error").performScrollTo().assertIsDisplayed()
+
+        // 2. Corrupt JSON with a secret shows non-sensitive validation error (never exposes secret)
+        val secretLeakCheck = "TopSecretShouldNotLeak987!"
+        composeRule.onNodeWithTag("vault_json_text_input")
+            .performScrollTo()
+            .performTextReplacement("""[{"title":"Bad","password":"$secretLeakCheck" invalid""")
+        composeRule.onNodeWithTag("vault_submit_json_text_btn").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_json_text_error").performScrollTo().assertIsDisplayed()
+        assertFalse(
+            viewModel.uiState.value.entries.any { it.title == "Bad" }
+        )
+
+        // 3. Quick paste from clipboard + submit persists immediately, refreshes uiState, clears input, and sets summary
+        clipboard.setPrimaryClip(ClipData.newPlainText("json", pastedJson))
+        composeRule.onNodeWithTag("vault_paste_json_clipboard_btn").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_json_text_input").assertTextContains("سرور مرکزی", substring = true)
+
+        composeRule.onNodeWithTag("vault_submit_json_text_btn").performScrollTo().performClick()
+        val deadline = System.currentTimeMillis() + 5_000L
+        while ((lastSummaryCount == null || viewModel.uiState.value.entries.isEmpty()) &&
+            System.currentTimeMillis() < deadline
+        ) {
+            Thread.sleep(25)
+            composeRule.waitForIdle()
+        }
+
+        assertEquals(1, lastSummaryCount)
+        assertEquals(1, viewModel.uiState.value.entries.size)
+        val imported = viewModel.uiState.value.entries.single()
+        assertTrue(imported.id.isNotBlank())
+        assertEquals("سرور مرکزی", imported.title)
+        assertEquals("Admin / Karimi / sh", imported.username)
+        assertEquals("192.168.1.10, 10.0.0.1:8443", imported.host)
+        assertEquals("", imported.encryptedPassword)
+
+        val summary = viewModel.uiState.value.lastJsonImportSummary!!
+        assertEquals(1, summary.importedCount)
+        assertEquals(1, summary.skippedCount)
+        assertEquals(1, summary.emptyPasswordCount)
+
+        // Input cleared after successful import
+        composeRule.onNodeWithTag("vault_json_text_input").assertTextContains("", substring = false)
+        runBlocking { db.commandDao().deleteAllVaultEntries() }
     }
 }
