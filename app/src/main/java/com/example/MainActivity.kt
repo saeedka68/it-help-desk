@@ -523,7 +523,7 @@ fun ITCommandsApp(
     val currentRoute = navBackStackEntry?.destination?.route
     val showAddCommandFab = currentRoute == ROUTE_MENU || currentRoute?.startsWith("category_detail") == true
     val showAddNoteFab = currentRoute == ROUTE_NOTES
-    val showAddVaultFab = currentRoute == ROUTE_VAULT && vaultUiState.isUnlocked
+    val showAddVaultFab = currentRoute == ROUTE_VAULT && vaultUiState.isUnlocked && !vaultUiState.isMultiSelectMode
     val showAddContractFab = currentRoute == ROUTE_CONTRACTS
     val showAddTopologyFab = currentRoute == ROUTE_TOPOLOGY
     val showAddChecklistFab = currentRoute == ROUTE_CHECKLISTS
@@ -1272,7 +1272,40 @@ fun ITCommandsApp(
                                             showToastMessage("کلیپ‌بورد پاک‌سازی شد.")
                                         },
                                         onOpenImportSheet = { showVaultImportSheet = true },
-                                        onOpenVaultSync = { showVaultSyncSheet = true }
+                                        onOpenVaultSync = { showVaultSyncSheet = true },
+                                        onToggleMultiSelect = vaultViewModel::toggleMultiSelectMode,
+                                        onStartMultiSelectWithEntry = vaultViewModel::startMultiSelectWithEntry,
+                                        onToggleSelectEntry = vaultViewModel::toggleSelectEntry,
+                                        onSelectAllEntries = vaultViewModel::selectAllVisibleEntries,
+                                        onCancelSelection = vaultViewModel::cancelMultiSelectMode,
+                                        onDeleteSelected = {
+                                            vaultViewModel.deleteSelectedEntries { res ->
+                                                res.onSuccess { count ->
+                                                    showToastMessage(
+                                                        if (count > 0) "$count مورد انتخاب‌شده حذف شدند."
+                                                        else "موردی برای حذف انتخاب نشده است."
+                                                    )
+                                                }.onFailure { err ->
+                                                    showToastMessage(
+                                                        err.localizedMessage ?: "خطا در حذف حساب‌های انتخاب‌شده."
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        onDeleteAll = {
+                                            vaultViewModel.deleteAllEntries { res ->
+                                                res.onSuccess { count ->
+                                                    showToastMessage(
+                                                        if (count > 0) "همه پسوردها حذف شدند ($count مورد)."
+                                                        else "همه پسوردها حذف شدند."
+                                                    )
+                                                }.onFailure { err ->
+                                                    showToastMessage(
+                                                        err.localizedMessage ?: "خطا در حذف همه پسوردها."
+                                                    )
+                                                }
+                                            }
+                                        }
                                     )
                                 }
 

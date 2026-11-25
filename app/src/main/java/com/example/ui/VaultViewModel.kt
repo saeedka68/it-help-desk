@@ -132,6 +132,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             preferences = preferences,
             snapshotStorage = snapshotStorage
         )
+        viewModelScope.launch {
+            repository.repairBlankVaultIdsIfNeeded()
+        }
     }
 
     val uiState: StateFlow<VaultUiState> = combine(
@@ -158,6 +161,10 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         @Suppress("UNCHECKED_CAST")
         val revealed = values[6] as Map<String, String>
         val settings = values[9] as AppSettings
+        val validIds = entries.asSequence().map { it.id }.filter { it.isNotBlank() }.toSet()
+        @Suppress("UNCHECKED_CAST")
+        val prunedSelection = (values[16] as Set<String>).intersect(validIds)
+        val activeMultiSelect = (values[15] as Boolean) && entries.isNotEmpty()
 
         VaultUiState(
             isUnlocked = values[0] as Boolean,
@@ -176,8 +183,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             editorSession = values[12] as VaultEditorSession?,
             pendingJsonImport = values[13] as JsonVaultParseResult?,
             lastJsonImportSummary = values[14] as VaultJsonImportSummary?,
-            isMultiSelectMode = values[15] as Boolean,
-            selectedEntryIds = values[16] as Set<String>
+            isMultiSelectMode = activeMultiSelect,
+            selectedEntryIds = prunedSelection
         )
     }.stateIn(
         scope = viewModelScope,
@@ -370,38 +377,63 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun startMultiSelectWithEntry(entryId: String) {
+        if (entryId.isBlank()) return
+        isMultiSelectMode.value = true
+        selectedEntryIds.value = selectedEntryIds.value + entryId
+    }
+
+    fun cancelMultiSelectMode() {
+        isMultiSelectMode.value = false
+        selectedEntryIds.value = emptySet()
+    }
+
     fun toggleSelectEntry(entryId: String) {
+        if (entryId.isBlank()) return
         val current = selectedEntryIds.value
         selectedEntryIds.value = if (current.contains(entryId)) current - entryId else current + entryId
     }
 
+    fun selectAllVisibleEntries() {
+        selectedEntryIds.value = uiState.value.filteredEntries
+            .mapNotNull { it.id.takeIf(String::isNotBlank) }
+            .toSet()
+    }
+
     fun selectAllFilteredEntries(entries: List<VaultEntryEntity>) {
-        selectedEntryIds.value = entries.map { it.id }.toSet()
+        selectedEntryIds.value = entries.mapNotNull { it.id.takeIf(String::isNotBlank) }.toSet()
     }
 
     fun clearSelectedEntries() {
         selectedEntryIds.value = emptySet()
     }
 
-    fun deleteSelectedEntries(onResult: (Int) -> Unit) {
-        val ids = selectedEntryIds.value.toList()
-        if (ids.isEmpty()) return
+    fun deleteSelectedEntries(onResult: (Result<Int>) -> Unit) {
+        val ids = selectedEntryIds.value.filter { it.isNotBlank() }.distinct()
+        if (ids.isEmpty()) {
+            onResult(Result.success(0))
+            return
+        }
         viewModelScope.launch {
-            val count = repository.deleteVaultEntries(ids).getOrDefault(0)
-            revealedPasswords.value = revealedPasswords.value.filterKeys { it !in ids }
-            selectedEntryIds.value = emptySet()
-            isMultiSelectMode.value = false
-            onResult(count)
+            val res = repository.deleteVaultEntries(ids)
+            res.onSuccess {
+                revealedPasswords.value = revealedPasswords.value.filterKeys { it !in ids }
+                selectedEntryIds.value = emptySet()
+                isMultiSelectMode.value = false
+            }
+            onResult(res)
         }
     }
 
-    fun deleteAllEntries(onResult: (Int) -> Unit) {
+    fun deleteAllEntries(onResult: (Result<Int>) -> Unit) {
         viewModelScope.launch {
-            val count = repository.deleteAllVaultEntries().getOrDefault(0)
-            revealedPasswords.value = emptyMap()
-            selectedEntryIds.value = emptySet()
-            isMultiSelectMode.value = false
-            onResult(count)
+            val res = repository.deleteAllVaultEntries()
+            res.onSuccess {
+                revealedPasswords.value = emptyMap()
+                selectedEntryIds.value = emptySet()
+                isMultiSelectMode.value = false
+            }
+            onResult(res)
         }
     }
 

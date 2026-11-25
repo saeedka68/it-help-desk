@@ -1,9 +1,12 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -99,12 +102,13 @@ fun VaultScreen(
     onClearClipboardNow: () -> Unit,
     onOpenImportSheet: () -> Unit,
     onOpenVaultSync: () -> Unit,
-    onToggleMultiSelect: (Boolean) -> Unit = {},
-    onToggleSelectEntry: (String) -> Unit = {},
-    onSelectAllEntries: () -> Unit = {},
-    onClearSelection: () -> Unit = {},
-    onDeleteSelected: () -> Unit = {},
-    onDeleteAll: () -> Unit = {},
+    onToggleMultiSelect: (Boolean) -> Unit,
+    onStartMultiSelectWithEntry: (String) -> Unit,
+    onToggleSelectEntry: (String) -> Unit,
+    onSelectAllEntries: () -> Unit,
+    onCancelSelection: () -> Unit,
+    onDeleteSelected: () -> Unit,
+    onDeleteAll: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val cloudTokens = LocalCloudTokens.current
@@ -127,6 +131,10 @@ fun VaultScreen(
             modifier = modifier
         )
         return
+    }
+
+    BackHandler(enabled = uiState.isMultiSelectMode) {
+        onCancelSelection()
     }
 
     var deleteTarget by remember { mutableStateOf<VaultEntryEntity?>(null) }
@@ -442,10 +450,10 @@ fun VaultScreen(
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
                         TextButton(
-                            onClick = onClearSelection,
+                            onClick = onCancelSelection,
                             modifier = Modifier.testTag("vault_clear_selection_btn")
                         ) {
-                            Text("پاک کردن انتخاب‌ها")
+                            Text("لغو انتخاب")
                         }
                     }
 
@@ -659,7 +667,9 @@ fun VaultScreen(
             }
         } else {
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("vault_entries_list"),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -671,12 +681,7 @@ fun VaultScreen(
                         isMultiSelectMode = uiState.isMultiSelectMode,
                         isSelected = uiState.selectedEntryIds.contains(entry.id),
                         onToggleSelect = { onToggleSelectEntry(entry.id) },
-                        onLongPress = {
-                            if (!uiState.isMultiSelectMode) {
-                                onToggleMultiSelect(true)
-                                onToggleSelectEntry(entry.id)
-                            }
-                        },
+                        onLongPress = { onStartMultiSelectWithEntry(entry.id) },
                         onToggleReveal = { onToggleRevealPassword(entry) },
                         onCopyUsername = { onCopyUsername(entry) },
                         onCopyPassword = { onCopyPassword(entry) },
@@ -794,6 +799,7 @@ private fun VaultLockedGate(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun VaultEntryCard(
     entry: VaultEntryEntity,
@@ -817,12 +823,13 @@ private fun VaultEntryCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(24.dp))
-            .clickable(
+            .combinedClickable(
                 onClick = {
                     if (isMultiSelectMode) {
                         onToggleSelect()
                     }
-                }
+                },
+                onLongClick = onLongPress
             )
             .testTag("vault_card_${entry.id}"),
         cornerRadius = 24.dp,
@@ -880,26 +887,28 @@ private fun VaultEntryCard(
                     }
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = onEdit,
-                        modifier = Modifier.minimumInteractiveComponentSize()
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Edit,
-                            contentDescription = "ویرایش حساب",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    IconButton(
-                        onClick = onDelete,
-                        modifier = Modifier.minimumInteractiveComponentSize()
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = "حذف حساب",
-                            tint = MaterialTheme.colorScheme.error
-                        )
+                if (!isMultiSelectMode) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = onEdit,
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = "ویرایش حساب",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        IconButton(
+                            onClick = onDelete,
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "حذف حساب",
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
                     }
                 }
             }

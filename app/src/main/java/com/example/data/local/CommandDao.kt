@@ -249,6 +249,13 @@ interface CommandDao {
     @Query("DELETE FROM vault_entries WHERE id IN (:ids)")
     suspend fun deleteVaultEntriesByIds(ids: List<String>)
 
+    @Transaction
+    suspend fun deleteVaultEntriesByIdsChunked(ids: List<String>) {
+        ids.filter { it.isNotBlank() }.distinct().chunked(500).forEach { chunk ->
+            deleteVaultEntriesByIds(chunk)
+        }
+    }
+
     @Query("DELETE FROM vault_entries")
     suspend fun deleteAllVaultEntries()
 

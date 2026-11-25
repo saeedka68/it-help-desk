@@ -88,10 +88,20 @@ class VaultSnapshotStorage(
         return runCatching {
             val raw = snapshotFile.readText(Charsets.UTF_8)
             val dto = moshi.adapter(VaultSnapshotDto::class.java).fromJson(raw) ?: return null
+            val seenIds = mutableSetOf<String>()
             RestoredVaultSnapshotData(
                 entries = dto.entries.map {
+                    val safeId = if (it.id.isBlank() || !seenIds.add(it.id)) {
+                        var candidate: String
+                        do {
+                            candidate = "vault_${java.util.UUID.randomUUID()}"
+                        } while (!seenIds.add(candidate))
+                        candidate
+                    } else {
+                        it.id
+                    }
                     VaultEntryEntity(
-                        id = it.id,
+                        id = safeId,
                         title = it.title,
                         category = it.category,
                         host = it.host,

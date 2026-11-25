@@ -88,9 +88,10 @@ class VaultRepository(
                 )
             }
             val now = System.currentTimeMillis()
-            val existing = existingId?.let { dao.getVaultEntryById(it) }
+            val cleanExistingId = existingId?.takeIf { it.isNotBlank() }
+            val existing = cleanExistingId?.let { dao.getVaultEntryById(it) }
             val entity = VaultEntryEntity(
-                id = existing?.id ?: "vault_${UUID.randomUUID().toString().take(8)}",
+                id = existing?.id?.takeIf { it.isNotBlank() } ?: "vault_${UUID.randomUUID()}",
                 title = title.trim(),
                 category = category.trim(),
                 host = host.trim(),
@@ -120,7 +121,7 @@ class VaultRepository(
                     )
                 }
                 entities += VaultEntryEntity(
-                    id = "vault_${UUID.randomUUID().toString().take(8)}",
+                    id = "vault_${UUID.randomUUID()}",
                     title = row.title.trim(),
                     category = row.category.trim(),
                     host = row.host.trim(),
@@ -151,7 +152,7 @@ class VaultRepository(
                     )
                 }
                 entities += VaultEntryEntity(
-                    id = "vault_${UUID.randomUUID().toString().take(12)}",
+                    id = "vault_${UUID.randomUUID()}",
                     title = item.title,
                     category = item.category,
                     host = item.url,
@@ -182,20 +183,46 @@ class VaultRepository(
     }
 
     suspend fun deleteVaultEntries(ids: List<String>): Result<Int> {
-        if (ids.isEmpty()) return Result.success(0)
+        val cleanIds = ids.filter { it.isNotBlank() }.distinct()
+        if (cleanIds.isEmpty()) return Result.success(0)
         return withContext(Dispatchers.IO) {
-            dao.deleteVaultEntriesByIds(ids)
-            preferences.markVaultChangesPending(true)
-            Result.success(ids.size)
+            runCatching {
+                dao.deleteVaultEntriesByIdsChunked(cleanIds)
+                preferences.markVaultChangesPending(true)
+                cleanIds.size
+            }
         }
     }
 
     suspend fun deleteAllVaultEntries(): Result<Int> {
         return withContext(Dispatchers.IO) {
-            val count = dao.getAllVaultEntriesOnce().size
-            dao.deleteAllVaultEntries()
-            preferences.markVaultChangesPending(true)
-            Result.success(count)
+            runCatching {
+                val count = dao.getAllVaultEntriesOnce().size
+                dao.deleteAllVaultEntries()
+                preferences.markVaultChangesPending(true)
+                count
+            }
+        }
+    }
+
+    suspend fun repairBlankVaultIdsIfNeeded() {
+        withContext(Dispatchers.IO) {
+            val entries = dao.getAllVaultEntriesOnce()
+            if (entries.none { it.id.isBlank() }) return@withContext
+            val seenIds = mutableSetOf<String>()
+            val normalized = entries.map { entry ->
+                val resolvedId = if (entry.id.isBlank() || !seenIds.add(entry.id)) {
+                    var candidate: String
+                    do {
+                        candidate = "vault_${UUID.randomUUID()}"
+                    } while (!seenIds.add(candidate))
+                    candidate
+                } else {
+                    entry.id
+                }
+                if (resolvedId == entry.id) entry else entry.copy(id = resolvedId)
+            }
+            dao.replaceAllVaultEntries(normalized)
         }
     }
 

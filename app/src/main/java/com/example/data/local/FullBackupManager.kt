@@ -631,13 +631,23 @@ object FullBackupManager {
                 }
 
                 // 3. Re-encrypt portable vault & SSH/RDP secrets into this device's Keystore
+                val seenVaultIds = mutableSetOf<String>()
                 val mappedVaultEntries = payload.vaultEntries.map { dto ->
                     val reEncrypted = dto.portablePlainPassword?.let { plain ->
                         if (plain.isEmpty()) ""
                         else VaultCrypto.encryptLocal(plain).getOrDefault(dto.encryptedPassword)
                     } ?: dto.encryptedPassword
+                    val safeId = if (dto.id.isBlank() || !seenVaultIds.add(dto.id)) {
+                        var candidate: String
+                        do {
+                            candidate = "vault_${java.util.UUID.randomUUID()}"
+                        } while (!seenVaultIds.add(candidate))
+                        candidate
+                    } else {
+                        dto.id
+                    }
                     VaultEntryEntity(
-                        id = dto.id,
+                        id = safeId,
                         title = dto.title,
                         category = dto.category,
                         host = dto.host,
