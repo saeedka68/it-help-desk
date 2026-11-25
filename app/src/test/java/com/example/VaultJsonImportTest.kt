@@ -285,4 +285,111 @@ class VaultJsonImportTest {
         assertTrue(confirmed)
         assertTrue(closedSummary)
     }
+
+    @Test
+    fun `infrastructure json array with empty passwords, slash usernames, comma IPs, and metadata imports with unique UUIDs and supports later edit and batch delete`() {
+        runBlocking {
+            val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+                .allowMainThreadQueries()
+                .build()
+            try {
+                val repo = VaultRepository(
+                    dao = db.commandDao(),
+                    preferences = AppPreferences(context),
+                    snapshotStorage = VaultSnapshotStorage(context)
+                )
+
+                val existingId = repo.saveVaultEntry(
+                    existingId = null,
+                    title = "سرویس موجود",
+                    category = "سرورها",
+                    host = "10.0.0.5",
+                    username = "admin",
+                    plainPassword = "KeepMe#Password1",
+                    notes = "نباید تغییر کند"
+                ).getOrThrow()
+
+                val infraJson = """
+                    [
+                      {
+                        "title": "سوئیچ طبقه دوم",
+                        "username": "Admin / Karimi / sh",
+                        "password": "",
+                        "url": "192.168.10.2, 10.10.20.5:8443, https://sw2.corp.local:443/ui",
+                        "notes": "Row: 14 | Wlan IP: 172.16.8.10\nیادداشت اتاق سرور"
+                      },
+                      {
+                        "title": "اکسس‌پوینت سالن",
+                        "username": "",
+                        "password": "",
+                        "url": "",
+                        "notes": "Row: 15 | Wlan IP: 172.16.8.11"
+                      },
+                      {
+                        "title": "فایروال شعبه",
+                        "username": "sec_ops",
+                        "password": "Fw!Pass/2026",
+                        "url": "https://10.50.0.1:4443",
+                        "notes": "Row: 16"
+                      }
+                    ]
+                """.trimIndent()
+
+                val parsed = JsonVaultParser.parseText(infraJson).getOrThrow()
+                assertEquals(3, parsed.items.size)
+                assertEquals(2, parsed.emptyPasswordCount)
+                assertEquals(0, parsed.skippedCount)
+
+                val summary = repo.importJsonItems(parsed).getOrThrow()
+                assertEquals(3, summary.importedCount)
+                assertEquals(0, summary.skippedCount)
+                assertEquals(2, summary.emptyPasswordCount)
+
+                val all = db.commandDao().getAllVaultEntriesOnce()
+                assertEquals(4, all.size)
+                assertTrue(all.all { it.id.isNotBlank() })
+                assertEquals(4, all.map { it.id }.toSet().size)
+
+                // Existing entry untouched
+                val existing = all.first { it.id == existingId }
+                assertEquals("سرویس موجود", existing.title)
+                assertEquals("KeepMe#Password1", repo.decryptEntryPassword(existing).getOrThrow())
+
+                // Multi-value fields preserved verbatim with empty password allowed
+                val sw = all.first { it.title == "سوئیچ طبقه دوم" }
+                assertEquals("Admin / Karimi / sh", sw.username)
+                assertEquals("192.168.10.2, 10.10.20.5:8443, https://sw2.corp.local:443/ui", sw.host)
+                assertEquals("Row: 14 | Wlan IP: 172.16.8.10\nیادداشت اتاق سرور", sw.notes)
+                assertEquals("", sw.encryptedPassword)
+                assertEquals("", repo.decryptEntryPassword(sw).getOrThrow())
+
+                // Entry with empty username & url when title is present
+                val ap = all.first { it.title == "اکسس‌پوینت سالن" }
+                assertEquals("", ap.username)
+                assertEquals("", ap.host)
+                assertEquals("Row: 15 | Wlan IP: 172.16.8.11", ap.notes)
+
+                // User can fill in the empty password later via saveVaultEntry
+                repo.saveVaultEntry(
+                    existingId = sw.id,
+                    title = sw.title,
+                    category = sw.category,
+                    host = sw.host,
+                    username = sw.username,
+                    plainPassword = "AddedLater#Password9",
+                    notes = sw.notes
+                ).getOrThrow()
+                val updatedSw = db.commandDao().getVaultEntryById(sw.id)!!
+                assertEquals("AddedLater#Password9", repo.decryptEntryPassword(updatedSw).getOrThrow())
+
+                // Batch delete imported records via generated UUIDs
+                repo.deleteVaultEntries(listOf(sw.id, ap.id)).getOrThrow()
+                val remainingIds = db.commandDao().getAllVaultEntriesOnce().map { it.id }.toSet()
+                assertEquals(2, remainingIds.size)
+                assertTrue(remainingIds.contains(existingId))
+            } finally {
+                db.close()
+            }
+        }
+    }
 }

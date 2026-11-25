@@ -266,7 +266,7 @@ fun VaultScreen(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "${uiState.entries.size} حساب • رمزنگاری Keystore + ضد اسکرین‌شات",
+                                text = "${uiState.entries.size} حساب • رمزنگاری امن Keystore",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -749,7 +749,7 @@ private fun VaultLockedGate(
                 )
 
                 Text(
-                    text = "برای محافظت از رمزهای عبور ($entriesCount حساب ذخیره‌شده)، دسترسی به این بخش با اثر انگشت یا قفل دستگاه انجام می‌شود و امکان اسکرین‌شات غیرفعال است.",
+                    text = "برای محافظت از رمزهای عبور ($entriesCount حساب ذخیره‌شده)، دسترسی به این بخش با اثر انگشت یا قفل دستگاه و رمزنگاری Keystore انجام می‌شود.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -971,7 +971,7 @@ private fun VaultEntryCard(
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             },
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -1023,14 +1023,19 @@ private fun VaultEntryCard(
                         )
                         Text(
                             text = when {
-                                entry.encryptedPassword.isBlank() -> "بدون رمز"
+                                entry.encryptedPassword.isBlank() -> "بدون رمز • قابل تکمیل با ویرایش"
                                 isRevealed -> revealedPlainPassword.orEmpty()
                                 else -> "••••••••"
                             },
                             style = MaterialTheme.typography.bodyMedium.copy(
-                                fontFamily = FontFamily.Monospace,
-                                textDirection = TextDirection.Ltr
+                                fontFamily = if (entry.encryptedPassword.isBlank()) FontFamily.Default else FontFamily.Monospace,
+                                textDirection = if (entry.encryptedPassword.isBlank()) TextDirection.Rtl else TextDirection.Ltr
                             ),
+                            color = if (entry.encryptedPassword.isBlank()) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -1075,7 +1080,7 @@ private fun VaultEntryCard(
                     text = entry.notes,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 3,
+                    maxLines = 5,
                     overflow = TextOverflow.Ellipsis
                 )
             }

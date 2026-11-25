@@ -25,12 +25,14 @@ data class JsonVaultParseResult(
     val nonSensitiveErrors: List<String>
 ) {
     val skippedCount: Int get() = skippedEmptyCount + skippedMalformedCount
+    val emptyPasswordCount: Int get() = items.count { it.password.isEmpty() }
 }
 
 data class VaultJsonImportSummary(
     val importedCount: Int,
     val skippedCount: Int,
-    val nonSensitiveDetails: List<String>
+    val nonSensitiveDetails: List<String>,
+    val emptyPasswordCount: Int = 0
 )
 
 object JsonVaultParser {

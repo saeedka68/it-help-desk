@@ -1128,6 +1128,13 @@ fun JsonImportPreviewDialog(
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.Bold
                         )
+                        if (parseResult.emptyPasswordCount > 0) {
+                            Text(
+                                text = "${parseResult.emptyPasswordCount} مورد بدون رمز عبور هستند و بعداً از طریق ویرایش قابل تکمیل خواهند بود.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         if (parseResult.skippedCount > 0) {
                             Text(
                                 text = "${parseResult.skippedCount} مورد خالی یا نامعتبر به صورت امن نادیده گرفته شد.",
@@ -1203,7 +1210,7 @@ fun JsonImportPreviewDialog(
                                     Text(
                                         text = "آدرس: ${item.url}",
                                         style = MaterialTheme.typography.bodySmall,
-                                        maxLines = 1,
+                                        maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
@@ -1211,12 +1218,21 @@ fun JsonImportPreviewDialog(
                                     Text(
                                         text = "کاربر: ${item.username}",
                                         style = MaterialTheme.typography.bodySmall,
-                                        maxLines = 1,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (item.notes.isNotBlank()) {
+                                    Text(
+                                        text = "یادداشت: ${item.notes}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 Text(
-                                    text = "رمز عبور: ${if (item.password.isNotEmpty()) "•••••••• (تنظیم‌شده)" else "خالی"}",
+                                    text = "رمز عبور: ${if (item.password.isNotEmpty()) "•••••••• (تنظیم‌شده)" else "خالی (قابل تکمیل بعدی)"}",
                                     style = MaterialTheme.typography.bodySmall
                                 )
                             }
@@ -1288,6 +1304,12 @@ fun JsonImportSummaryDialog(
                             text = "موارد ردشده (خالی یا نامعتبر): ${summary.skippedCount} مورد",
                             style = MaterialTheme.typography.bodySmall
                         )
+                        if (summary.emptyPasswordCount > 0) {
+                            Text(
+                                text = "موارد بدون رمز عبور: ${summary.emptyPasswordCount} مورد (قابل تکمیل در ویرایش حساب)",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
                         Text(
                             text = "تمام رمزهای عبور با Android Keystore رمزنگاری شدند و حساب‌های قبلی خزانه بدون تغییر باقی ماندند.",
                             style = MaterialTheme.typography.bodySmall,

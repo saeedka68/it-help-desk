@@ -169,7 +169,8 @@ class VaultRepository(
                 VaultJsonImportSummary(
                     importedCount = entities.size,
                     skippedCount = parseResult.skippedCount,
-                    nonSensitiveDetails = parseResult.nonSensitiveErrors
+                    nonSensitiveDetails = parseResult.nonSensitiveErrors,
+                    emptyPasswordCount = parseResult.emptyPasswordCount
                 )
             )
         }

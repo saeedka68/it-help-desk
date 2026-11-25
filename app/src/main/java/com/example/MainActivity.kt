@@ -595,9 +595,9 @@ fun ITCommandsApp(
         }
     }
 
-    // Enable FLAG_SECURE while Vault or App Biometric Lock overlay is active
-    val shouldSecureWindow = currentRoute == ROUTE_VAULT || showAppLockOverlay
-    DisposableEffect(shouldSecureWindow, activity) {
+    // Enable FLAG_SECURE only while App Biometric Lock overlay is active; Passwords/Vault allows screenshots.
+    val shouldSecureWindow = showAppLockOverlay
+    DisposableEffect(shouldSecureWindow, currentRoute, activity) {
         val window = activity?.window
         if (shouldSecureWindow) {
             window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -605,9 +605,7 @@ fun ITCommandsApp(
             window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
         onDispose {
-            if (shouldSecureWindow) {
-                window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            }
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
     }
 
