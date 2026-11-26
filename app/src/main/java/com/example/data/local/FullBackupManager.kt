@@ -99,7 +99,11 @@ data class BackupVaultEntryDto(
     val notes: String = "",
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L,
-    val portablePlainPassword: String? = null
+    val portablePlainPassword: String? = null,
+    val ipsJson: String = "[]",
+    val credentialsMetaJson: String = "[]",
+    val encryptedCredentialsJson: String = "",
+    val portablePlainCredentialsJson: String? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -640,6 +644,10 @@ object FullBackupManager {
                         if (plain.isEmpty()) ""
                         else VaultCrypto.encryptLocal(plain).getOrDefault(dto.encryptedPassword)
                     } ?: dto.encryptedPassword
+                    val reEncryptedMulti = dto.portablePlainCredentialsJson?.let { plainJson ->
+                        if (plainJson.isBlank() || plainJson == "[]") ""
+                        else VaultCrypto.encryptLocal(plainJson).getOrDefault(dto.encryptedCredentialsJson)
+                    } ?: dto.encryptedCredentialsJson
                     val safeId = if (dto.id.isBlank() || !seenVaultIds.add(dto.id)) {
                         var candidate: String
                         do {
@@ -658,7 +666,10 @@ object FullBackupManager {
                         encryptedPassword = reEncrypted,
                         notes = dto.notes,
                         createdAt = dto.createdAt,
-                        updatedAt = dto.updatedAt
+                        updatedAt = dto.updatedAt,
+                        ipsJson = dto.ipsJson,
+                        credentialsMetaJson = dto.credentialsMetaJson,
+                        encryptedCredentialsJson = reEncryptedMulti
                     )
                 }
 
@@ -897,6 +908,9 @@ object FullBackupManager {
                 val portablePlain = if (includePortableSecrets && entry.encryptedPassword.isNotBlank()) {
                     VaultCrypto.decryptLocal(entry.encryptedPassword).getOrNull()
                 } else null
+                val portableMultiPlain = if (includePortableSecrets && entry.encryptedCredentialsJson.isNotBlank()) {
+                    VaultCrypto.decryptLocal(entry.encryptedCredentialsJson).getOrNull()
+                } else null
                 BackupVaultEntryDto(
                     id = entry.id,
                     title = entry.title,
@@ -907,7 +921,11 @@ object FullBackupManager {
                     notes = entry.notes,
                     createdAt = entry.createdAt,
                     updatedAt = entry.updatedAt,
-                    portablePlainPassword = portablePlain
+                    portablePlainPassword = portablePlain,
+                    ipsJson = entry.ipsJson,
+                    credentialsMetaJson = entry.credentialsMetaJson,
+                    encryptedCredentialsJson = if (portableMultiPlain != null) "" else entry.encryptedCredentialsJson,
+                    portablePlainCredentialsJson = portableMultiPlain
                 )
             },
             remoteProfiles = dao.getAllRemoteProfilesOnce().map { profile ->

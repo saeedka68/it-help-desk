@@ -11,9 +11,11 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,7 +28,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.CallMerge
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CallMerge
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.CloudSync
@@ -48,7 +52,9 @@ import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -76,6 +82,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.local.VaultEntryCodec
 import com.example.data.local.VaultEntryEntity
 import com.example.ui.VaultUiState
 import com.example.ui.components.CloudPillButton
@@ -109,6 +116,17 @@ fun VaultScreen(
     onCancelSelection: () -> Unit,
     onDeleteSelected: () -> Unit,
     onDeleteAll: () -> Unit,
+    onToggleRevealPairPassword: (VaultEntryEntity, Int) -> Unit = { entry, _ -> onToggleRevealPassword(entry) },
+    onCopyIp: (VaultEntryEntity, String) -> Unit = { _, _ -> },
+    onCopyPairUsername: (VaultEntryEntity, String) -> Unit = { entry, _ -> onCopyUsername(entry) },
+    onCopyPairPassword: (VaultEntryEntity, Int) -> Unit = { entry, _ -> onCopyPassword(entry) },
+    onMergeSelected: ((primaryEntryId: String, mergedTitle: String, mergedCategory: String, onDone: (Result<String>) -> Unit) -> Unit)? = null,
+    onSelectDuplicateGroupForMerge: (List<String>) -> Unit = { ids ->
+        if (ids.size >= 2) {
+            onStartMultiSelectWithEntry(ids.first())
+            ids.drop(1).forEach { id -> onToggleSelectEntry(id) }
+        }
+    },
     modifier: Modifier = Modifier
 ) {
     val cloudTokens = LocalCloudTokens.current
@@ -140,6 +158,51 @@ fun VaultScreen(
     var deleteTarget by remember { mutableStateOf<VaultEntryEntity?>(null) }
     var showDeleteSelectedConfirm by remember { mutableStateOf(false) }
     var showDeleteAllConfirm by remember { mutableStateOf(false) }
+    var showMergeDialog by remember { mutableStateOf(false) }
+    var isMerging by remember { mutableStateOf(false) }
+    var showDuplicateReviewSheet by remember { mutableStateOf(false) }
+
+    if (showDuplicateReviewSheet) {
+        if (uiState.duplicateGroups.isNotEmpty()) {
+            VaultDuplicateReviewSheet(
+                duplicateGroups = uiState.duplicateGroups,
+                allEntries = uiState.entries,
+                onDismiss = { showDuplicateReviewSheet = false },
+                onSelectGroupForMerge = { groupIds ->
+                    onSelectDuplicateGroupForMerge(groupIds)
+                    showDuplicateReviewSheet = false
+                }
+            )
+        } else {
+            showDuplicateReviewSheet = false
+        }
+    }
+
+    if (showMergeDialog && onMergeSelected != null) {
+        val selectedList = remember(uiState.entries, uiState.selectedEntryIds) {
+            uiState.entries.filter { it.id in uiState.selectedEntryIds }
+        }
+        if (selectedList.size >= 2) {
+            VaultMergeDialog(
+                selectedEntries = selectedList,
+                isMerging = isMerging,
+                onDismiss = {
+                    if (!isMerging) showMergeDialog = false
+                },
+                onConfirmMerge = { primaryEntryId, mergedTitle, mergedCategory ->
+                    isMerging = true
+                    onMergeSelected(primaryEntryId, mergedTitle, mergedCategory) { res ->
+                        isMerging = false
+                        if (res.isSuccess) {
+                            showMergeDialog = false
+                        }
+                    }
+                }
+            )
+        } else {
+            showMergeDialog = false
+        }
+    }
 
     if (showDeleteSelectedConfirm) {
         AlertDialog(
@@ -422,6 +485,70 @@ fun VaultScreen(
             }
         }
 
+        // Duplicate Detection Suggestion Banner (hidden completely when no duplicate groups exist)
+        if (uiState.duplicateGroups.isNotEmpty()) {
+            val warningTone = cloudTokens.contractSpectrum.warning
+            CloudSurfaceCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .testTag("vault_duplicate_banner"),
+                cornerRadius = 20.dp,
+                elevation = 8.dp,
+                accentBorderColor = warningTone.borderColor
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = warningTone.containerColor,
+                        border = BorderStroke(0.8.dp, warningTone.borderColor)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Warning,
+                            contentDescription = "هشدار موارد تکراری",
+                            tint = warningTone.indicatorColor,
+                            modifier = Modifier
+                                .padding(8.dp)
+                                .size(20.dp)
+                        )
+                    }
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${VaultEntryCodec.toPersianDigits(uiState.duplicateGroups.size)} گروه احتمالی تکراری شناسایی شد",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "برای بررسی و ادغام انتخابی کلیک کنید",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    CloudPillButton(
+                        text = "بررسی",
+                        icon = Icons.AutoMirrored.Rounded.CallMerge,
+                        containerColor = accent,
+                        isCompact = true,
+                        onClick = { showDuplicateReviewSheet = true },
+                        modifier = Modifier.testTag("vault_review_duplicates_btn")
+                    )
+                }
+            }
+        }
+
         // Multi-Select Action Bar
         AnimatedVisibility(visible = uiState.isMultiSelectMode) {
             Surface(
@@ -487,8 +614,25 @@ fun VaultScreen(
                         ) {
                             Icon(imageVector = Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("حذف انتخاب‌شده‌ها (${uiState.selectedEntryIds.size})")
+                            Text(
+                                text = "حذف انتخاب‌شده‌ها (${uiState.selectedEntryIds.size})",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
+                    }
+
+                    AnimatedVisibility(visible = uiState.selectedEntryIds.size >= 2 && onMergeSelected != null) {
+                        CloudPillButton(
+                            text = "ادغام (${uiState.selectedEntryIds.size})",
+                            icon = Icons.Rounded.CallMerge,
+                            containerColor = accent,
+                            isCompact = true,
+                            onClick = { showMergeDialog = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("vault_merge_selected_btn")
+                        )
                     }
                 }
             }
@@ -677,14 +821,16 @@ fun VaultScreen(
                     VaultEntryCard(
                         entry = entry,
                         revealedPlainPassword = uiState.revealedPasswords[entry.id],
+                        revealedPairPasswords = uiState.revealedPairPasswords[entry.id].orEmpty(),
                         accent = accent,
                         isMultiSelectMode = uiState.isMultiSelectMode,
                         isSelected = uiState.selectedEntryIds.contains(entry.id),
                         onToggleSelect = { onToggleSelectEntry(entry.id) },
                         onLongPress = { onStartMultiSelectWithEntry(entry.id) },
-                        onToggleReveal = { onToggleRevealPassword(entry) },
-                        onCopyUsername = { onCopyUsername(entry) },
-                        onCopyPassword = { onCopyPassword(entry) },
+                        onCopyIp = { ip -> onCopyIp(entry, ip) },
+                        onToggleRevealPair = { pairIdx -> onToggleRevealPairPassword(entry, pairIdx) },
+                        onCopyPairUsername = { username -> onCopyPairUsername(entry, username) },
+                        onCopyPairPassword = { pairIdx -> onCopyPairPassword(entry, pairIdx) },
                         onEdit = { onEditEntry(entry) },
                         onDelete = { deleteTarget = entry }
                     )
@@ -804,19 +950,27 @@ private fun VaultLockedGate(
 private fun VaultEntryCard(
     entry: VaultEntryEntity,
     revealedPlainPassword: String?,
+    revealedPairPasswords: Map<Int, String>,
     accent: Color,
     isMultiSelectMode: Boolean,
     isSelected: Boolean,
     onToggleSelect: () -> Unit,
     onLongPress: () -> Unit,
-    onToggleReveal: () -> Unit,
-    onCopyUsername: () -> Unit,
-    onCopyPassword: () -> Unit,
+    onCopyIp: (String) -> Unit,
+    onToggleRevealPair: (Int) -> Unit,
+    onCopyPairUsername: (String) -> Unit,
+    onCopyPairPassword: (Int) -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
     val dateLabel = remember(entry.updatedAt) {
         SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.getDefault()).format(Date(entry.updatedAt))
+    }
+    val ips = remember(entry.id, entry.host, entry.ipsJson) {
+        VaultEntryCodec.extractIps(entry)
+    }
+    val credentialMetas = remember(entry.id, entry.username, entry.encryptedPassword, entry.credentialsMetaJson) {
+        VaultEntryCodec.extractCredentialMetas(entry)
     }
 
     CloudSurfaceCard(
@@ -891,7 +1045,9 @@ private fun VaultEntryCard(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
                             onClick = onEdit,
-                            modifier = Modifier.minimumInteractiveComponentSize()
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("vault_edit_${entry.id}")
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Edit,
@@ -901,7 +1057,9 @@ private fun VaultEntryCard(
                         }
                         IconButton(
                             onClick = onDelete,
-                            modifier = Modifier.minimumInteractiveComponentSize()
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("vault_delete_${entry.id}")
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.DeleteOutline,
@@ -913,163 +1071,266 @@ private fun VaultEntryCard(
                 }
             }
 
-            // Host / IP
-            if (entry.host.isNotBlank()) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+            // IP / Host Section (supports single or multiple IPs with individual quick copy)
+            if (ips.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
+                    border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Dns,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = entry.host,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = FontFamily.Monospace,
-                            textDirection = TextDirection.Ltr
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            // Username Row + Copy Username
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Person,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = entry.username.ifBlank { "بدون نام کاربری" },
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontFamily = if (entry.username.isNotBlank()) FontFamily.Monospace else FontFamily.Default,
-                                textDirection = if (entry.username.isNotBlank()) TextDirection.Ltr else TextDirection.Rtl
-                            ),
-                            color = if (entry.username.isNotBlank()) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                        ips.forEachIndexed { ipIndex, ipValue ->
+                            if (ipIndex > 0) {
+                                HorizontalDivider(
+                                    thickness = 0.6.dp,
+                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.18f)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Dns,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Text(
+                                                text = "IP",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = ipValue,
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontFamily = FontFamily.Monospace,
+                                            textDirection = TextDirection.Ltr
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
 
-                    IconButton(
-                        onClick = onCopyUsername,
-                        enabled = entry.username.isNotBlank(),
-                        modifier = Modifier.minimumInteractiveComponentSize()
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ContentCopy,
-                            contentDescription = "کپی نام کاربری",
-                            tint = if (entry.username.isNotBlank()) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                            },
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            }
-
-            // Masked / Revealed Password Row + Eye + Copy Password (30s auto-clear)
-            val isRevealed = revealedPlainPassword != null
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = accent.copy(alpha = 0.08f),
-                border = BorderStroke(0.8.dp, accent.copy(alpha = 0.28f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Key,
-                            contentDescription = null,
-                            tint = accent,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = when {
-                                entry.encryptedPassword.isBlank() -> "بدون رمز • قابل تکمیل با ویرایش"
-                                isRevealed -> revealedPlainPassword.orEmpty()
-                                else -> "••••••••"
-                            },
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontFamily = if (entry.encryptedPassword.isBlank()) FontFamily.Default else FontFamily.Monospace,
-                                textDirection = if (entry.encryptedPassword.isBlank()) TextDirection.Rtl else TextDirection.Ltr
-                            ),
-                            color = if (entry.encryptedPassword.isBlank()) {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = onToggleReveal,
-                            enabled = entry.encryptedPassword.isNotBlank(),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("vault_reveal_${entry.id}")
-                        ) {
-                            Icon(
-                                imageVector = if (isRevealed) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                contentDescription = if (isRevealed) "مخفی کردن رمز" else "نمایش موقت رمز",
-                                tint = accent,
-                                modifier = Modifier.size(20.dp)
-                            )
+                                IconButton(
+                                    onClick = { onCopyIp(ipValue) },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("vault_copy_ip_${entry.id}_$ipIndex")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ContentCopy,
+                                        contentDescription = "کپی IP",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                            }
                         }
-                        IconButton(
-                            onClick = onCopyPassword,
-                            enabled = entry.encryptedPassword.isNotBlank(),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("vault_copy_pwd_${entry.id}")
+                    }
+                }
+            }
+
+            // Side-by-Side Credential Pairs (User on Right / Pass on Left in RTL)
+            if (credentialMetas.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    credentialMetas.forEachIndexed { pairIndex, meta ->
+                        val resolvedPlain = revealedPairPasswords[pairIndex]
+                            ?: if (pairIndex == 0) revealedPlainPassword else null
+                        val isRevealed = resolvedPlain != null
+
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+                            border = BorderStroke(0.8.dp, accent.copy(alpha = 0.24f)),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ContentCopy,
-                                contentDescription = "کپی رمز عبور (پاک‌سازی ۳۰ ثانیه)",
-                                tint = accent,
-                                modifier = Modifier.size(19.dp)
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(IntrinsicSize.Min)
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                // First child -> RIGHT side in RTL: User
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("vault_user_pane_${entry.id}_$pairIndex"),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Person,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = "User",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { onCopyPairUsername(meta.username) },
+                                            enabled = meta.username.isNotBlank(),
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("vault_copy_user_${entry.id}_$pairIndex")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.ContentCopy,
+                                                contentDescription = "کپی نام کاربری",
+                                                tint = if (meta.username.isNotBlank()) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                                },
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = meta.username.ifBlank { "بدون نام کاربری" },
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontFamily = if (meta.username.isNotBlank()) FontFamily.Monospace else FontFamily.Default,
+                                            textDirection = if (meta.username.isNotBlank()) TextDirection.Ltr else TextDirection.Rtl
+                                        ),
+                                        color = if (meta.username.isNotBlank()) {
+                                            MaterialTheme.colorScheme.onSurface
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .width(1.dp)
+                                        .fillMaxHeight()
+                                        .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
+                                )
+
+                                // Second child -> LEFT side in RTL: Pass
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("vault_pass_pane_${entry.id}_$pairIndex"),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Key,
+                                                contentDescription = null,
+                                                tint = accent,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = "Pass",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = accent
+                                            )
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            IconButton(
+                                                onClick = { onToggleRevealPair(pairIndex) },
+                                                enabled = meta.hasPassword,
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .testTag("vault_reveal_${entry.id}_$pairIndex")
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isRevealed) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                                    contentDescription = if (isRevealed) "مخفی کردن رمز" else "نمایش موقت رمز",
+                                                    tint = if (meta.hasPassword) accent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                                                    modifier = Modifier.size(17.dp)
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { onCopyPairPassword(pairIndex) },
+                                                enabled = meta.hasPassword,
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .testTag("vault_copy_pwd_${entry.id}_$pairIndex")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.ContentCopy,
+                                                    contentDescription = "کپی رمز عبور (پاک‌سازی ۳۰ ثانیه)",
+                                                    tint = if (meta.hasPassword) accent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = when {
+                                            !meta.hasPassword -> "بدون رمز"
+                                            isRevealed -> resolvedPlain.orEmpty()
+                                            else -> "••••••••"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontFamily = if (meta.hasPassword) FontFamily.Monospace else FontFamily.Default,
+                                            textDirection = if (meta.hasPassword) TextDirection.Ltr else TextDirection.Rtl
+                                        ),
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (!meta.hasPassword) {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                     }
                 }

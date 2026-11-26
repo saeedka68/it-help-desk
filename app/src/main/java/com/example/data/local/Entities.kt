@@ -120,7 +120,10 @@ data class VaultEntryEntity(
     val encryptedPassword: String = "",
     val notes: String = "",
     val createdAt: Long = System.currentTimeMillis(),
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val ipsJson: String = "[]",
+    val credentialsMetaJson: String = "[]",
+    val encryptedCredentialsJson: String = ""
 )
 
 @Entity(

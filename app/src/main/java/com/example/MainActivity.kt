@@ -1267,9 +1267,9 @@ fun ITCommandsApp(
                                     onSelectCategory = vaultViewModel::selectCategory,
                                     onAddEntry = { vaultViewModel.openNewVaultEditor() },
                                     onEditEntry = { entry ->
-                                        vaultViewModel.decryptForEdit(entry) { res ->
-                                            res.onSuccess { plain ->
-                                                vaultViewModel.openEditVaultEditor(entry, plain)
+                                        vaultViewModel.decryptForEditWithCredentials(entry) { res ->
+                                            res.onSuccess { (ips, pairs) ->
+                                                vaultViewModel.openEditVaultEditor(entry, ips, pairs)
                                             }.onFailure { err ->
                                                 showToastMessage(
                                                     err.localizedMessage ?: "خطا در رمزگشایی رمز حساب."
@@ -1286,11 +1286,27 @@ fun ITCommandsApp(
                                                 showToastMessage(err)
                                             }
                                         },
+                                        onToggleRevealPairPassword = { entry, pairIndex ->
+                                            vaultViewModel.togglePairPasswordReveal(entry, pairIndex) { err ->
+                                                showToastMessage(err)
+                                            }
+                                        },
+                                        onCopyIp = { entry, ip ->
+                                            vaultViewModel.copyIp(entry.title, ip) { msg -> showToastMessage(msg) }
+                                        },
                                         onCopyUsername = { entry ->
                                             vaultViewModel.copyUsername(entry) { msg -> showToastMessage(msg) }
                                         },
+                                        onCopyPairUsername = { entry, username ->
+                                            vaultViewModel.copyPairUsername(entry.title, username) { msg -> showToastMessage(msg) }
+                                        },
                                         onCopyPassword = { entry ->
                                             vaultViewModel.copyPasswordWithAutoClear(entry) { err ->
+                                                showToastMessage(err)
+                                            }
+                                        },
+                                        onCopyPairPassword = { entry, pairIndex ->
+                                            vaultViewModel.copyPairPasswordWithAutoClear(entry, pairIndex) { err ->
                                                 showToastMessage(err)
                                             }
                                         },
@@ -1332,7 +1348,24 @@ fun ITCommandsApp(
                                                     )
                                                 }
                                             }
-                                        }
+                                        },
+                                        onMergeSelected = { primaryEntryId, mergedTitle, mergedCategory, onDone ->
+                                            vaultViewModel.mergeSelectedEntries(
+                                                primaryEntryId = primaryEntryId,
+                                                mergedTitle = mergedTitle,
+                                                mergedCategory = mergedCategory
+                                            ) { res ->
+                                                res.onSuccess {
+                                                    showToastMessage("موارد انتخاب‌شده با موفقیت ادغام شدند")
+                                                }.onFailure { err ->
+                                                    showToastMessage(
+                                                        err.localizedMessage ?: "خطا در ادغام موارد انتخاب‌شده."
+                                                    )
+                                                }
+                                                onDone(res)
+                                            }
+                                        },
+                                        onSelectDuplicateGroupForMerge = vaultViewModel::selectDuplicateGroupForMerge
                                     )
                                 }
 
@@ -1726,15 +1759,16 @@ fun ITCommandsApp(
         VaultEntryEditorSheet(
             editingEntry = session.editingEntry,
             initialPlainPassword = session.initialPlainPassword,
+            initialIps = session.initialIps,
+            initialCredentialPairs = session.initialCredentialPairs,
             onDismiss = { vaultViewModel.closeVaultEditor() },
-            onSave = { existingId, title, category, host, username, plainPassword, notes ->
+            onSaveStructured = { existingId, title, category, ips, credentialPairs, notes ->
                 vaultViewModel.saveVaultEntry(
                     existingId = existingId,
                     title = title,
                     category = category,
-                    host = host,
-                    username = username,
-                    plainPassword = plainPassword,
+                    ips = ips,
+                    credentialPairs = credentialPairs,
                     notes = notes
                 ) { res ->
                     res.onSuccess {

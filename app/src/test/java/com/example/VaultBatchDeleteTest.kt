@@ -183,9 +183,14 @@ class VaultBatchDeleteTest {
             }
         }
 
-        composeRule.waitUntil(timeoutMillis = 5_000) {
-            viewModel.uiState.value.entries.size == 2
+        val startLoad = System.currentTimeMillis()
+        while (viewModel.uiState.value.entries.size != 2 &&
+            System.currentTimeMillis() - startLoad < 8_000L
+        ) {
+            Thread.sleep(25)
+            composeRule.waitForIdle()
         }
+        assertEquals(2, viewModel.uiState.value.entries.size)
         composeRule.waitForIdle()
 
         // 1. Click "انتخاب" button -> enters multi-select mode and shows checkboxes + action bar

@@ -16,10 +16,13 @@ import com.example.data.local.AppDatabase
 import com.example.data.local.AppPreferences
 import com.example.data.local.AppSettings
 import com.example.data.local.CsvVaultParser
+import com.example.data.local.DuplicateGroup
 import com.example.data.local.JsonVaultParseResult
 import com.example.data.local.JsonVaultParser
 import com.example.data.local.MappedCsvVaultRow
 import com.example.data.local.ParsedCsvTable
+import com.example.data.local.VaultCredentialPair
+import com.example.data.local.VaultEntryCodec
 import com.example.data.local.VaultEntryEntity
 import com.example.data.local.VaultJsonImportSummary
 import com.example.data.local.VaultSnapshotStorage
@@ -44,6 +47,8 @@ sealed interface VaultSyncUiState {
 
 data class VaultEditorSession(
     val editingEntry: VaultEntryEntity? = null,
+    val initialIps: List<String> = listOf(""),
+    val initialCredentialPairs: List<VaultCredentialPair> = listOf(VaultCredentialPair()),
     val initialPlainPassword: String = ""
 )
 
@@ -55,6 +60,7 @@ data class VaultUiState(
     val searchQuery: String = "",
     val selectedCategory: String = "",
     val revealedPasswords: Map<String, String> = emptyMap(),
+    val revealedPairPasswords: Map<String, Map<Int, String>> = emptyMap(),
     val clipboardClearRemainingSec: Int = 0,
     val clipboardCopiedTitle: String = "",
     val settings: AppSettings = AppSettings(),
@@ -65,7 +71,8 @@ data class VaultUiState(
     val lastJsonImportSummary: VaultJsonImportSummary? = null,
     val editorSession: VaultEditorSession? = null,
     val isMultiSelectMode: Boolean = false,
-    val selectedEntryIds: Set<String> = emptySet()
+    val selectedEntryIds: Set<String> = emptySet(),
+    val duplicateGroups: List<DuplicateGroup> = emptyList()
 ) {
     val availableCategories: List<String>
         get() = entries
@@ -86,10 +93,14 @@ data class VaultUiState(
                 val matchesQuery = if (tokens.isEmpty()) {
                     true
                 } else {
+                    val allIps = VaultEntryCodec.extractIps(entry)
+                    val allUsers = VaultEntryCodec.extractCredentialMetas(entry).map { it.username }
                     val searchable = buildString {
                         append(entry.title).append(' ')
                         append(entry.host).append(' ')
+                        allIps.forEach { append(it).append(' ') }
                         append(entry.username).append(' ')
+                        allUsers.forEach { append(it).append(' ') }
                         append(entry.category).append(' ')
                         append(entry.notes)
                     }
@@ -110,6 +121,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     private val searchQuery = MutableStateFlow("")
     private val selectedCategory = MutableStateFlow("")
     private val revealedPasswords = MutableStateFlow<Map<String, String>>(emptyMap())
+    private val revealedPairPasswords = MutableStateFlow<Map<String, Map<Int, String>>>(emptyMap())
     private val clipboardClearRemainingSec = MutableStateFlow(0)
     private val clipboardCopiedTitle = MutableStateFlow("")
     private val syncState = MutableStateFlow<VaultSyncUiState>(VaultSyncUiState.Idle)
@@ -145,6 +157,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         searchQuery,
         selectedCategory,
         revealedPasswords,
+        revealedPairPasswords,
         clipboardClearRemainingSec,
         clipboardCopiedTitle,
         preferences.settingsFlow,
@@ -160,11 +173,14 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         val entries = values[3] as List<VaultEntryEntity>
         @Suppress("UNCHECKED_CAST")
         val revealed = values[6] as Map<String, String>
-        val settings = values[9] as AppSettings
+        @Suppress("UNCHECKED_CAST")
+        val revealedPairs = values[7] as Map<String, Map<Int, String>>
+        val settings = values[10] as AppSettings
         val validIds = entries.asSequence().map { it.id }.filter { it.isNotBlank() }.toSet()
         @Suppress("UNCHECKED_CAST")
-        val prunedSelection = (values[16] as Set<String>).intersect(validIds)
-        val activeMultiSelect = (values[15] as Boolean) && entries.isNotEmpty()
+        val prunedSelection = (values[17] as Set<String>).intersect(validIds)
+        val activeMultiSelect = (values[16] as Boolean) && entries.isNotEmpty()
+        val duplicateGroups = VaultEntryCodec.detectDuplicateGroups(entries)
 
         VaultUiState(
             isUnlocked = values[0] as Boolean,
@@ -174,17 +190,19 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             searchQuery = values[4] as String,
             selectedCategory = values[5] as String,
             revealedPasswords = revealed,
-            clipboardClearRemainingSec = values[7] as Int,
-            clipboardCopiedTitle = values[8] as String,
+            revealedPairPasswords = revealedPairs,
+            clipboardClearRemainingSec = values[8] as Int,
+            clipboardCopiedTitle = values[9] as String,
             settings = settings,
             hasVaultSnapshot = repository.hasVaultSnapshot() || settings.lastVaultSnapshotAt > 0L,
-            syncState = values[10] as VaultSyncUiState,
-            pendingCsvTable = values[11] as ParsedCsvTable?,
-            editorSession = values[12] as VaultEditorSession?,
-            pendingJsonImport = values[13] as JsonVaultParseResult?,
-            lastJsonImportSummary = values[14] as VaultJsonImportSummary?,
+            syncState = values[11] as VaultSyncUiState,
+            pendingCsvTable = values[12] as ParsedCsvTable?,
+            editorSession = values[13] as VaultEditorSession?,
+            pendingJsonImport = values[14] as JsonVaultParseResult?,
+            lastJsonImportSummary = values[15] as VaultJsonImportSummary?,
             isMultiSelectMode = activeMultiSelect,
-            selectedEntryIds = prunedSelection
+            selectedEntryIds = prunedSelection,
+            duplicateGroups = duplicateGroups
         )
     }.stateIn(
         scope = viewModelScope,
@@ -193,11 +211,36 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     fun openNewVaultEditor() {
-        editorSession.value = VaultEditorSession(editingEntry = null, initialPlainPassword = "")
+        editorSession.value = VaultEditorSession(
+            editingEntry = null,
+            initialIps = listOf(""),
+            initialCredentialPairs = listOf(VaultCredentialPair()),
+            initialPlainPassword = ""
+        )
     }
 
     fun openEditVaultEditor(entry: VaultEntryEntity, plainPassword: String) {
-        editorSession.value = VaultEditorSession(editingEntry = entry, initialPlainPassword = plainPassword)
+        val ips = VaultEntryCodec.extractIps(entry).ifEmpty { listOf("") }
+        val pairs = listOf(VaultCredentialPair(username = entry.username, password = plainPassword))
+        editorSession.value = VaultEditorSession(
+            editingEntry = entry,
+            initialIps = ips,
+            initialCredentialPairs = pairs,
+            initialPlainPassword = plainPassword
+        )
+    }
+
+    fun openEditVaultEditor(
+        entry: VaultEntryEntity,
+        ips: List<String>,
+        credentialPairs: List<VaultCredentialPair>
+    ) {
+        editorSession.value = VaultEditorSession(
+            editingEntry = entry,
+            initialIps = ips.ifEmpty { listOf("") },
+            initialCredentialPairs = credentialPairs.ifEmpty { listOf(VaultCredentialPair()) },
+            initialPlainPassword = credentialPairs.firstOrNull()?.password.orEmpty()
+        )
     }
 
     fun closeVaultEditor() {
@@ -218,6 +261,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     fun lockVault() {
         isUnlocked.value = false
         revealedPasswords.value = emptyMap()
+        revealedPairPasswords.value = emptyMap()
         pendingCsvTable.value = null
         pendingJsonImport.value = null
         lastJsonImportSummary.value = null
@@ -235,16 +279,38 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun togglePasswordReveal(entry: VaultEntryEntity, onError: (String) -> Unit) {
-        if (revealedPasswords.value.containsKey(entry.id)) {
-            revealedPasswords.value = revealedPasswords.value - entry.id
+        togglePairPasswordReveal(entry, 0, onError)
+    }
+
+    fun togglePairPasswordReveal(entry: VaultEntryEntity, pairIndex: Int, onError: (String) -> Unit) {
+        val currentMap = revealedPairPasswords.value[entry.id].orEmpty()
+        if (currentMap.containsKey(pairIndex)) {
+            val updatedEntryMap = currentMap - pairIndex
+            revealedPairPasswords.value = if (updatedEntryMap.isEmpty()) {
+                revealedPairPasswords.value - entry.id
+            } else {
+                revealedPairPasswords.value + (entry.id to updatedEntryMap)
+            }
+            if (pairIndex == 0) {
+                revealedPasswords.value = revealedPasswords.value - entry.id
+            }
             return
         }
         viewModelScope.launch {
             val res = withContext(Dispatchers.IO) {
-                repository.decryptEntryPassword(entry)
+                repository.decryptEntryCredentialPairs(entry)
             }
-            res.onSuccess { plain ->
-                revealedPasswords.value = revealedPasswords.value + (entry.id to plain)
+            res.onSuccess { pairs ->
+                val plain = pairs.getOrNull(pairIndex)?.password
+                if (plain == null) {
+                    onError("رمز عبور مورد نظر یافت نشد.")
+                    return@onSuccess
+                }
+                val updatedEntryMap = revealedPairPasswords.value[entry.id].orEmpty() + (pairIndex to plain)
+                revealedPairPasswords.value = revealedPairPasswords.value + (entry.id to updatedEntryMap)
+                if (pairIndex == 0) {
+                    revealedPasswords.value = revealedPasswords.value + (entry.id to plain)
+                }
             }.onFailure { err ->
                 onError(err.localizedMessage ?: "خطا در رمزگشایی رمز عبور.")
             }
@@ -260,27 +326,63 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun copyUsername(entry: VaultEntryEntity, onMessage: (String) -> Unit) {
-        if (entry.username.isBlank()) {
-            onMessage("نام کاربری برای این حساب ثبت نشده است.")
+    fun decryptForEditWithCredentials(
+        entry: VaultEntryEntity,
+        onResult: (Result<Pair<List<String>, List<VaultCredentialPair>>>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                repository.decryptEntryCredentialPairs(entry).map { pairs ->
+                    val ips = VaultEntryCodec.extractIps(entry)
+                    ips to pairs
+                }
+            }
+            onResult(res)
+        }
+    }
+
+    fun copyIp(entryTitle: String, ipValue: String, onMessage: (String) -> Unit) {
+        val cleanIp = ipValue.trim()
+        if (cleanIp.isEmpty()) {
+            onMessage("آدرس IP ثبت نشده است.")
             return
         }
         val clipboard = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("Vault Username", entry.username))
-        onMessage("نام کاربری «${entry.title}» کپی شد.")
+        clipboard.setPrimaryClip(ClipData.newPlainText("Vault IP", cleanIp))
+        onMessage("آدرس IP «$entryTitle» کپی شد.")
+    }
+
+    fun copyUsername(entry: VaultEntryEntity, onMessage: (String) -> Unit) {
+        copyPairUsername(entry.title, entry.username, onMessage)
+    }
+
+    fun copyPairUsername(entryTitle: String, username: String, onMessage: (String) -> Unit) {
+        val cleanUser = username.trim()
+        if (cleanUser.isEmpty()) {
+            onMessage("نام کاربری برای این ردیف ثبت نشده است.")
+            return
+        }
+        val clipboard = getApplication<Application>().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("Vault Username", cleanUser))
+        onMessage("نام کاربری «$entryTitle» کپی شد.")
     }
 
     fun copyPasswordWithAutoClear(entry: VaultEntryEntity, onError: (String) -> Unit) {
+        copyPairPasswordWithAutoClear(entry, 0, onError)
+    }
+
+    fun copyPairPasswordWithAutoClear(entry: VaultEntryEntity, pairIndex: Int, onError: (String) -> Unit) {
         viewModelScope.launch {
-            val plain = withContext(Dispatchers.IO) {
-                repository.decryptEntryPassword(entry)
+            val pairs = withContext(Dispatchers.IO) {
+                repository.decryptEntryCredentialPairs(entry)
             }.getOrElse { err ->
                 onError(err.localizedMessage ?: "خطا در رمزگشایی رمز عبور.")
                 return@launch
             }
 
+            val plain = pairs.getOrNull(pairIndex)?.password.orEmpty()
             if (plain.isEmpty()) {
-                onError("رمز عبوری برای این حساب ثبت نشده است.")
+                onError("رمز عبوری برای این ردیف ثبت نشده است.")
                 return@launch
             }
 
@@ -345,18 +447,44 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         notes: String,
         onResult: (Result<String>) -> Unit
     ) {
+        val ips = listOfNotNull(host.trim().takeIf { it.isNotEmpty() })
+        val pairs = if (username.trim().isNotEmpty() || plainPassword.isNotEmpty()) {
+            listOf(VaultCredentialPair(username = username.trim(), password = plainPassword))
+        } else {
+            emptyList()
+        }
+        saveVaultEntry(
+            existingId = existingId,
+            title = title,
+            category = category,
+            ips = ips,
+            credentialPairs = pairs,
+            notes = notes,
+            onResult = onResult
+        )
+    }
+
+    fun saveVaultEntry(
+        existingId: String?,
+        title: String,
+        category: String,
+        ips: List<String>,
+        credentialPairs: List<VaultCredentialPair>,
+        notes: String,
+        onResult: (Result<String>) -> Unit
+    ) {
         viewModelScope.launch {
             val res = repository.saveVaultEntry(
                 existingId = existingId,
                 title = title,
                 category = category,
-                host = host,
-                username = username,
-                plainPassword = plainPassword,
+                ips = ips,
+                credentialPairs = credentialPairs,
                 notes = notes
             )
-            if (existingId != null && revealedPasswords.value.containsKey(existingId)) {
+            if (existingId != null) {
                 revealedPasswords.value = revealedPasswords.value - existingId
+                revealedPairPasswords.value = revealedPairPasswords.value - existingId
             }
             onResult(res)
         }
@@ -366,6 +494,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.deleteVaultEntry(entryId)
             revealedPasswords.value = revealedPasswords.value - entryId
+            revealedPairPasswords.value = revealedPairPasswords.value - entryId
             selectedEntryIds.value = selectedEntryIds.value - entryId
         }
     }
@@ -394,6 +523,25 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         selectedEntryIds.value = if (current.contains(entryId)) current - entryId else current + entryId
     }
 
+    fun selectDuplicateGroupForMerge(entryIds: List<String>) {
+        val currentState = uiState.value
+        val validIds = currentState.entries
+            .asSequence()
+            .map { it.id }
+            .filter { it.isNotBlank() }
+            .toSet()
+        val matched = entryIds.filter { it in validIds }.toSet()
+        if (matched.size < 2) return
+
+        val visibleIds = currentState.filteredEntries.map { it.id }.toSet()
+        if (!matched.all { it in visibleIds }) {
+            searchQuery.value = ""
+            selectedCategory.value = ""
+        }
+        isMultiSelectMode.value = true
+        selectedEntryIds.value = matched
+    }
+
     fun selectAllVisibleEntries() {
         selectedEntryIds.value = uiState.value.filteredEntries
             .mapNotNull { it.id.takeIf(String::isNotBlank) }
@@ -418,6 +566,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             val res = repository.deleteVaultEntries(ids)
             res.onSuccess {
                 revealedPasswords.value = revealedPasswords.value.filterKeys { it !in ids }
+                revealedPairPasswords.value = revealedPairPasswords.value.filterKeys { it !in ids }
                 selectedEntryIds.value = emptySet()
                 isMultiSelectMode.value = false
             }
@@ -430,6 +579,40 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             val res = repository.deleteAllVaultEntries()
             res.onSuccess {
                 revealedPasswords.value = emptyMap()
+                revealedPairPasswords.value = emptyMap()
+                selectedEntryIds.value = emptySet()
+                isMultiSelectMode.value = false
+            }
+            onResult(res)
+        }
+    }
+
+    fun mergeSelectedEntries(
+        primaryEntryId: String,
+        mergedTitle: String,
+        mergedCategory: String? = null,
+        onResult: (Result<String>) -> Unit
+    ) {
+        val selectedSet = selectedEntryIds.value.filter { it.isNotBlank() }.toSet()
+        if (selectedSet.size < 2) {
+            onResult(Result.failure(IllegalArgumentException("برای ادغام حداقل ۲ مورد باید انتخاب شود.")))
+            return
+        }
+        val orderedIds = uiState.value.entries
+            .map { it.id }
+            .filter { it in selectedSet }
+            .ifEmpty { selectedSet.toList() }
+
+        viewModelScope.launch {
+            val res = repository.mergeVaultEntries(
+                sourceIds = orderedIds,
+                primaryEntryId = primaryEntryId,
+                mergedTitle = mergedTitle,
+                mergedCategory = mergedCategory
+            )
+            res.onSuccess {
+                revealedPasswords.value = revealedPasswords.value.filterKeys { it !in selectedSet }
+                revealedPairPasswords.value = revealedPairPasswords.value.filterKeys { it !in selectedSet }
                 selectedEntryIds.value = emptySet()
                 isMultiSelectMode.value = false
             }

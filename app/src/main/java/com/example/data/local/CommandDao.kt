@@ -279,6 +279,20 @@ interface CommandDao {
         }
     }
 
+    @Transaction
+    suspend fun mergeVaultEntriesTransaction(
+        mergedEntry: VaultEntryEntity,
+        sourceIdsToDelete: List<String>
+    ) {
+        val idsToRemove = sourceIdsToDelete
+            .filter { it.isNotBlank() && it != mergedEntry.id }
+            .distinct()
+        if (idsToRemove.isNotEmpty()) {
+            deleteVaultEntriesByIdsChunked(idsToRemove)
+        }
+        upsertVaultEntry(mergedEntry)
+    }
+
     // Remote Desktop & SSH Profiles
     @Query("SELECT * FROM remote_profiles ORDER BY lastConnectedAt DESC, updatedAt DESC, title ASC")
     fun observeAllRemoteProfiles(): Flow<List<RemoteProfileEntity>>

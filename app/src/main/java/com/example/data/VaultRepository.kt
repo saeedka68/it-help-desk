@@ -8,7 +8,9 @@ import com.example.data.local.DEFAULT_VAULT_GITHUB_FILE_PATH
 import com.example.data.local.JsonVaultParseResult
 import com.example.data.local.MappedCsvVaultRow
 import com.example.data.local.TokenCrypto
+import com.example.data.local.VaultCredentialPair
 import com.example.data.local.VaultCrypto
+import com.example.data.local.VaultEntryCodec
 import com.example.data.local.VaultEntryEntity
 import com.example.data.local.VaultJsonImportSummary
 import com.example.data.local.VaultSnapshotStorage
@@ -16,6 +18,7 @@ import com.example.data.remote.GitHubPutContentRequestDto
 import com.example.data.remote.GitHubSyncApi
 import com.example.data.remote.UpdateApi
 import com.example.data.remote.VaultEncryptedEnvelopeDto
+import com.example.data.remote.VaultSyncCredentialPairDto
 import com.example.data.remote.VaultSyncEntryDto
 import com.example.data.remote.VaultSyncPlainPayloadDto
 import com.squareup.moshi.JsonDataException
@@ -81,8 +84,34 @@ class VaultRepository(
         plainPassword: String,
         notes: String
     ): Result<String> {
+        val ips = listOfNotNull(host.trim().takeIf { it.isNotEmpty() })
+        val pairs = if (username.trim().isNotEmpty() || plainPassword.isNotEmpty()) {
+            listOf(VaultCredentialPair(username = username.trim(), password = plainPassword))
+        } else {
+            emptyList()
+        }
+        return saveVaultEntry(
+            existingId = existingId,
+            title = title,
+            category = category,
+            ips = ips,
+            credentialPairs = pairs,
+            notes = notes
+        )
+    }
+
+    suspend fun saveVaultEntry(
+        existingId: String?,
+        title: String,
+        category: String,
+        ips: List<String>,
+        credentialPairs: List<VaultCredentialPair>,
+        notes: String
+    ): Result<String> {
         return withContext(Dispatchers.IO) {
-            val encrypted = VaultCrypto.encryptLocal(plainPassword).getOrElse {
+            val cleanIps = VaultEntryCodec.normalizeIps(ips)
+            val cleanPairs = VaultEntryCodec.normalizeCredentialPairs(credentialPairs)
+            val (primaryEncrypted, multiEncrypted) = VaultEntryCodec.encryptCredentialPairs(cleanPairs).getOrElse {
                 return@withContext Result.failure(
                     IllegalStateException("خطا در رمزنگاری رمز عبور با Android Keystore؛ ذخیره انجام نشد.")
                 )
@@ -94,12 +123,15 @@ class VaultRepository(
                 id = existing?.id?.takeIf { it.isNotBlank() } ?: "vault_${UUID.randomUUID()}",
                 title = title.trim(),
                 category = category.trim(),
-                host = host.trim(),
-                username = username.trim(),
-                encryptedPassword = encrypted,
+                host = cleanIps.firstOrNull().orEmpty(),
+                username = cleanPairs.firstOrNull()?.username.orEmpty(),
+                encryptedPassword = primaryEncrypted,
                 notes = notes.trim(),
                 createdAt = existing?.createdAt ?: now,
-                updatedAt = now
+                updatedAt = now,
+                ipsJson = VaultEntryCodec.encodeIps(cleanIps),
+                credentialsMetaJson = VaultEntryCodec.encodeCredentialsMeta(cleanPairs),
+                encryptedCredentialsJson = multiEncrypted
             )
             dao.upsertVaultEntry(entity)
             preferences.markVaultChangesPending(true)
@@ -115,7 +147,15 @@ class VaultRepository(
             val now = System.currentTimeMillis()
             val entities = mutableListOf<VaultEntryEntity>()
             for ((idx, row) in rows.withIndex()) {
-                val encrypted = VaultCrypto.encryptLocal(row.password).getOrElse {
+                val cleanHost = row.host.trim()
+                val cleanUser = row.username.trim()
+                val ips = listOfNotNull(cleanHost.takeIf { it.isNotEmpty() })
+                val pairs = if (cleanUser.isNotEmpty() || row.password.isNotEmpty()) {
+                    listOf(VaultCredentialPair(username = cleanUser, password = row.password))
+                } else {
+                    emptyList()
+                }
+                val (primaryEnc, multiEnc) = VaultEntryCodec.encryptCredentialPairs(pairs).getOrElse {
                     return@withContext Result.failure(
                         IllegalStateException("خطا در رمزنگاری رمز عبور ردیف ${idx + 1} با Keystore.")
                     )
@@ -124,12 +164,15 @@ class VaultRepository(
                     id = "vault_${UUID.randomUUID()}",
                     title = row.title.trim(),
                     category = row.category.trim(),
-                    host = row.host.trim(),
-                    username = row.username.trim(),
-                    encryptedPassword = encrypted,
+                    host = cleanHost,
+                    username = cleanUser,
+                    encryptedPassword = primaryEnc,
                     notes = row.notes.trim(),
                     createdAt = now + idx,
-                    updatedAt = now + idx
+                    updatedAt = now + idx,
+                    ipsJson = VaultEntryCodec.encodeIps(ips),
+                    credentialsMetaJson = VaultEntryCodec.encodeCredentialsMeta(pairs),
+                    encryptedCredentialsJson = multiEnc
                 )
             }
             dao.upsertVaultEntries(entities)
@@ -146,7 +189,13 @@ class VaultRepository(
             val now = System.currentTimeMillis()
             val entities = mutableListOf<VaultEntryEntity>()
             for ((idx, item) in parseResult.items.withIndex()) {
-                val encrypted = VaultCrypto.encryptLocal(item.password).getOrElse {
+                val ips = listOfNotNull(item.url.takeIf { it.isNotBlank() })
+                val pairs = if (item.username.isNotBlank() || item.password.isNotEmpty()) {
+                    listOf(VaultCredentialPair(username = item.username, password = item.password))
+                } else {
+                    emptyList()
+                }
+                val (primaryEnc, multiEnc) = VaultEntryCodec.encryptCredentialPairs(pairs).getOrElse {
                     return@withContext Result.failure(
                         IllegalStateException("خطا در رمزنگاری رمز عبور ردیف ${idx + 1} با Keystore.")
                     )
@@ -157,10 +206,13 @@ class VaultRepository(
                     category = item.category,
                     host = item.url,
                     username = item.username,
-                    encryptedPassword = encrypted,
+                    encryptedPassword = primaryEnc,
                     notes = item.notes,
                     createdAt = now + idx,
-                    updatedAt = now + idx
+                    updatedAt = now + idx,
+                    ipsJson = VaultEntryCodec.encodeIps(ips),
+                    credentialsMetaJson = VaultEntryCodec.encodeCredentialsMeta(pairs),
+                    encryptedCredentialsJson = multiEnc
                 )
             }
             dao.upsertVaultEntries(entities)
@@ -227,8 +279,99 @@ class VaultRepository(
         }
     }
 
+    suspend fun mergeVaultEntries(
+        sourceIds: List<String>,
+        primaryEntryId: String,
+        mergedTitle: String,
+        mergedCategory: String? = null
+    ): Result<String> {
+        val cleanIds = sourceIds.filter { it.isNotBlank() }.distinct()
+        if (cleanIds.size < 2) {
+            return Result.failure(IllegalArgumentException("برای ادغام حداقل ۲ حساب باید انتخاب شده باشد."))
+        }
+        val cleanTitle = mergedTitle.trim()
+        if (cleanTitle.isEmpty()) {
+            return Result.failure(IllegalArgumentException("عنوان حساب ادغام‌شده نمی‌تواند خالی باشد."))
+        }
+
+        return withContext(Dispatchers.IO) {
+            val loadedMap = dao.getAllVaultEntriesOnce()
+                .filter { it.id in cleanIds }
+                .associateBy { it.id }
+
+            val primaryEntry = loadedMap[primaryEntryId] ?: loadedMap.values.firstOrNull()
+            if (primaryEntry == null || loadedMap.size < 2) {
+                return@withContext Result.failure(IllegalStateException("موارد انتخاب‌شده برای ادغام در خزانه یافت نشدند."))
+            }
+
+            val orderedEntries = buildList {
+                add(primaryEntry)
+                cleanIds.forEach { id ->
+                    if (id != primaryEntry.id) {
+                        loadedMap[id]?.let { add(it) }
+                    }
+                }
+            }
+
+            val mergedIps = VaultEntryCodec.normalizeIps(
+                orderedEntries.flatMap { VaultEntryCodec.extractIps(it) }
+            )
+
+            val collectedPairs = mutableListOf<VaultCredentialPair>()
+            for (entry in orderedEntries) {
+                val decryptedPairs = VaultEntryCodec.decryptCredentialPairs(entry).getOrElse {
+                    return@withContext Result.failure(
+                        IllegalStateException("خطا در رمزگشایی اطلاعات یکی از حساب‌ها هنگام ادغام.")
+                    )
+                }
+                collectedPairs += decryptedPairs
+            }
+            val mergedPairs = VaultEntryCodec.normalizeCredentialPairs(collectedPairs)
+            val mergedNotes = VaultEntryCodec.mergeNotes(orderedEntries.map { it.notes })
+            val resolvedCategory = mergedCategory?.trim()
+                ?: primaryEntry.category.ifBlank {
+                    orderedEntries.firstOrNull { it.category.isNotBlank() }?.category.orEmpty()
+                }
+
+            val (primaryEnc, multiEnc) = VaultEntryCodec.encryptCredentialPairs(mergedPairs).getOrElse {
+                return@withContext Result.failure(
+                    IllegalStateException("خطا در رمزنگاری اطلاعات حساب ادغام‌شده با Keystore.")
+                )
+            }
+
+            val now = System.currentTimeMillis()
+            val mergedEntity = VaultEntryEntity(
+                id = primaryEntry.id,
+                title = cleanTitle,
+                category = resolvedCategory,
+                host = mergedIps.firstOrNull().orEmpty(),
+                username = mergedPairs.firstOrNull()?.username.orEmpty(),
+                encryptedPassword = primaryEnc,
+                notes = mergedNotes,
+                createdAt = orderedEntries.minOf { it.createdAt },
+                updatedAt = now,
+                ipsJson = VaultEntryCodec.encodeIps(mergedIps),
+                credentialsMetaJson = VaultEntryCodec.encodeCredentialsMeta(mergedPairs),
+                encryptedCredentialsJson = multiEnc
+            )
+
+            dao.mergeVaultEntriesTransaction(
+                mergedEntry = mergedEntity,
+                sourceIdsToDelete = orderedEntries.map { it.id }
+            )
+            preferences.markVaultChangesPending(true)
+            Result.success(mergedEntity.id)
+        }
+    }
+
     fun decryptEntryPassword(entry: VaultEntryEntity): Result<String> {
-        return VaultCrypto.decryptLocal(entry.encryptedPassword)
+        return decryptEntryCredentialPairs(entry).map { pairs ->
+            pairs.firstOrNull()?.password.orEmpty()
+        }
+    }
+
+    fun decryptEntryCredentialPairs(entry: VaultEntryEntity): Result<List<VaultCredentialPair>> {
+        return VaultEntryCodec.decryptCredentialPairs(entry)
     }
 
     suspend fun createVaultPreSyncSnapshot(reasonFa: String): Long? {
@@ -584,7 +727,19 @@ class VaultRepository(
                 if (mergePendingLocalEdits && existingLocal != null && existingLocal.updatedAt > dto.updatedAt) {
                     merged[dto.id] = existingLocal
                 } else {
-                    val localEncrypted = VaultCrypto.encryptLocal(dto.password).getOrElse {
+                    val resolvedIps = VaultEntryCodec.normalizeIps(
+                        dto.ips.ifEmpty { listOfNotNull(dto.host.trim().takeIf { it.isNotEmpty() }) }
+                    )
+                    val resolvedPairs = VaultEntryCodec.normalizeCredentialPairs(
+                        if (dto.credentialPairs.isNotEmpty()) {
+                            dto.credentialPairs.map { VaultCredentialPair(it.username, it.password) }
+                        } else if (dto.username.trim().isNotEmpty() || dto.password.isNotEmpty()) {
+                            listOf(VaultCredentialPair(dto.username.trim(), dto.password))
+                        } else {
+                            emptyList()
+                        }
+                    )
+                    val (localEncrypted, localMultiEncrypted) = VaultEntryCodec.encryptCredentialPairs(resolvedPairs).getOrElse {
                         throw IllegalStateException("خطا در رمزنگاری محلی با Keystore")
                     }
                     val now = System.currentTimeMillis()
@@ -592,12 +747,15 @@ class VaultRepository(
                         id = dto.id,
                         title = dto.title.trim(),
                         category = dto.category.trim(),
-                        host = dto.host.trim(),
-                        username = dto.username.trim(),
+                        host = resolvedIps.firstOrNull().orEmpty(),
+                        username = resolvedPairs.firstOrNull()?.username.orEmpty(),
                         encryptedPassword = localEncrypted,
                         notes = dto.notes.trim(),
                         createdAt = dto.createdAt.takeIf { it > 0L } ?: now,
-                        updatedAt = dto.updatedAt.takeIf { it > 0L } ?: now
+                        updatedAt = dto.updatedAt.takeIf { it > 0L } ?: now,
+                        ipsJson = VaultEntryCodec.encodeIps(resolvedIps),
+                        credentialsMetaJson = VaultEntryCodec.encodeCredentialsMeta(resolvedPairs),
+                        encryptedCredentialsJson = localMultiEncrypted
                     )
                 }
             }
@@ -642,19 +800,24 @@ class VaultRepository(
         val entries = dao.getAllVaultEntriesOnce()
 
         val dtoEntries = entries.map { entry ->
-            val plainPwd = VaultCrypto.decryptLocal(entry.encryptedPassword).getOrElse {
+            val pairs = VaultEntryCodec.decryptCredentialPairs(entry).getOrElse {
                 return VaultSyncResult.Error("خطا در رمزگشایی محلی حساب «${entry.title}» پیش از ارسال.")
             }
+            val ips = VaultEntryCodec.extractIps(entry)
             VaultSyncEntryDto(
                 id = entry.id,
                 title = entry.title,
                 category = entry.category,
-                host = entry.host,
-                username = entry.username,
-                password = plainPwd,
+                host = ips.firstOrNull() ?: entry.host,
+                username = pairs.firstOrNull()?.username ?: entry.username,
+                password = pairs.firstOrNull()?.password.orEmpty(),
                 notes = entry.notes,
                 createdAt = entry.createdAt,
-                updatedAt = entry.updatedAt
+                updatedAt = entry.updatedAt,
+                ips = ips,
+                credentialPairs = pairs.map {
+                    VaultSyncCredentialPairDto(username = it.username, password = it.password)
+                }
             )
         }
 

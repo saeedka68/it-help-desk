@@ -23,7 +23,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         DirectoryContactEntity::class,
         ParameterProfileEntity::class
     ],
-    version = 11,
+    version = 12,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -328,6 +328,14 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `vault_entries` ADD COLUMN `ipsJson` TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("ALTER TABLE `vault_entries` ADD COLUMN `credentialsMetaJson` TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("ALTER TABLE `vault_entries` ADD COLUMN `encryptedCredentialsJson` TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -345,7 +353,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_7_8,
                         MIGRATION_8_9,
                         MIGRATION_9_10,
-                        MIGRATION_10_11
+                        MIGRATION_10_11,
+                        MIGRATION_11_12
                     )
                     .build()
                 INSTANCE = instance

@@ -16,7 +16,10 @@ data class VaultSnapshotEntryDto(
     val encryptedPassword: String,
     val notes: String,
     val createdAt: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
+    val ipsJson: String = "[]",
+    val credentialsMetaJson: String = "[]",
+    val encryptedCredentialsJson: String = ""
 )
 
 @JsonClass(generateAdapter = true)
@@ -66,7 +69,10 @@ class VaultSnapshotStorage(
                     encryptedPassword = it.encryptedPassword,
                     notes = it.notes,
                     createdAt = it.createdAt,
-                    updatedAt = it.updatedAt
+                    updatedAt = it.updatedAt,
+                    ipsJson = it.ipsJson,
+                    credentialsMetaJson = it.credentialsMetaJson,
+                    encryptedCredentialsJson = it.encryptedCredentialsJson
                 )
             }
         )
@@ -109,7 +115,10 @@ class VaultSnapshotStorage(
                         encryptedPassword = it.encryptedPassword,
                         notes = it.notes,
                         createdAt = it.createdAt,
-                        updatedAt = it.updatedAt
+                        updatedAt = it.updatedAt,
+                        ipsJson = it.ipsJson,
+                        credentialsMetaJson = it.credentialsMetaJson,
+                        encryptedCredentialsJson = it.encryptedCredentialsJson
                     )
                 },
                 lastVaultGitHubFileSha = dto.lastVaultGitHubFileSha,

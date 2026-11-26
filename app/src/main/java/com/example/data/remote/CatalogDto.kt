@@ -69,6 +69,12 @@ data class GitHubPutContentResponseDto(
 )
 
 @JsonClass(generateAdapter = true)
+data class VaultSyncCredentialPairDto(
+    val username: String = "",
+    val password: String = ""
+)
+
+@JsonClass(generateAdapter = true)
 data class VaultSyncEntryDto(
     val id: String,
     val title: String,
@@ -78,7 +84,9 @@ data class VaultSyncEntryDto(
     val password: String = "",
     val notes: String = "",
     val createdAt: Long = 0L,
-    val updatedAt: Long = 0L
+    val updatedAt: Long = 0L,
+    val ips: List<String> = emptyList(),
+    val credentialPairs: List<VaultSyncCredentialPairDto> = emptyList()
 )
 
 @JsonClass(generateAdapter = true)
