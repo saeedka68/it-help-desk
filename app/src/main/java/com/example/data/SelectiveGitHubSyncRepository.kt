@@ -12,6 +12,7 @@ import com.example.data.local.CommandItemEntity
 import com.example.data.local.ContractEntity
 import com.example.data.local.DEFAULT_SELECTIVE_SYNC_GITHUB_FILE_PATH
 import com.example.data.local.NoteEntity
+import com.example.data.local.NoteRepeatInterval
 import com.example.data.local.ParameterProfileEntity
 import com.example.data.local.SelectiveSyncSnapshotStorage
 import com.example.data.local.TokenCrypto
@@ -470,7 +471,7 @@ class SelectiveGitHubSyncRepository(
                     ChecklistStepEntity(it.id, it.checklistId, it.title, it.isCompleted, it.sortOrder)
                 },
                 incomingNotes = bundle.notes.map {
-                    NoteEntity(it.id, it.title, it.content, it.tag, it.linkedCategoryId, it.linkedCategoryTitleSnapshot, it.linkedCommandId, it.linkedCommandTitleSnapshot, it.isPinned, it.updatedAt)
+                    NoteEntity(it.id, it.title, it.content, it.tag, it.linkedCategoryId, it.linkedCategoryTitleSnapshot, it.linkedCommandId, it.linkedCommandTitleSnapshot, it.isPinned, it.updatedAt, it.reminderAtMillis, it.isReminderActive, NoteRepeatInterval.normalize(it.repeatInterval))
                 },
                 incomingContracts = bundle.contracts.map {
                     ContractEntity(it.id, it.title, it.partyOrVendor, it.category, it.contractCode, it.startDateMillis, it.endDateMillis, it.reminderDaysBefore, it.autoNotify, it.notes, it.createdAt, it.updatedAt)
@@ -545,7 +546,7 @@ class SelectiveGitHubSyncRepository(
                 SelectiveSyncChecklistStepDto(it.id, it.checklistId, it.title, it.isCompleted, it.sortOrder)
             },
             notes = notes.map {
-                SelectiveSyncNoteDto(it.id, it.title, it.content, it.tag, it.linkedCategoryId, it.linkedCategoryTitleSnapshot, it.linkedCommandId, it.linkedCommandTitleSnapshot, it.isPinned, it.updatedAt)
+                SelectiveSyncNoteDto(it.id, it.title, it.content, it.tag, it.linkedCategoryId, it.linkedCategoryTitleSnapshot, it.linkedCommandId, it.linkedCommandTitleSnapshot, it.isPinned, it.updatedAt, it.reminderAtMillis, it.isReminderActive, it.repeatInterval)
             },
             contracts = contracts.map {
                 SelectiveSyncContractDto(it.id, it.title, it.partyOrVendor, it.category, it.contractCode, it.startDateMillis, it.endDateMillis, it.reminderDaysBefore, it.autoNotify, it.notes, it.createdAt, it.updatedAt)

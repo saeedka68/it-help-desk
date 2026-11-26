@@ -17,7 +17,10 @@ data class NoteDraftDto(
     val linkedCategoryId: String? = null,
     val linkedCommandId: String? = null,
     val isPinned: Boolean = false,
-    val updatedAt: Long = 0L
+    val updatedAt: Long = 0L,
+    val reminderAtMillis: Long? = null,
+    val isReminderActive: Boolean = false,
+    val repeatInterval: String = NoteRepeatInterval.NONE
 )
 
 @JsonClass(generateAdapter = true)

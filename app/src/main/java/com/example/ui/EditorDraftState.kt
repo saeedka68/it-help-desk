@@ -7,6 +7,7 @@ import com.example.data.local.DraftAttachmentDto
 import com.example.data.local.DraftStorage
 import com.example.data.local.NoteDraftDto
 import com.example.data.local.NoteEntity
+import com.example.data.local.NoteRepeatInterval
 import com.example.data.local.SavedAttachmentFile
 import java.io.File
 
@@ -38,6 +39,9 @@ data class NoteEditorFormState(
     val initialPinned: Boolean = false,
     val initialCategoryTitleSnapshot: String = "",
     val initialCommandTitleSnapshot: String = "",
+    val initialReminderAtMillis: Long? = null,
+    val initialReminderActive: Boolean = false,
+    val initialRepeatInterval: String = NoteRepeatInterval.NONE,
     val title: String = "",
     val content: String = "",
     val selectedTagPreset: String = "",
@@ -45,6 +49,9 @@ data class NoteEditorFormState(
     val linkedCategoryId: String? = null,
     val linkedCommandId: String? = null,
     val isPinned: Boolean = false,
+    val reminderAtMillis: Long? = null,
+    val isReminderActive: Boolean = false,
+    val repeatInterval: String = NoteRepeatInterval.NONE,
     val availableRecoveryDraft: NoteDraftDto? = null
 ) {
     val targetKey: String
@@ -63,14 +70,20 @@ data class NoteEditorFormState(
                 resolvedTag.isNotBlank() ||
                 isPinned != initialPinned ||
                 linkedCategoryId != initialCatId ||
-                linkedCommandId != initialCmdId
+                linkedCommandId != initialCmdId ||
+                reminderAtMillis != initialReminderAtMillis ||
+                isReminderActive != initialReminderActive ||
+                NoteRepeatInterval.normalize(repeatInterval) != NoteRepeatInterval.normalize(initialRepeatInterval)
         } else {
             title != initialTitle ||
                 content != initialContent ||
                 resolvedTag != initialTag ||
                 linkedCategoryId != initialCatId ||
                 linkedCommandId != initialCmdId ||
-                isPinned != initialPinned
+                isPinned != initialPinned ||
+                reminderAtMillis != initialReminderAtMillis ||
+                isReminderActive != initialReminderActive ||
+                NoteRepeatInterval.normalize(repeatInterval) != NoteRepeatInterval.normalize(initialRepeatInterval)
         }
 
     fun toDraftDto(now: Long = System.currentTimeMillis()): NoteDraftDto = NoteDraftDto(
@@ -83,7 +96,10 @@ data class NoteEditorFormState(
         linkedCategoryId = linkedCategoryId,
         linkedCommandId = linkedCommandId,
         isPinned = isPinned,
-        updatedAt = now
+        updatedAt = now,
+        reminderAtMillis = reminderAtMillis,
+        isReminderActive = isReminderActive,
+        repeatInterval = NoteRepeatInterval.normalize(repeatInterval)
     )
 
     fun withRestoredDraft(draft: NoteDraftDto): NoteEditorFormState = copy(
@@ -94,6 +110,9 @@ data class NoteEditorFormState(
         linkedCategoryId = draft.linkedCategoryId,
         linkedCommandId = draft.linkedCommandId,
         isPinned = draft.isPinned,
+        reminderAtMillis = draft.reminderAtMillis,
+        isReminderActive = draft.isReminderActive,
+        repeatInterval = NoteRepeatInterval.normalize(draft.repeatInterval),
         availableRecoveryDraft = null
     )
 
@@ -117,6 +136,9 @@ data class NoteEditorFormState(
             val initCatId = editingNote?.linkedCategoryId ?: initialLinkedCategoryId?.takeIf { it.isNotBlank() }
             val initCmdId = editingNote?.linkedCommandId ?: initialLinkedCommandId?.takeIf { it.isNotBlank() }
             val initPinned = editingNote?.isPinned ?: false
+            val initReminderAt = editingNote?.reminderAtMillis
+            val initReminderActive = editingNote?.isReminderActive ?: false
+            val initRepeat = NoteRepeatInterval.normalize(editingNote?.repeatInterval)
 
             return NoteEditorFormState(
                 editingNoteId = editingNote?.id,
@@ -128,6 +150,9 @@ data class NoteEditorFormState(
                 initialPinned = initPinned,
                 initialCategoryTitleSnapshot = editingNote?.linkedCategoryTitleSnapshot.orEmpty(),
                 initialCommandTitleSnapshot = editingNote?.linkedCommandTitleSnapshot.orEmpty(),
+                initialReminderAtMillis = initReminderAt,
+                initialReminderActive = initReminderActive,
+                initialRepeatInterval = initRepeat,
                 title = initTitle,
                 content = initContent,
                 selectedTagPreset = initTagPreset,
@@ -135,6 +160,9 @@ data class NoteEditorFormState(
                 linkedCategoryId = initCatId,
                 linkedCommandId = initCmdId,
                 isPinned = initPinned,
+                reminderAtMillis = initReminderAt,
+                isReminderActive = initReminderActive,
+                repeatInterval = initRepeat,
                 availableRecoveryDraft = recoveryDraft?.takeIf { hasDraftContent(it, editingNote) }
             )
         }
@@ -145,7 +173,9 @@ data class NoteEditorFormState(
                     draft.content.isNotBlank() ||
                     draft.customTagInput.isNotBlank() ||
                     draft.selectedTagPreset.isNotBlank() ||
-                    draft.isPinned
+                    draft.isPinned ||
+                    draft.reminderAtMillis != null ||
+                    draft.isReminderActive
             }
             val resolvedTag = if (draft.selectedTagPreset == "__CUSTOM__") {
                 draft.customTagInput.trim()
@@ -157,7 +187,10 @@ data class NoteEditorFormState(
                 resolvedTag != editingNote.tag ||
                 draft.linkedCategoryId != editingNote.linkedCategoryId ||
                 draft.linkedCommandId != editingNote.linkedCommandId ||
-                draft.isPinned != editingNote.isPinned
+                draft.isPinned != editingNote.isPinned ||
+                draft.reminderAtMillis != editingNote.reminderAtMillis ||
+                draft.isReminderActive != editingNote.isReminderActive ||
+                NoteRepeatInterval.normalize(draft.repeatInterval) != NoteRepeatInterval.normalize(editingNote.repeatInterval)
         }
     }
 }

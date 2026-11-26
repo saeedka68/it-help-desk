@@ -10,6 +10,12 @@ data class JalaliDate(
     val day: Int    // 1..31
 )
 
+data class JalaliDateTime(
+    val date: JalaliDate,
+    val hour: Int,  // 0..23
+    val minute: Int // 0..59
+)
+
 object PersianCalendarUtils {
 
     val monthNamesFa = listOf(
@@ -218,6 +224,109 @@ object PersianCalendarUtils {
         remainingDays == 0 -> "امروز تاریخ اتمام"
         remainingDays == 1 -> "۱ روز مانده (فردا)"
         else -> "$remainingDays روز مانده"
+    }
+
+    fun epochMillisToJalaliDateTime(
+        epochMillis: Long,
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): JalaliDateTime {
+        val cal = Calendar.getInstance(timeZone).apply { timeInMillis = epochMillis }
+        val date = gregorianToJalali(
+            gy = cal.get(Calendar.YEAR),
+            gm = cal.get(Calendar.MONTH) + 1,
+            gd = cal.get(Calendar.DAY_OF_MONTH)
+        )
+        return JalaliDateTime(
+            date = date,
+            hour = cal.get(Calendar.HOUR_OF_DAY),
+            minute = cal.get(Calendar.MINUTE)
+        )
+    }
+
+    fun jalaliDateTimeToEpochMillis(
+        date: JalaliDate,
+        hour: Int,
+        minute: Int,
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): Long {
+        val clamped = clampJalaliDate(date.year, date.month, date.day)
+        val (gy, gm, gd) = jalaliToGregorian(clamped.year, clamped.month, clamped.day)
+        val cal = Calendar.getInstance(timeZone).apply {
+            clear()
+            set(Calendar.YEAR, gy)
+            set(Calendar.MONTH, gm - 1)
+            set(Calendar.DAY_OF_MONTH, gd)
+            set(Calendar.HOUR_OF_DAY, hour.coerceIn(0, 23))
+            set(Calendar.MINUTE, minute.coerceIn(0, 59))
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        return cal.timeInMillis
+    }
+
+    fun formatJalaliDateTimeNumeric(
+        epochMillis: Long,
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): String {
+        val dt = epochMillisToJalaliDateTime(epochMillis, timeZone)
+        return "${formatJalaliNumeric(dt.date)} • %02d:%02d".format(dt.hour, dt.minute)
+    }
+
+    fun formatJalaliDateTimeReadable(
+        epochMillis: Long,
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): String {
+        val dt = epochMillisToJalaliDateTime(epochMillis, timeZone)
+        return "${formatJalaliReadable(dt.date)} • %02d:%02d".format(dt.hour, dt.minute)
+    }
+
+    fun computeNextReminderOccurrence(
+        currentTriggerMillis: Long,
+        repeatInterval: String,
+        nowMillis: Long = System.currentTimeMillis(),
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): Long? {
+        val normalized = NoteRepeatInterval.normalize(repeatInterval)
+        if (normalized == NoteRepeatInterval.NONE) return null
+
+        val dt = epochMillisToJalaliDateTime(currentTriggerMillis, timeZone)
+        var step = 1
+        while (step <= 36500) {
+            val candidateMillis = when (normalized) {
+                NoteRepeatInterval.DAILY -> {
+                    val cal = Calendar.getInstance(timeZone).apply {
+                        timeInMillis = currentTriggerMillis
+                        add(Calendar.DAY_OF_YEAR, step)
+                        set(Calendar.HOUR_OF_DAY, dt.hour)
+                        set(Calendar.MINUTE, dt.minute)
+                        set(Calendar.SECOND, 0)
+                        set(Calendar.MILLISECOND, 0)
+                    }
+                    cal.timeInMillis
+                }
+                NoteRepeatInterval.WEEKLY -> {
+                    val cal = Calendar.getInstance(timeZone).apply {
+                        timeInMillis = currentTriggerMillis
+                        add(Calendar.DAY_OF_YEAR, step * 7)
+                        set(Calendar.HOUR_OF_DAY, dt.hour)
+                        set(Calendar.MINUTE, dt.minute)
+                        set(Calendar.SECOND, 0)
+                        set(Calendar.MILLISECOND, 0)
+                    }
+                    cal.timeInMillis
+                }
+                NoteRepeatInterval.MONTHLY -> {
+                    val targetDate = addJalaliMonths(dt.date, step)
+                    jalaliDateTimeToEpochMillis(targetDate, dt.hour, dt.minute, timeZone)
+                }
+                else -> return null
+            }
+            if (candidateMillis > nowMillis && candidateMillis > currentTriggerMillis) {
+                return candidateMillis
+            }
+            step++
+        }
+        return null
     }
 
     private fun jalaliToEpochDay(jy: Int, jm: Int, jd: Int): Long {

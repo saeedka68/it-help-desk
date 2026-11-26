@@ -35,7 +35,9 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LinkOff
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.StickyNote2
@@ -74,6 +76,8 @@ import com.example.data.local.CommandCategoryEntity
 import com.example.data.local.CommandItemEntity
 import com.example.data.local.NoteDraftDto
 import com.example.data.local.NoteEntity
+import com.example.data.local.NoteRepeatInterval
+import com.example.data.local.PersianCalendarUtils
 import com.example.ui.MainUiState
 import com.example.ui.components.CloudPillButton
 import com.example.ui.components.CloudSurfaceCard
@@ -81,9 +85,6 @@ import com.example.ui.components.normalizeSelectedCommandText
 import com.example.ui.components.rememberCapturingClipboardManager
 import com.example.ui.components.rememberNoteSelectionTextToolbar
 import com.example.ui.theme.LocalCloudTokens
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 @Composable
 fun NotesScreen(
@@ -104,6 +105,7 @@ fun NotesScreen(
     onOpenLinkedCategory: (String) -> Unit,
     onOpenLinkedCommand: (CommandItemEntity) -> Unit,
     onSaveSelectionToCommands: (selectedCommandText: String, linkedCategoryId: String?) -> Unit = { _, _ -> },
+    onToggleNoteReminder: (NoteEntity, Boolean) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val cloudTokens = LocalCloudTokens.current
@@ -114,6 +116,26 @@ fun NotesScreen(
         uiState.allCommands.associateBy { it.id }
     }
     var deleteConfirmTarget by remember { mutableStateOf<NoteEntity?>(null) }
+    var showActiveRemindersDialog by remember { mutableStateOf(false) }
+
+    val notesWithReminders = remember(uiState.allNotes) {
+        uiState.allNotes.filter { it.reminderAtMillis != null }
+    }
+    val activeReminderCount = remember(notesWithReminders) {
+        notesWithReminders.count { it.isReminderActive }
+    }
+
+    if (showActiveRemindersDialog) {
+        ActiveNoteRemindersDialog(
+            notesWithReminders = notesWithReminders,
+            onToggleReminder = onToggleNoteReminder,
+            onOpenNote = { note ->
+                showActiveRemindersDialog = false
+                onEditNote(note)
+            },
+            onDismiss = { showActiveRemindersDialog = false }
+        )
+    }
 
     deleteConfirmTarget?.let { target ->
         AlertDialog(
@@ -156,61 +178,120 @@ fun NotesScreen(
             elevation = 10.dp,
             accentBorderColor = cloudTokens.navNotesAccent.copy(alpha = 0.35f)
         ) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.weight(1f)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(46.dp)
-                            .shadow(
-                                elevation = 6.dp,
-                                shape = RoundedCornerShape(16.dp),
-                                ambientColor = cloudTokens.navNotesAccent.copy(alpha = 0.4f),
-                                spotColor = cloudTokens.navNotesAccent.copy(alpha = 0.45f)
-                            )
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(cloudTokens.navNotesAccent.copy(alpha = if (cloudTokens.isDark) 0.25f else 0.14f)),
-                        contentAlignment = Alignment.Center
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.StickyNote2,
-                            contentDescription = null,
-                            tint = cloudTokens.navNotesAccent,
-                            modifier = Modifier.size(25.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(46.dp)
+                                .shadow(
+                                    elevation = 6.dp,
+                                    shape = RoundedCornerShape(16.dp),
+                                    ambientColor = cloudTokens.navNotesAccent.copy(alpha = 0.4f),
+                                    spotColor = cloudTokens.navNotesAccent.copy(alpha = 0.45f)
+                                )
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(cloudTokens.navNotesAccent.copy(alpha = if (cloudTokens.isDark) 0.25f else 0.14f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.StickyNote2,
+                                contentDescription = null,
+                                tint = cloudTokens.navNotesAccent,
+                                modifier = Modifier.size(25.dp)
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = "دفترچه یادداشت فنی",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "${uiState.allNotes.size} یادداشت • $pinnedCount سنجاق‌شده",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
-                    Column {
-                        Text(
-                            text = "دفترچه یادداشت فنی",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "${uiState.allNotes.size} یادداشت • $pinnedCount سنجاق‌شده",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+
+                    CloudPillButton(
+                        text = "یادداشت جدید",
+                        icon = Icons.Rounded.Add,
+                        isCompact = true,
+                        containerColor = cloudTokens.navNotesAccent,
+                        contentColor = Color.White,
+                        onClick = onAddNote,
+                        modifier = Modifier.testTag("notes_header_add_btn")
+                    )
                 }
 
-                CloudPillButton(
-                    text = "یادداشت جدید",
-                    icon = Icons.Rounded.Add,
-                    isCompact = true,
-                    containerColor = cloudTokens.navNotesAccent,
-                    contentColor = Color.White,
-                    onClick = onAddNote,
-                    modifier = Modifier.testTag("notes_header_add_btn")
-                )
+                // Active Reminders entry pill
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (activeReminderCount > 0) {
+                        cloudTokens.navNotesAccent.copy(alpha = if (cloudTokens.isDark) 0.22f else 0.12f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (activeReminderCount > 0) {
+                            cloudTokens.navNotesAccent.copy(alpha = 0.45f)
+                        } else {
+                            MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                        }
+                    ),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(50))
+                        .clickable { showActiveRemindersDialog = true }
+                        .testTag("notes_reminders_sheet_btn")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.NotificationsActive,
+                            contentDescription = null,
+                            tint = if (activeReminderCount > 0) cloudTokens.navNotesAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "یادآورهای فعال",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = if (activeReminderCount > 0) cloudTokens.navNotesAccent else MaterialTheme.colorScheme.outline
+                        ) {
+                            Text(
+                                text = activeReminderCount.toString(),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -503,8 +584,10 @@ private fun NoteCard(
                 }
             }
 
-            // Tag + Pin + Linked References Badges
+            // Tag + Pin + Reminder + Linked References Badges
+            val hasActiveReminderBadge = note.isReminderActive && note.reminderAtMillis != null
             val hasBadges = note.isPinned ||
+                hasActiveReminderBadge ||
                 note.tag.isNotBlank() ||
                 !note.linkedCategoryId.isNullOrBlank() ||
                 !note.linkedCommandId.isNullOrBlank()
@@ -517,6 +600,46 @@ private fun NoteCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (hasActiveReminderBadge && note.reminderAtMillis != null) {
+                        val repeat = NoteRepeatInterval.normalize(note.repeatInterval)
+                        val reminderText = buildString {
+                            append(PersianCalendarUtils.formatJalaliDateTimeNumeric(note.reminderAtMillis))
+                            if (repeat != NoteRepeatInterval.NONE) {
+                                append(" • ")
+                                append(NoteRepeatInterval.labelFa(repeat))
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = cloudTokens.navNotesAccent.copy(alpha = if (cloudTokens.isDark) 0.22f else 0.13f),
+                            border = BorderStroke(0.8.dp, cloudTokens.navNotesAccent.copy(alpha = 0.4f)),
+                            modifier = Modifier.testTag("note_reminder_badge_${note.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (repeat != NoteRepeatInterval.NONE) {
+                                        Icons.Rounded.Repeat
+                                    } else {
+                                        Icons.Rounded.NotificationsActive
+                                    },
+                                    contentDescription = "یادآور فعال",
+                                    tint = cloudTokens.navNotesAccent,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = reminderText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = cloudTokens.navNotesAccent
+                                )
+                            }
+                        }
+                    }
+
                     if (note.isPinned) {
                         Surface(
                             shape = RoundedCornerShape(50),
@@ -904,6 +1027,5 @@ fun noteTagColor(tag: String, isDark: Boolean): Color {
 
 private fun formatNoteTimestamp(timestamp: Long): String {
     if (timestamp <= 0L) return ""
-    val fmt = SimpleDateFormat("yyyy/MM/dd • HH:mm", Locale.getDefault())
-    return fmt.format(Date(timestamp))
+    return PersianCalendarUtils.formatJalaliDateTimeNumeric(timestamp)
 }

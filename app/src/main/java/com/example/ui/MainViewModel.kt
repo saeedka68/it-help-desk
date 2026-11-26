@@ -30,9 +30,12 @@ import com.example.data.local.DraftStorage
 import com.example.data.local.FullBackupManager
 import com.example.data.local.NoteDraftDto
 import com.example.data.local.NoteEntity
+import com.example.data.local.NoteRepeatInterval
 import com.example.data.local.ParameterProfileEntity
+import com.example.data.local.PersianCalendarUtils
 import com.example.data.local.SavedAttachmentFile
 import com.example.data.local.SelectiveSyncSnapshotStorage
+import com.example.data.reminder.NoteReminderScheduler
 import com.example.data.worker.BackupReminderScheduler
 import com.example.data.network.BlacklistCheckResult
 import com.example.data.network.DeviceIpInfo
@@ -385,6 +388,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             checkAndShowWhatsNewIfUpdated(loadedChangelog)
             repository.ensureSeeded()
             _isSeeded.value = true
+            NoteReminderScheduler.rescheduleAllActive(getApplication(), dao)
             runSilentLaunchUpdateCheck()
         }
     }
@@ -534,10 +538,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         linkedCommandId: String?,
         linkedCommandTitleSnapshot: String,
         isPinned: Boolean,
+        reminderAtMillis: Long? = null,
+        isReminderActive: Boolean = false,
+        repeatInterval: String = NoteRepeatInterval.NONE,
         onDone: () -> Unit = {}
     ) {
         viewModelScope.launch {
-            repository.saveNote(
+            val savedId = repository.saveNote(
                 existingId = existingId,
                 title = title,
                 content = content,
@@ -546,8 +553,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 linkedCategoryTitleSnapshot = linkedCategoryTitleSnapshot,
                 linkedCommandId = linkedCommandId,
                 linkedCommandTitleSnapshot = linkedCommandTitleSnapshot,
-                isPinned = isPinned
+                isPinned = isPinned,
+                reminderAtMillis = reminderAtMillis,
+                isReminderActive = isReminderActive,
+                repeatInterval = repeatInterval
             )
+            repository.getNoteById(savedId)?.let { savedNote ->
+                NoteReminderScheduler.syncForNote(getApplication(), savedNote)
+            }
             onDone()
         }
     }
@@ -560,7 +573,58 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteNote(noteId: String) {
         viewModelScope.launch {
+            NoteReminderScheduler.cancel(getApplication(), noteId)
             repository.deleteNote(noteId)
+        }
+    }
+
+    fun toggleNoteReminderActive(
+        note: NoteEntity,
+        enabled: Boolean,
+        onRequiresReschedulePast: (NoteEntity) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val currentAt = note.reminderAtMillis
+            if (!enabled) {
+                NoteReminderScheduler.cancel(getApplication(), note.id)
+                repository.updateNoteReminder(
+                    noteId = note.id,
+                    reminderAtMillis = currentAt,
+                    isReminderActive = false,
+                    repeatInterval = note.repeatInterval
+                )
+                return@launch
+            }
+            if (currentAt == null || currentAt <= 0L) {
+                onRequiresReschedulePast(note)
+                return@launch
+            }
+            val now = System.currentTimeMillis()
+            val normalizedRepeat = NoteRepeatInterval.normalize(note.repeatInterval)
+            val targetAt = when {
+                currentAt > now -> currentAt
+                normalizedRepeat != NoteRepeatInterval.NONE -> {
+                    PersianCalendarUtils.computeNextReminderOccurrence(
+                        currentTriggerMillis = currentAt,
+                        repeatInterval = normalizedRepeat,
+                        nowMillis = now
+                    )
+                }
+                else -> null
+            }
+            if (targetAt == null) {
+                onRequiresReschedulePast(note)
+                return@launch
+            }
+            val updated = repository.updateNoteReminder(
+                noteId = note.id,
+                reminderAtMillis = targetAt,
+                isReminderActive = true,
+                repeatInterval = normalizedRepeat
+            )
+            if (updated != null) {
+                NoteReminderScheduler.syncForNote(getApplication(), updated, nowMillis = now)
+            }
         }
     }
 
@@ -1868,7 +1932,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val targetKey = form.targetKey
         viewModelScope.launch {
             try {
-                repository.saveNote(
+                val savedId = repository.saveNote(
                     existingId = form.editingNoteId,
                     title = form.title,
                     content = form.content,
@@ -1877,8 +1941,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     linkedCategoryTitleSnapshot = linkedCategoryTitleSnapshot,
                     linkedCommandId = form.linkedCommandId,
                     linkedCommandTitleSnapshot = linkedCommandTitleSnapshot,
-                    isPinned = form.isPinned
+                    isPinned = form.isPinned,
+                    reminderAtMillis = form.reminderAtMillis,
+                    isReminderActive = form.isReminderActive,
+                    repeatInterval = form.repeatInterval
                 )
+                repository.getNoteById(savedId)?.let { savedNote ->
+                    NoteReminderScheduler.syncForNote(getApplication(), savedNote)
+                }
                 val bundle = withContext(Dispatchers.IO) {
                     draftStorage.clearNoteDraft(targetKey)
                 }

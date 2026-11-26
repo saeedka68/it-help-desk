@@ -57,6 +57,29 @@ data class AttachmentEntity(
     }
 }
 
+object NoteRepeatInterval {
+    const val NONE = "NONE"
+    const val DAILY = "DAILY"
+    const val WEEKLY = "WEEKLY"
+    const val MONTHLY = "MONTHLY"
+
+    val allOptions = listOf(NONE, DAILY, WEEKLY, MONTHLY)
+
+    fun normalize(raw: String?): String = when (raw?.trim()?.uppercase()) {
+        DAILY -> DAILY
+        WEEKLY -> WEEKLY
+        MONTHLY -> MONTHLY
+        else -> NONE
+    }
+
+    fun labelFa(raw: String?): String = when (normalize(raw)) {
+        DAILY -> "روزانه"
+        WEEKLY -> "هفتگی"
+        MONTHLY -> "ماهانه"
+        else -> "بدون تکرار"
+    }
+}
+
 @Entity(
     tableName = "notes",
     indices = [
@@ -75,7 +98,10 @@ data class NoteEntity(
     val linkedCommandId: String? = null,
     val linkedCommandTitleSnapshot: String = "",
     val isPinned: Boolean = false,
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val reminderAtMillis: Long? = null,
+    val isReminderActive: Boolean = false,
+    val repeatInterval: String = NoteRepeatInterval.NONE
 )
 
 @Entity(

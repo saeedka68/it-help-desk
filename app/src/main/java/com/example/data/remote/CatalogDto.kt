@@ -141,7 +141,10 @@ data class SelectiveSyncNoteDto(
     val linkedCommandId: String? = null,
     val linkedCommandTitleSnapshot: String = "",
     val isPinned: Boolean = false,
-    val updatedAt: Long = 0L
+    val updatedAt: Long = 0L,
+    val reminderAtMillis: Long? = null,
+    val isReminderActive: Boolean = false,
+    val repeatInterval: String = "NONE"
 )
 
 @JsonClass(generateAdapter = true)

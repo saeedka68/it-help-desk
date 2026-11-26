@@ -11,6 +11,7 @@ import com.example.data.local.CommandCategoryEntity
 import com.example.data.local.CommandDao
 import com.example.data.local.CommandItemEntity
 import com.example.data.local.NoteEntity
+import com.example.data.local.NoteRepeatInterval
 import com.example.data.local.ParameterProfileEntity
 import com.example.data.local.SavedAttachmentFile
 import com.example.data.local.SeedCatalog
@@ -301,12 +302,22 @@ class CommandRepository(
         linkedCategoryTitleSnapshot: String,
         linkedCommandId: String?,
         linkedCommandTitleSnapshot: String,
-        isPinned: Boolean
+        isPinned: Boolean,
+        reminderAtMillis: Long? = null,
+        isReminderActive: Boolean = false,
+        repeatInterval: String = NoteRepeatInterval.NONE
     ): String {
         return withContext(Dispatchers.IO) {
             val cleanCatId = linkedCategoryId?.trim()?.takeIf { it.isNotEmpty() }
             val cleanCmdId = linkedCommandId?.trim()?.takeIf { it.isNotEmpty() }
             val existing = existingId?.let { dao.getNoteById(it) }
+            val cleanReminderAt = reminderAtMillis?.takeIf { it > 0L }
+            val cleanActive = cleanReminderAt != null && isReminderActive
+            val cleanRepeat = if (cleanReminderAt != null) {
+                NoteRepeatInterval.normalize(repeatInterval)
+            } else {
+                NoteRepeatInterval.NONE
+            }
             val entity = NoteEntity(
                 id = existing?.id ?: "note_${UUID.randomUUID().toString().take(8)}",
                 title = title.trim(),
@@ -317,12 +328,45 @@ class CommandRepository(
                 linkedCommandId = cleanCmdId,
                 linkedCommandTitleSnapshot = if (cleanCmdId != null) linkedCommandTitleSnapshot.trim() else "",
                 isPinned = isPinned,
-                updatedAt = System.currentTimeMillis()
+                updatedAt = System.currentTimeMillis(),
+                reminderAtMillis = cleanReminderAt,
+                isReminderActive = cleanActive,
+                repeatInterval = cleanRepeat
             )
             dao.upsertNote(entity)
             preferences.markSelectiveSyncChangesPending(true)
             entity.id
         }
+    }
+
+    suspend fun updateNoteReminder(
+        noteId: String,
+        reminderAtMillis: Long?,
+        isReminderActive: Boolean,
+        repeatInterval: String
+    ): NoteEntity? {
+        return withContext(Dispatchers.IO) {
+            val cleanReminderAt = reminderAtMillis?.takeIf { it > 0L }
+            val cleanActive = cleanReminderAt != null && isReminderActive
+            val cleanRepeat = if (cleanReminderAt != null) {
+                NoteRepeatInterval.normalize(repeatInterval)
+            } else {
+                NoteRepeatInterval.NONE
+            }
+            dao.updateNoteReminder(
+                noteId = noteId,
+                reminderAtMillis = cleanReminderAt,
+                isReminderActive = cleanActive,
+                repeatInterval = cleanRepeat,
+                updatedAt = System.currentTimeMillis()
+            )
+            preferences.markSelectiveSyncChangesPending(true)
+            dao.getNoteById(noteId)
+        }
+    }
+
+    suspend fun getNoteById(noteId: String): NoteEntity? = withContext(Dispatchers.IO) {
+        dao.getNoteById(noteId)
     }
 
     suspend fun toggleNotePinned(noteId: String, currentPinned: Boolean) {

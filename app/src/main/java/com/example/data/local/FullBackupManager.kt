@@ -82,7 +82,10 @@ data class BackupNoteDto(
     val linkedCommandId: String? = null,
     val linkedCommandTitleSnapshot: String = "",
     val isPinned: Boolean = false,
-    val updatedAt: Long = 0L
+    val updatedAt: Long = 0L,
+    val reminderAtMillis: Long? = null,
+    val isReminderActive: Boolean = false,
+    val repeatInterval: String = NoteRepeatInterval.NONE
 )
 
 @JsonClass(generateAdapter = true)
@@ -701,7 +704,21 @@ object FullBackupManager {
                     },
                     attachments = mappedAttachments,
                     notes = payload.notes.map {
-                        NoteEntity(it.id, it.title, it.content, it.tag, it.linkedCategoryId, it.linkedCategoryTitleSnapshot, it.linkedCommandId, it.linkedCommandTitleSnapshot, it.isPinned, it.updatedAt)
+                        NoteEntity(
+                            id = it.id,
+                            title = it.title,
+                            content = it.content,
+                            tag = it.tag,
+                            linkedCategoryId = it.linkedCategoryId,
+                            linkedCategoryTitleSnapshot = it.linkedCategoryTitleSnapshot,
+                            linkedCommandId = it.linkedCommandId,
+                            linkedCommandTitleSnapshot = it.linkedCommandTitleSnapshot,
+                            isPinned = it.isPinned,
+                            updatedAt = it.updatedAt,
+                            reminderAtMillis = it.reminderAtMillis,
+                            isReminderActive = it.isReminderActive,
+                            repeatInterval = NoteRepeatInterval.normalize(it.repeatInterval)
+                        )
                     },
                     vaultEntries = mappedVaultEntries,
                     remoteProfiles = mappedRemoteProfiles,
@@ -860,7 +877,21 @@ object FullBackupManager {
                 )
             },
             notes = dao.getAllNotesOnce().map {
-                BackupNoteDto(it.id, it.title, it.content, it.tag, it.linkedCategoryId, it.linkedCategoryTitleSnapshot, it.linkedCommandId, it.linkedCommandTitleSnapshot, it.isPinned, it.updatedAt)
+                BackupNoteDto(
+                    id = it.id,
+                    title = it.title,
+                    content = it.content,
+                    tag = it.tag,
+                    linkedCategoryId = it.linkedCategoryId,
+                    linkedCategoryTitleSnapshot = it.linkedCategoryTitleSnapshot,
+                    linkedCommandId = it.linkedCommandId,
+                    linkedCommandTitleSnapshot = it.linkedCommandTitleSnapshot,
+                    isPinned = it.isPinned,
+                    updatedAt = it.updatedAt,
+                    reminderAtMillis = it.reminderAtMillis,
+                    isReminderActive = it.isReminderActive,
+                    repeatInterval = it.repeatInterval
+                )
             },
             vaultEntries = dao.getAllVaultEntriesOnce().map { entry ->
                 val portablePlain = if (includePortableSecrets && entry.encryptedPassword.isNotBlank()) {

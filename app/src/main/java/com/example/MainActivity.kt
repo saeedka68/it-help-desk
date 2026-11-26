@@ -87,6 +87,7 @@ import com.example.data.local.CommandItemEntity
 import com.example.data.local.NoteEntity
 import com.example.data.local.PersianCalendarUtils
 import com.example.data.local.TopologyStorage
+import com.example.data.reminder.NoteReminderScheduler
 import com.example.data.worker.BackupReminderWorker
 import com.example.data.worker.ContractReminderWorker
 import com.example.ui.AppLockHelper
@@ -302,6 +303,7 @@ fun ITCommandsApp(
     var pendingAttachCommandId by rememberSaveable { mutableStateOf(AttachmentEntity.GENERAL_LIBRARY_ID) }
     var viewingAttachment by remember { mutableStateOf<AttachmentEntity?>(null) }
     var viewingTopologyId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingReminderOpenNoteId by rememberSaveable { mutableStateOf<String?>(null) }
 
     fun safePopBackStack() {
         viewModel.setHighlightedCommand(null)
@@ -564,7 +566,7 @@ fun ITCommandsApp(
         }
     }
 
-    // Handle reminder notification deep-links into Contracts or Manage/Backup screen
+    // Handle reminder notification deep-links into Contracts, Manage/Backup, or Notes screen
     LaunchedEffect(latestIntent, activity?.intent) {
         val activeIntent = latestIntent ?: activity?.intent
         val targetRoute = activeIntent?.getStringExtra(ContractReminderWorker.EXTRA_TARGET_ROUTE)
@@ -581,6 +583,27 @@ fun ITCommandsApp(
                     launchSingleTop = true
                 }
             }
+            NoteReminderScheduler.ROUTE_NOTES_TARGET -> {
+                val noteId = activeIntent.getStringExtra(NoteReminderScheduler.EXTRA_OPEN_NOTE_ID)
+                activeIntent.removeExtra(ContractReminderWorker.EXTRA_TARGET_ROUTE)
+                activeIntent.removeExtra(NoteReminderScheduler.EXTRA_OPEN_NOTE_ID)
+                if (!noteId.isNullOrBlank()) {
+                    pendingReminderOpenNoteId = noteId
+                }
+                navController.navigate(ROUTE_NOTES) {
+                    launchSingleTop = true
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(pendingReminderOpenNoteId, uiState.allNotes, uiState.isLoading) {
+        val targetId = pendingReminderOpenNoteId ?: return@LaunchedEffect
+        if (uiState.isLoading) return@LaunchedEffect
+        val targetNote = uiState.allNotes.find { it.id == targetId }
+        if (targetNote != null) {
+            pendingReminderOpenNoteId = null
+            openEditNote(targetNote)
         }
     }
 
@@ -1040,6 +1063,12 @@ fun ITCommandsApp(
                                             categoryId = linkedCategoryId.orEmpty(),
                                             prefilledCommand = selectedText
                                         )
+                                    },
+                                    onToggleNoteReminder = { note, enabled ->
+                                        viewModel.toggleNoteReminderActive(note, enabled) { pastNote ->
+                                            openEditNote(pastNote)
+                                            showToastMessage("زمان این یادآور گذشته است؛ لطفاً تاریخ و ساعت جدید را انتخاب کنید.")
+                                        }
                                     }
                                 )
                             }
