@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Shield outer silhouette inside 66dp safe zone (center 54,54) -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M54,23 L78,32.5 C78.5,53 71.5,71.5 54,84.5 C36.5,71.5 29.5,53 30,32.5 Z M54,39 A7,7 0 1,0 54,53 A7,7 0 0,0 56,52.7 L56,69.5 L59,72.5 L59,66.5 L62,64.5 L59,62.5 L62,60.5 L59,58.5 L59,52.7 A7,7 0 0,0 54,39 Z M54,43 A2.5,2.5 0 1,1 54,48 A2.5,2.5 0 1,1 54,43 Z" />
+</vector>

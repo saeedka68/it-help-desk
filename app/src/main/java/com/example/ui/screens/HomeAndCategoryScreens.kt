@@ -155,14 +155,25 @@ fun HomeScreen(
         AlertDialog(
             onDismissRequest = { showAboutDialog = false },
             icon = {
-                Image(
-                    painter = painterResource(id = R.drawable.logo_it_toolkit_brand),
-                    contentDescription = stringResource(R.string.cd_app_logo),
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(72.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                )
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = LocalCloudTokens.current.cloudSurfaceElevated,
+                    shadowElevation = 6.dp,
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.24f)
+                    ),
+                    modifier = Modifier.size(76.dp)
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.logo_it_toolkit_brand),
+                        contentDescription = stringResource(R.string.cd_app_logo),
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(8.dp)
+                    )
+                }
             },
             title = {
                 Text(

@@ -103,6 +103,7 @@ import com.example.ui.components.CloudPillButton
 import com.example.ui.components.CloudSurfaceCard
 import com.example.ui.components.DeveloperTelegramChip
 import com.example.ui.theme.CodeTextStyle
+import com.example.ui.theme.LocalCloudTokens
 import com.example.ui.theme.TerminalBg
 import com.example.ui.theme.TerminalBorder
 import com.example.ui.theme.TerminalText
@@ -1386,15 +1387,25 @@ fun UpdateAndManageScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Image(
-                            painter = painterResource(id = R.drawable.logo_it_toolkit_brand),
-                            contentDescription = stringResource(R.string.cd_app_logo),
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(96.dp)
-                                .shadow(8.dp, RoundedCornerShape(22.dp))
-                                .clip(RoundedCornerShape(22.dp))
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = LocalCloudTokens.current.cloudSurfaceElevated,
+                            shadowElevation = 8.dp,
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outline.copy(alpha = 0.24f)
+                            ),
+                            modifier = Modifier.size(96.dp)
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.logo_it_toolkit_brand),
+                                contentDescription = stringResource(R.string.cd_app_logo),
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(10.dp)
+                            )
+                        }
                         Column(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(4.dp)

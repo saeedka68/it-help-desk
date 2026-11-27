@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -76,12 +77,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.local.VaultEntryCodec
 import com.example.data.local.VaultEntryEntity
 import com.example.ui.VaultUiState
@@ -304,22 +309,22 @@ fun VaultScreen(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Box(
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = cloudTokens.cloudSurfaceElevated,
+                            shadowElevation = 5.dp,
+                            border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
                             modifier = Modifier
-                                .size(46.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(accent.copy(alpha = 0.24f), accent.copy(alpha = 0.08f))
-                                    )
-                                ),
-                            contentAlignment = Alignment.Center
+                                .size(50.dp)
+                                .testTag("vault_brand_logo")
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Security,
-                                contentDescription = "خزانه حساب‌ها",
-                                tint = accent,
-                                modifier = Modifier.size(24.dp)
+                            Image(
+                                painter = painterResource(id = R.drawable.logo_it_toolkit_brand),
+                                contentDescription = stringResource(R.string.cd_app_logo),
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(5.dp)
                             )
                         }
                         Column {
@@ -870,22 +875,45 @@ private fun VaultLockedGate(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Box(
-                    modifier = Modifier
-                        .size(72.dp)
-                        .clip(CircleShape)
-                        .background(
-                            Brush.linearGradient(
-                                listOf(accent.copy(alpha = 0.25f), accent.copy(alpha = 0.1f))
-                            )
-                        ),
+                    modifier = Modifier.size(86.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Fingerprint,
-                        contentDescription = "قفل بیومتریک خزانه",
-                        tint = accent,
-                        modifier = Modifier.size(40.dp)
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = LocalCloudTokens.current.cloudSurfaceElevated,
+                        shadowElevation = 8.dp,
+                        border = BorderStroke(1.2.dp, accent.copy(alpha = 0.42f)),
+                        modifier = Modifier
+                            .size(80.dp)
+                            .testTag("vault_locked_brand_logo")
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.logo_it_toolkit_brand),
+                            contentDescription = stringResource(R.string.cd_app_logo),
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(8.dp)
+                        )
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = accent,
+                        shadowElevation = 4.dp,
+                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.surface),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .size(28.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Fingerprint,
+                                contentDescription = "قفل بیومتریک خزانه",
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
                 }
 
                 Text(

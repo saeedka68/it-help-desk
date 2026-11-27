@@ -102,14 +102,25 @@ fun HubDashboardScreen(
         AlertDialog(
             onDismissRequest = { showAboutDialog = false },
             icon = {
-                Image(
-                    painter = painterResource(id = R.drawable.logo_it_toolkit_brand),
-                    contentDescription = stringResource(R.string.cd_app_logo),
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(72.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                )
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = cloudTokens.cloudSurfaceElevated,
+                    shadowElevation = 6.dp,
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.24f)
+                    ),
+                    modifier = Modifier.size(76.dp)
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.logo_it_toolkit_brand),
+                        contentDescription = stringResource(R.string.cd_app_logo),
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(8.dp)
+                    )
+                }
             },
             title = {
                 Text(
@@ -395,14 +406,27 @@ fun HubDashboardScreen(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.logo_it_toolkit_brand),
-                                contentDescription = stringResource(R.string.cd_app_logo),
-                                contentScale = ContentScale.Crop,
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = cloudTokens.cloudSurfaceElevated,
+                                shadowElevation = 4.dp,
+                                border = BorderStroke(
+                                    0.9.dp,
+                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                                ),
                                 modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(RoundedCornerShape(15.dp))
-                            )
+                                    .size(52.dp)
+                                    .testTag("hub_brand_logo")
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.logo_it_toolkit_brand),
+                                    contentDescription = stringResource(R.string.cd_app_logo),
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(5.dp)
+                                )
+                            }
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
                                     text = "صفحه مرکزی IT Toolkit",
