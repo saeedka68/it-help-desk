@@ -1,9 +1,9 @@
 {
-  "catalogVersion": "1.0.8",
+  "catalogVersion": "1.0.9",
   "minAppVersionCode": 1,
   "latestAppVersionCode": 117,
   "latestAppVersionName": "1.0.17",
-  "changelogFa": "افزودن/ویرایش دستور «فهرست کاربران دامنه و وضعیت فعال بودن»",
+  "changelogFa": "به‌روزرسانی خودکار از IT Toolkit (44 دستور در 11 دسته)",
   "categories": [
     {
       "id": "cat_1",
