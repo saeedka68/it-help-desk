@@ -1,9 +1,9 @@
 {
-  "catalogVersion": "1.0.7",
+  "catalogVersion": "1.0.8",
   "minAppVersionCode": 1,
   "latestAppVersionCode": 117,
   "latestAppVersionName": "1.0.17",
-  "changelogFa": "به‌روزرسانی خودکار از IT Toolkit (44 دستور در 11 دسته)",
+  "changelogFa": "افزودن/ویرایش دستور «فهرست کاربران دامنه و وضعیت فعال بودن»",
   "categories": [
     {
       "id": "cat_1",
@@ -281,17 +281,6 @@
       "shellType": "PowerShell",
       "requiresAdmin": true,
       "sortOrder": 1
-    },
-    {
-      "id": "cmd_5_2",
-      "categoryId": "cat_5",
-      "command": "Get-ADUser -Filter * -Properties Enabled | Select-Object Name, SamAccountName, Enabled",
-      "titleFa": "فهرست کاربران دامنه و وضعیت فعال بودن",
-      "descriptionFa": "نمایش تمام کاربران Active Directory به همراه نام کاربری و وضعیت فعال/غیرفعال",
-      "notesFa": "",
-      "shellType": "PowerShell",
-      "requiresAdmin": true,
-      "sortOrder": 2
     },
     {
       "id": "cmd_5_3",
@@ -578,6 +567,17 @@
       "shellType": "Terminal",
       "requiresAdmin": true,
       "sortOrder": 1043
+    },
+    {
+      "id": "cmd_5_2",
+      "categoryId": "cat_5",
+      "command": "Get-ADUser -Filter * -Properties Enabled | Select-Object Name, SamAccountName, Enabled",
+      "titleFa": "فهرست کاربران دامنه و وضعیت فعال بودن",
+      "descriptionFa": "نمایش تمام کاربران Active Directory به همراه نام کاربری و وضعیت فعال/غیرفعال",
+      "notesFa": "با فایل پیوست هم میشه کاملترشا درآورد\nSet-ExecutionPolicy -Scope Process Bypass\n.\\Export-ADUsers.ps1",
+      "shellType": "PowerShell",
+      "requiresAdmin": true,
+      "sortOrder": 2
     }
   ]
 }
