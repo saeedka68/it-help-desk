@@ -85,7 +85,9 @@ data class BackupNoteDto(
     val updatedAt: Long = 0L,
     val reminderAtMillis: Long? = null,
     val isReminderActive: Boolean = false,
-    val repeatInterval: String = NoteRepeatInterval.NONE
+    val repeatInterval: String = NoteRepeatInterval.NONE,
+    val isCompleted: Boolean = false,
+    val completedAtMillis: Long? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -728,7 +730,9 @@ object FullBackupManager {
                             updatedAt = it.updatedAt,
                             reminderAtMillis = it.reminderAtMillis,
                             isReminderActive = it.isReminderActive,
-                            repeatInterval = NoteRepeatInterval.normalize(it.repeatInterval)
+                            repeatInterval = NoteRepeatInterval.normalize(it.repeatInterval),
+                            isCompleted = it.isCompleted,
+                            completedAtMillis = if (it.isCompleted) it.completedAtMillis else null
                         )
                     },
                     vaultEntries = mappedVaultEntries,
@@ -901,7 +905,9 @@ object FullBackupManager {
                     updatedAt = it.updatedAt,
                     reminderAtMillis = it.reminderAtMillis,
                     isReminderActive = it.isReminderActive,
-                    repeatInterval = it.repeatInterval
+                    repeatInterval = it.repeatInterval,
+                    isCompleted = it.isCompleted,
+                    completedAtMillis = it.completedAtMillis
                 )
             },
             vaultEntries = dao.getAllVaultEntriesOnce().map { entry ->

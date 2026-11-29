@@ -20,7 +20,9 @@ data class NoteDraftDto(
     val updatedAt: Long = 0L,
     val reminderAtMillis: Long? = null,
     val isReminderActive: Boolean = false,
-    val repeatInterval: String = NoteRepeatInterval.NONE
+    val repeatInterval: String = NoteRepeatInterval.NONE,
+    val isCompleted: Boolean = false,
+    val completedAtMillis: Long? = null
 )
 
 @JsonClass(generateAdapter = true)

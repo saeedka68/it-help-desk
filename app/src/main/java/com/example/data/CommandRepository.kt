@@ -305,18 +305,27 @@ class CommandRepository(
         isPinned: Boolean,
         reminderAtMillis: Long? = null,
         isReminderActive: Boolean = false,
-        repeatInterval: String = NoteRepeatInterval.NONE
+        repeatInterval: String = NoteRepeatInterval.NONE,
+        isCompleted: Boolean = false,
+        completedAtMillis: Long? = null
     ): String {
         return withContext(Dispatchers.IO) {
             val cleanCatId = linkedCategoryId?.trim()?.takeIf { it.isNotEmpty() }
             val cleanCmdId = linkedCommandId?.trim()?.takeIf { it.isNotEmpty() }
             val existing = existingId?.let { dao.getNoteById(it) }
             val cleanReminderAt = reminderAtMillis?.takeIf { it > 0L }
-            val cleanActive = cleanReminderAt != null && isReminderActive
             val cleanRepeat = if (cleanReminderAt != null) {
                 NoteRepeatInterval.normalize(repeatInterval)
             } else {
                 NoteRepeatInterval.NONE
+            }
+            val cleanActive = cleanReminderAt != null &&
+                isReminderActive &&
+                !(isCompleted && cleanRepeat == NoteRepeatInterval.NONE)
+            val cleanCompletedAt = if (isCompleted) {
+                completedAtMillis?.takeIf { it > 0L } ?: System.currentTimeMillis()
+            } else {
+                null
             }
             val entity = NoteEntity(
                 id = existing?.id ?: "note_${UUID.randomUUID().toString().take(8)}",
@@ -331,7 +340,9 @@ class CommandRepository(
                 updatedAt = System.currentTimeMillis(),
                 reminderAtMillis = cleanReminderAt,
                 isReminderActive = cleanActive,
-                repeatInterval = cleanRepeat
+                repeatInterval = cleanRepeat,
+                isCompleted = isCompleted,
+                completedAtMillis = cleanCompletedAt
             )
             dao.upsertNote(entity)
             preferences.markSelectiveSyncChangesPending(true)
@@ -377,6 +388,39 @@ class CommandRepository(
                 updatedAt = System.currentTimeMillis()
             )
             preferences.markSelectiveSyncChangesPending(true)
+        }
+    }
+
+    suspend fun setNoteCompleted(
+        note: NoteEntity,
+        isCompleted: Boolean,
+        completedAtMillis: Long?
+    ): NoteEntity? {
+        return withContext(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            val cleanCompletedAt = if (isCompleted) {
+                completedAtMillis?.takeIf { it > 0L } ?: now
+            } else {
+                null
+            }
+            dao.setNoteCompletion(
+                noteId = note.id,
+                isCompleted = isCompleted,
+                completedAtMillis = cleanCompletedAt,
+                updatedAt = now
+            )
+            val repeat = NoteRepeatInterval.normalize(note.repeatInterval)
+            if (isCompleted && note.isReminderActive && repeat == NoteRepeatInterval.NONE) {
+                dao.updateNoteReminder(
+                    noteId = note.id,
+                    reminderAtMillis = note.reminderAtMillis,
+                    isReminderActive = false,
+                    repeatInterval = repeat,
+                    updatedAt = now
+                )
+            }
+            preferences.markSelectiveSyncChangesPending(true)
+            dao.getNoteById(note.id)
         }
     }
 

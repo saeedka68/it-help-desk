@@ -42,6 +42,8 @@ data class NoteEditorFormState(
     val initialReminderAtMillis: Long? = null,
     val initialReminderActive: Boolean = false,
     val initialRepeatInterval: String = NoteRepeatInterval.NONE,
+    val initialCompleted: Boolean = false,
+    val initialCompletedAtMillis: Long? = null,
     val title: String = "",
     val content: String = "",
     val selectedTagPreset: String = "",
@@ -52,6 +54,8 @@ data class NoteEditorFormState(
     val reminderAtMillis: Long? = null,
     val isReminderActive: Boolean = false,
     val repeatInterval: String = NoteRepeatInterval.NONE,
+    val isCompleted: Boolean = false,
+    val completedAtMillis: Long? = null,
     val availableRecoveryDraft: NoteDraftDto? = null
 ) {
     val targetKey: String
@@ -73,7 +77,9 @@ data class NoteEditorFormState(
                 linkedCommandId != initialCmdId ||
                 reminderAtMillis != initialReminderAtMillis ||
                 isReminderActive != initialReminderActive ||
-                NoteRepeatInterval.normalize(repeatInterval) != NoteRepeatInterval.normalize(initialRepeatInterval)
+                NoteRepeatInterval.normalize(repeatInterval) != NoteRepeatInterval.normalize(initialRepeatInterval) ||
+                isCompleted != initialCompleted ||
+                completedAtMillis != initialCompletedAtMillis
         } else {
             title != initialTitle ||
                 content != initialContent ||
@@ -83,7 +89,9 @@ data class NoteEditorFormState(
                 isPinned != initialPinned ||
                 reminderAtMillis != initialReminderAtMillis ||
                 isReminderActive != initialReminderActive ||
-                NoteRepeatInterval.normalize(repeatInterval) != NoteRepeatInterval.normalize(initialRepeatInterval)
+                NoteRepeatInterval.normalize(repeatInterval) != NoteRepeatInterval.normalize(initialRepeatInterval) ||
+                isCompleted != initialCompleted ||
+                completedAtMillis != initialCompletedAtMillis
         }
 
     fun toDraftDto(now: Long = System.currentTimeMillis()): NoteDraftDto = NoteDraftDto(
@@ -99,7 +107,9 @@ data class NoteEditorFormState(
         updatedAt = now,
         reminderAtMillis = reminderAtMillis,
         isReminderActive = isReminderActive,
-        repeatInterval = NoteRepeatInterval.normalize(repeatInterval)
+        repeatInterval = NoteRepeatInterval.normalize(repeatInterval),
+        isCompleted = isCompleted,
+        completedAtMillis = completedAtMillis
     )
 
     fun withRestoredDraft(draft: NoteDraftDto): NoteEditorFormState = copy(
@@ -113,6 +123,8 @@ data class NoteEditorFormState(
         reminderAtMillis = draft.reminderAtMillis,
         isReminderActive = draft.isReminderActive,
         repeatInterval = NoteRepeatInterval.normalize(draft.repeatInterval),
+        isCompleted = draft.isCompleted,
+        completedAtMillis = if (draft.isCompleted) draft.completedAtMillis else null,
         availableRecoveryDraft = null
     )
 
@@ -139,6 +151,8 @@ data class NoteEditorFormState(
             val initReminderAt = editingNote?.reminderAtMillis
             val initReminderActive = editingNote?.isReminderActive ?: false
             val initRepeat = NoteRepeatInterval.normalize(editingNote?.repeatInterval)
+            val initCompleted = editingNote?.isCompleted ?: false
+            val initCompletedAt = if (initCompleted) editingNote?.completedAtMillis else null
 
             return NoteEditorFormState(
                 editingNoteId = editingNote?.id,
@@ -153,6 +167,8 @@ data class NoteEditorFormState(
                 initialReminderAtMillis = initReminderAt,
                 initialReminderActive = initReminderActive,
                 initialRepeatInterval = initRepeat,
+                initialCompleted = initCompleted,
+                initialCompletedAtMillis = initCompletedAt,
                 title = initTitle,
                 content = initContent,
                 selectedTagPreset = initTagPreset,
@@ -163,6 +179,8 @@ data class NoteEditorFormState(
                 reminderAtMillis = initReminderAt,
                 isReminderActive = initReminderActive,
                 repeatInterval = initRepeat,
+                isCompleted = initCompleted,
+                completedAtMillis = initCompletedAt,
                 availableRecoveryDraft = recoveryDraft?.takeIf { hasDraftContent(it, editingNote) }
             )
         }
@@ -175,7 +193,8 @@ data class NoteEditorFormState(
                     draft.selectedTagPreset.isNotBlank() ||
                     draft.isPinned ||
                     draft.reminderAtMillis != null ||
-                    draft.isReminderActive
+                    draft.isReminderActive ||
+                    draft.isCompleted
             }
             val resolvedTag = if (draft.selectedTagPreset == "__CUSTOM__") {
                 draft.customTagInput.trim()
@@ -190,7 +209,9 @@ data class NoteEditorFormState(
                 draft.isPinned != editingNote.isPinned ||
                 draft.reminderAtMillis != editingNote.reminderAtMillis ||
                 draft.isReminderActive != editingNote.isReminderActive ||
-                NoteRepeatInterval.normalize(draft.repeatInterval) != NoteRepeatInterval.normalize(editingNote.repeatInterval)
+                NoteRepeatInterval.normalize(draft.repeatInterval) != NoteRepeatInterval.normalize(editingNote.repeatInterval) ||
+                draft.isCompleted != editingNote.isCompleted ||
+                draft.completedAtMillis != editingNote.completedAtMillis
         }
     }
 }

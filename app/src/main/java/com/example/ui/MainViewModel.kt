@@ -541,6 +541,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         reminderAtMillis: Long? = null,
         isReminderActive: Boolean = false,
         repeatInterval: String = NoteRepeatInterval.NONE,
+        isCompleted: Boolean = false,
+        completedAtMillis: Long? = null,
         onDone: () -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -556,7 +558,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isPinned = isPinned,
                 reminderAtMillis = reminderAtMillis,
                 isReminderActive = isReminderActive,
-                repeatInterval = repeatInterval
+                repeatInterval = repeatInterval,
+                isCompleted = isCompleted,
+                completedAtMillis = completedAtMillis
             )
             repository.getNoteById(savedId)?.let { savedNote ->
                 NoteReminderScheduler.syncForNote(getApplication(), savedNote)
@@ -568,6 +572,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleNotePinned(note: NoteEntity) {
         viewModelScope.launch {
             repository.toggleNotePinned(note.id, note.isPinned)
+        }
+    }
+
+    fun toggleNoteCompleted(note: NoteEntity) {
+        viewModelScope.launch {
+            val newCompleted = !note.isCompleted
+            val updated = repository.setNoteCompleted(
+                note = note,
+                isCompleted = newCompleted,
+                completedAtMillis = if (newCompleted) System.currentTimeMillis() else null
+            )
+            if (updated != null) {
+                NoteReminderScheduler.syncForNote(getApplication(), updated)
+            }
         }
     }
 
@@ -1944,7 +1962,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     isPinned = form.isPinned,
                     reminderAtMillis = form.reminderAtMillis,
                     isReminderActive = form.isReminderActive,
-                    repeatInterval = form.repeatInterval
+                    repeatInterval = form.repeatInterval,
+                    isCompleted = form.isCompleted,
+                    completedAtMillis = form.completedAtMillis
                 )
                 repository.getNoteById(savedId)?.let { savedNote ->
                     NoteReminderScheduler.syncForNote(getApplication(), savedNote)

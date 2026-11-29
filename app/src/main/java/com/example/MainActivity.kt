@@ -1069,7 +1069,8 @@ fun ITCommandsApp(
                                             openEditNote(pastNote)
                                             showToastMessage("زمان این یادآور گذشته است؛ لطفاً تاریخ و ساعت جدید را انتخاب کنید.")
                                         }
-                                    }
+                                    },
+                                    onToggleCompleted = viewModel::toggleNoteCompleted
                                 )
                             }
 

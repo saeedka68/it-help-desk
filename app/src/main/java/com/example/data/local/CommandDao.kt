@@ -224,6 +224,14 @@ interface CommandDao {
     @Query("UPDATE notes SET isPinned = :isPinned, updatedAt = :updatedAt WHERE id = :noteId")
     suspend fun setNotePinned(noteId: String, isPinned: Boolean, updatedAt: Long)
 
+    @Query("UPDATE notes SET isCompleted = :isCompleted, completedAtMillis = :completedAtMillis, updatedAt = :updatedAt WHERE id = :noteId")
+    suspend fun setNoteCompletion(
+        noteId: String,
+        isCompleted: Boolean,
+        completedAtMillis: Long?,
+        updatedAt: Long
+    )
+
     @Query("SELECT * FROM notes WHERE reminderAtMillis IS NOT NULL AND isReminderActive = 1 ORDER BY reminderAtMillis ASC")
     suspend fun getActiveReminderNotesOnce(): List<NoteEntity>
 

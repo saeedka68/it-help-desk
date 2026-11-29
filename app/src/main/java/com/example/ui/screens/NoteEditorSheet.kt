@@ -8,6 +8,7 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.EditCalendar
+import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -47,6 +49,8 @@ import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -123,6 +127,7 @@ fun NoteEditorScreen(
     var validationError by rememberSaveable { mutableStateOf<String?>(null) }
     var showDiscardDialog by rememberSaveable { mutableStateOf(false) }
     var showReminderPickerDialog by rememberSaveable { mutableStateOf(false) }
+    var showCompletedDatePickerDialog by rememberSaveable { mutableStateOf(false) }
     var notificationPermissionDenied by rememberSaveable { mutableStateOf(false) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -203,6 +208,24 @@ fun NoteEditorScreen(
                     )
                 }
                 requestNotificationPermissionIfNeeded()
+            }
+        )
+    }
+
+    if (showCompletedDatePickerDialog) {
+        PersianDatePickerDialog(
+            titleFa = "انتخاب تاریخ انجام (شمسی)",
+            initialMillis = form.completedAtMillis ?: System.currentTimeMillis(),
+            onDismiss = { showCompletedDatePickerDialog = false },
+            onConfirmMillis = { selectedDayStartMillis ->
+                showCompletedDatePickerDialog = false
+                validationError = null
+                onUpdateForm {
+                    it.copy(
+                        isCompleted = true,
+                        completedAtMillis = selectedDayStartMillis
+                    )
+                }
             }
         )
     }
@@ -1049,6 +1072,156 @@ fun NoteEditorScreen(
                                                 Text("تنظیمات اعلان")
                                             }
                                         }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Task Completion ("انجام شده") + Editable Jalali Date
+                    val completedAccent = if (cloudTokens.isDark) Color(0xFF34D399) else Color(0xFF047857)
+                    val toggleCompletedFromEditor: (Boolean) -> Unit = { checked ->
+                        validationError = null
+                        onUpdateForm { state ->
+                            if (checked) {
+                                val deactivateOneShot = state.isReminderActive &&
+                                    NoteRepeatInterval.normalize(state.repeatInterval) == NoteRepeatInterval.NONE
+                                state.copy(
+                                    isCompleted = true,
+                                    completedAtMillis = state.completedAtMillis ?: System.currentTimeMillis(),
+                                    isReminderActive = if (deactivateOneShot) false else state.isReminderActive
+                                )
+                            } else {
+                                state.copy(
+                                    isCompleted = false,
+                                    completedAtMillis = null
+                                )
+                            }
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = if (form.isCompleted) {
+                            completedAccent.copy(alpha = if (cloudTokens.isDark) 0.16f else 0.09f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (form.isCompleted) {
+                                completedAccent.copy(alpha = 0.5f)
+                            } else {
+                                MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                            }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("note_completion_section")
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .minimumInteractiveComponentSize()
+                                    .clickable { toggleCompletedFromEditor(!form.isCompleted) },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Checkbox(
+                                        checked = form.isCompleted,
+                                        onCheckedChange = toggleCompletedFromEditor,
+                                        colors = CheckboxDefaults.colors(
+                                            checkedColor = completedAccent,
+                                            checkmarkColor = Color.White
+                                        ),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("note_editor_completed_checkbox")
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "انجام شده",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (form.isCompleted) completedAccent else MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = if (form.isCompleted) {
+                                                "این یادداشت به عنوان کار انجام‌شده علامت‌گذاری می‌شود"
+                                            } else {
+                                                "در صورت اتمام کار، تیک انجام شده را بزنید"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+
+                            AnimatedVisibility(visible = form.isCompleted) {
+                                val effectiveCompletedAt = form.completedAtMillis ?: System.currentTimeMillis()
+                                val numericJalali = PersianCalendarUtils.formatJalaliNumeric(effectiveCompletedAt)
+                                val readableJalali = PersianCalendarUtils.formatJalaliReadable(effectiveCompletedAt)
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = cloudTokens.cloudSurface,
+                                    border = BorderStroke(1.dp, completedAccent.copy(alpha = 0.4f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { showCompletedDatePickerDialog = true }
+                                        .testTag("note_completed_date_selector")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.EventAvailable,
+                                                contentDescription = null,
+                                                tint = completedAccent,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Column {
+                                                Text(
+                                                    text = "تاریخ انجام: $numericJalali",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                Text(
+                                                    text = readableJalali,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = "تغییر تاریخ",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = completedAccent
+                                        )
                                     }
                                 }
                             }

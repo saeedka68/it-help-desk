@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -43,6 +44,8 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.StickyNote2
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -68,7 +71,10 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -106,6 +112,7 @@ fun NotesScreen(
     onOpenLinkedCommand: (CommandItemEntity) -> Unit,
     onSaveSelectionToCommands: (selectedCommandText: String, linkedCategoryId: String?) -> Unit = { _, _ -> },
     onToggleNoteReminder: (NoteEntity, Boolean) -> Unit = { _, _ -> },
+    onToggleCompleted: (NoteEntity) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val cloudTokens = LocalCloudTokens.current
@@ -477,7 +484,8 @@ fun NotesScreen(
                         onDelete = { deleteConfirmTarget = note },
                         onOpenLinkedCategory = onOpenLinkedCategory,
                         onOpenLinkedCommand = onOpenLinkedCommand,
-                        onSaveSelectionToCommands = onSaveSelectionToCommands
+                        onSaveSelectionToCommands = onSaveSelectionToCommands,
+                        onToggleCompleted = { onToggleCompleted(note) }
                     )
                 }
             }
@@ -496,23 +504,27 @@ private fun NoteCard(
     onDelete: () -> Unit,
     onOpenLinkedCategory: (String) -> Unit,
     onOpenLinkedCommand: (CommandItemEntity) -> Unit,
-    onSaveSelectionToCommands: (selectedCommandText: String, linkedCategoryId: String?) -> Unit
+    onSaveSelectionToCommands: (selectedCommandText: String, linkedCategoryId: String?) -> Unit,
+    onToggleCompleted: () -> Unit
 ) {
     val cloudTokens = LocalCloudTokens.current
+    val completedAccent = if (cloudTokens.isDark) Color(0xFF34D399) else Color(0xFF047857)
     val tagAccent = if (note.tag.isNotBlank()) {
         noteTagColor(note.tag, cloudTokens.isDark)
     } else {
         cloudTokens.navNotesAccent
     }
-    val borderAccent = if (note.isPinned) {
-        cloudTokens.notePinText.copy(alpha = 0.45f)
-    } else {
-        tagAccent.copy(alpha = 0.25f)
+    val borderAccent = when {
+        note.isCompleted -> completedAccent.copy(alpha = 0.45f)
+        note.isPinned -> cloudTokens.notePinText.copy(alpha = 0.45f)
+        else -> tagAccent.copy(alpha = 0.25f)
     }
+    val contentAlpha = if (note.isCompleted) 0.62f else 1f
+    val completedTextDecoration = if (note.isCompleted) TextDecoration.LineThrough else null
 
     CloudSurfaceCard(
         cornerRadius = 24.dp,
-        elevation = if (note.isPinned) 10.dp else 7.dp,
+        elevation = if (note.isPinned && !note.isCompleted) 10.dp else 7.dp,
         accentBorderColor = borderAccent,
         modifier = Modifier
             .fillMaxWidth()
@@ -524,24 +536,50 @@ private fun NoteCard(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Top title + quick action icons
+            // Top completion checkbox + title + quick action icons
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = note.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    val checkboxCd = if (note.isCompleted) {
+                        "لغو وضعیت انجام‌شده"
+                    } else {
+                        "علامت‌گذاری به عنوان انجام‌شده"
+                    }
+                    Checkbox(
+                        checked = note.isCompleted,
+                        onCheckedChange = { onToggleCompleted() },
+                        colors = CheckboxDefaults.colors(
+                            checkedColor = completedAccent,
+                            checkmarkColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .semantics { contentDescription = checkboxCd }
+                            .testTag("note_complete_checkbox_${note.id}")
                     )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = formatNoteTimestamp(note.updatedAt),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = note.title,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                textDecoration = completedTextDecoration
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha),
+                            modifier = Modifier.testTag("note_title_text_${note.id}")
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = formatNoteTimestamp(note.updatedAt),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha)
+                        )
+                    }
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -584,9 +622,10 @@ private fun NoteCard(
                 }
             }
 
-            // Tag + Pin + Reminder + Linked References Badges
+            // Tag + Completed + Pin + Reminder + Linked References Badges
             val hasActiveReminderBadge = note.isReminderActive && note.reminderAtMillis != null
-            val hasBadges = note.isPinned ||
+            val hasBadges = note.isCompleted ||
+                note.isPinned ||
                 hasActiveReminderBadge ||
                 note.tag.isNotBlank() ||
                 !note.linkedCategoryId.isNullOrBlank() ||
@@ -600,6 +639,36 @@ private fun NoteCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (note.isCompleted) {
+                        val completedDateText = PersianCalendarUtils.formatJalaliNumeric(
+                            note.completedAtMillis ?: note.updatedAt
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = completedAccent.copy(alpha = if (cloudTokens.isDark) 0.22f else 0.13f),
+                            border = BorderStroke(0.8.dp, completedAccent.copy(alpha = 0.45f)),
+                            modifier = Modifier.testTag("note_completed_badge_${note.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = "انجام شده",
+                                    tint = completedAccent,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = "انجام شده • $completedDateText",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = completedAccent
+                                )
+                            }
+                        }
+                    }
                     if (hasActiveReminderBadge && note.reminderAtMillis != null) {
                         val repeat = NoteRepeatInterval.normalize(note.repeatInterval)
                         val reminderText = buildString {
@@ -826,8 +895,10 @@ private fun NoteCard(
                     SelectionContainer {
                         Text(
                             text = note.content,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                textDecoration = completedTextDecoration
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(12.dp)

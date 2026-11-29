@@ -471,7 +471,7 @@ class SelectiveGitHubSyncRepository(
                     ChecklistStepEntity(it.id, it.checklistId, it.title, it.isCompleted, it.sortOrder)
                 },
                 incomingNotes = bundle.notes.map {
-                    NoteEntity(it.id, it.title, it.content, it.tag, it.linkedCategoryId, it.linkedCategoryTitleSnapshot, it.linkedCommandId, it.linkedCommandTitleSnapshot, it.isPinned, it.updatedAt, it.reminderAtMillis, it.isReminderActive, NoteRepeatInterval.normalize(it.repeatInterval))
+                    NoteEntity(it.id, it.title, it.content, it.tag, it.linkedCategoryId, it.linkedCategoryTitleSnapshot, it.linkedCommandId, it.linkedCommandTitleSnapshot, it.isPinned, it.updatedAt, it.reminderAtMillis, it.isReminderActive, NoteRepeatInterval.normalize(it.repeatInterval), it.isCompleted, if (it.isCompleted) it.completedAtMillis else null)
                 },
                 incomingContracts = bundle.contracts.map {
                     ContractEntity(it.id, it.title, it.partyOrVendor, it.category, it.contractCode, it.startDateMillis, it.endDateMillis, it.reminderDaysBefore, it.autoNotify, it.notes, it.createdAt, it.updatedAt)
@@ -546,7 +546,7 @@ class SelectiveGitHubSyncRepository(
                 SelectiveSyncChecklistStepDto(it.id, it.checklistId, it.title, it.isCompleted, it.sortOrder)
             },
             notes = notes.map {
-                SelectiveSyncNoteDto(it.id, it.title, it.content, it.tag, it.linkedCategoryId, it.linkedCategoryTitleSnapshot, it.linkedCommandId, it.linkedCommandTitleSnapshot, it.isPinned, it.updatedAt, it.reminderAtMillis, it.isReminderActive, it.repeatInterval)
+                SelectiveSyncNoteDto(it.id, it.title, it.content, it.tag, it.linkedCategoryId, it.linkedCategoryTitleSnapshot, it.linkedCommandId, it.linkedCommandTitleSnapshot, it.isPinned, it.updatedAt, it.reminderAtMillis, it.isReminderActive, it.repeatInterval, it.isCompleted, it.completedAtMillis)
             },
             contracts = contracts.map {
                 SelectiveSyncContractDto(it.id, it.title, it.partyOrVendor, it.category, it.contractCode, it.startDateMillis, it.endDateMillis, it.reminderDaysBefore, it.autoNotify, it.notes, it.createdAt, it.updatedAt)

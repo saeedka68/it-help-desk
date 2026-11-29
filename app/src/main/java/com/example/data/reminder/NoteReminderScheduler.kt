@@ -85,14 +85,18 @@ object NoteReminderScheduler {
         nowMillis: Long = System.currentTimeMillis()
     ): Boolean {
         val triggerAt = note.reminderAtMillis
-        if (!note.isReminderActive || triggerAt == null || triggerAt <= 0L) {
+        val interval = NoteRepeatInterval.normalize(note.repeatInterval)
+        if ((note.isCompleted && interval == NoteRepeatInterval.NONE) ||
+            !note.isReminderActive ||
+            triggerAt == null ||
+            triggerAt <= 0L
+        ) {
             cancel(context, note.id)
             return false
         }
         val effectiveTrigger = if (triggerAt > nowMillis) {
             triggerAt
         } else {
-            val interval = NoteRepeatInterval.normalize(note.repeatInterval)
             if (interval != NoteRepeatInterval.NONE) {
                 PersianCalendarUtils.computeNextReminderOccurrence(
                     currentTriggerMillis = triggerAt,
