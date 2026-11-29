@@ -1,8 +1,9 @@
 [
   {
-    "version": "b13fc67",
+    "version": "aededa9",
     "title": "به‌روزرسانی خودکار از کامیت‌ها",
     "newFeatures": [
+      "add automated changelog and version tracking",
       "add completion status to notes",
       "upgrade vault entry structure to support multiple credentials",
       "add note reminder system",
@@ -11,10 +12,10 @@
       "implement multi-select and ID safety",
       "add vault multi-select and batch delete support",
       "add JSON import functionality",
-      "implement selective GitHub synchronization",
-      "add catalog access and update changelog"
+      "implement selective GitHub synchronization"
     ],
     "improvements": [
+      "chore: update changelog.json [skip ci]",
       "Create generate-changelog.yml",
       "Sync update.json v1.0.9 from IT Toolkit",
       "Sync update.json v1.0.8 from IT Toolkit",
@@ -23,8 +24,7 @@
       "Sync update.json v1.0.6 from IT Toolkit",
       "Sync update.json v1.0.5 from IT Toolkit",
       "Sync update.json v1.0.4 from IT Toolkit",
-      "Sync update.json v1.0.3 from IT Toolkit",
-      "Sync update.json v1.0.2 from IT Toolkit"
+      "Sync update.json v1.0.3 from IT Toolkit"
     ],
     "bugFixes": [
       "improve editor navigation and prevent duplicate saves"
