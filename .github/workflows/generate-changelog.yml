@@ -1,0 +1,68 @@
+name: Generate Changelog JSON
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+
+jobs:
+  build-changelog:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Generate app/src/main/assets/changelog.json
+        shell: bash
+        run: |
+          mkdir -p app/src/main/assets
+          python3 - <<'EOF'
+          import json, os, subprocess
+
+          raw = subprocess.check_output(
+              ["git", "log", "-n", "30", "--pretty=format:%h%x09%s"],
+              text=True
+          ).splitlines()
+
+          features, improvements, fixes = [], [], []
+          for line in raw:
+              if not line.strip():
+                  continue
+              parts = line.split("\t", 1)
+              msg = parts[1].strip() if len(parts) > 1 else ""
+              lower = msg.lower()
+              if lower.startswith("feat:") or lower.startswith("feat("):
+                  features.append(msg.split(":", 1)[1].strip() if ":" in msg else msg)
+              elif lower.startswith("fix:") or lower.startswith("fix("):
+                  fixes.append(msg.split(":", 1)[1].strip() if ":" in msg else msg)
+              else:
+                  improvements.append(msg)
+
+          data = [
+              {
+                  "version": os.environ.get("GITHUB_SHA", "latest")[:7],
+                  "title": "به‌روزرسانی خودکار از کامیت‌ها",
+                  "newFeatures": features[:10],
+                  "improvements": improvements[:10],
+                  "bugFixes": fixes[:10],
+              }
+          ]
+
+          with open("app/src/main/assets/changelog.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, ensure_ascii=False, indent=2)
+          EOF
+
+      - name: Commit updated changelog.json if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app/src/main/assets/changelog.json
+          if ! git diff --staged --quiet; then
+            git commit -m "chore: update changelog.json [skip ci]"
+            git push
+          fi
