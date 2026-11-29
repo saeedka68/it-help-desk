@@ -7,6 +7,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -15,6 +17,8 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.test.core.app.ApplicationProvider
+import java.io.ByteArrayInputStream
+import java.io.FileNotFoundException
 import com.example.data.local.AppChangelogEntryDto
 import com.example.data.local.AppPreferences
 import com.example.data.local.ChangelogRepository
@@ -80,6 +84,19 @@ class ChangelogTest {
 
         assertNull(ChangelogRepository.parseChangelogJson(""))
         assertNull(ChangelogRepository.parseChangelogJson("{not valid json"))
+
+        // Missing or malformed asset stream falls back gracefully to defaultFallbackEntries
+        val missingAssetEntries = ChangelogRepository.loadChangelogEntries(
+            openAsset = { throw FileNotFoundException("missing changelog.json") },
+            remoteFallbackNote = "یادداشت نسخه جدید"
+        )
+        assertTrue(missingAssetEntries.isNotEmpty())
+        assertTrue(missingAssetEntries.first().features.any { it.contains("یادداشت نسخه جدید") })
+
+        val malformedAssetEntries = ChangelogRepository.loadChangelogEntries(
+            openAsset = { ByteArrayInputStream("{bad json".toByteArray(Charsets.UTF_8)) }
+        )
+        assertEquals(ChangelogRepository.defaultFallbackEntries().size, malformedAssetEntries.size)
 
         val fallback = ChangelogRepository.defaultFallbackEntries("بهبود سرعت همگام‌سازی")
         assertTrue(fallback.isNotEmpty())
@@ -182,8 +199,12 @@ class ChangelogTest {
             .assertIsDisplayed()
             .performClick()
         composeRule.onNodeWithTag("changelog_history_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("changelog_current_version_text").assertIsDisplayed()
+        composeRule.onNodeWithText("نسخه فعلی: ${BuildConfig.VERSION_NAME} (کد ${BuildConfig.VERSION_CODE})")
+            .assertIsDisplayed()
         composeRule.onNodeWithText("نسخه فعلی").assertIsDisplayed()
-        composeRule.onNodeWithText("ویژگی‌های جدید").assertIsDisplayed()
+        composeRule.onNodeWithTag("changelog_version_card_${BuildConfig.VERSION_CODE}").assertIsDisplayed()
+        composeRule.onAllNodesWithText("ویژگی‌های جدید").onFirst().assertIsDisplayed()
 
         // Switch to Dark Mode + empty list to verify safe fallback without crashing
         composeRule.runOnIdle {
@@ -221,6 +242,10 @@ class ChangelogTest {
         composeRule.onNodeWithTag("whats_new_dialog").assertIsDisplayed()
         composeRule.onNodeWithText("تازه‌های نسخه ${BuildConfig.VERSION_NAME}").assertIsDisplayed()
         composeRule.onNodeWithText("ویژگی‌ها و تغییرات جدید همین نسخه").assertIsDisplayed()
+        composeRule.onNodeWithTag("whats_new_meta_text").assertIsDisplayed()
+        composeRule.onNodeWithText("ویژگی‌های جدید").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("بهبودها").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("رفع باگ و پایداری").performScrollTo().assertIsDisplayed()
         // Historical v0.9 headline must NOT appear in the update notice dialog
         composeRule.onNodeWithText("نسخه پایه جعبه ابزار دستورات، شبکه و امنیت").assertDoesNotExist()
 

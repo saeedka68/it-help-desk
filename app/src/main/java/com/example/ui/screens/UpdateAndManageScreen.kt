@@ -1564,7 +1564,7 @@ fun UpdateAndManageScreen(
                     }
 
                     CloudPillButton(
-                        text = "تغییرات نسخه‌ها (نسخه فعلی ${BuildConfig.VERSION_NAME})",
+                        text = "تغییرات نسخه‌ها (نسخه فعلی ${BuildConfig.VERSION_NAME} • کد ${BuildConfig.VERSION_CODE})",
                         icon = Icons.Rounded.History,
                         isCompact = true,
                         containerColor = MaterialTheme.colorScheme.primaryContainer,

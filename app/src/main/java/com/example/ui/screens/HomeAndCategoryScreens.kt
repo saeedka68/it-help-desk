@@ -194,7 +194,7 @@ fun HomeScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "نسخه برنامه: ${BuildConfig.VERSION_NAME} • کاتالوگ: ${uiState.settings.catalogVersion}",
+                        text = "نسخه برنامه: ${BuildConfig.VERSION_NAME} (کد ${BuildConfig.VERSION_CODE}) • کاتالوگ: ${uiState.settings.catalogVersion}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

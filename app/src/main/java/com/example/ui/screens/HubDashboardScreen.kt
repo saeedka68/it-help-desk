@@ -143,7 +143,7 @@ fun HubDashboardScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "نسخه برنامه: ${BuildConfig.VERSION_NAME} • کاتالوگ: $catalogVersion",
+                        text = "نسخه برنامه: ${BuildConfig.VERSION_NAME} (کد ${BuildConfig.VERSION_CODE}) • کاتالوگ: $catalogVersion",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

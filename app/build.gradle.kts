@@ -1,4 +1,8 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import groovy.json.JsonGenerator
+import groovy.json.JsonSlurper
+import java.time.LocalDate
+import java.time.ZoneId
 
 plugins {
   alias(libs.plugins.android.application)
@@ -6,6 +10,152 @@ plugins {
   alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.secrets)
   alias(libs.plugins.google.services)
+}
+
+val resolvedAppVersionCode = providers.gradleProperty("versionCode").orNull?.trim()?.toIntOrNull() ?: 2
+val resolvedAppVersionName = providers.gradleProperty("versionName").orNull?.trim()?.takeIf { it.isNotEmpty() } ?: "1.0"
+val changelogReleaseDateFaProp = providers.gradleProperty("releaseDateFa")
+val changelogHeadlineFaProp = providers.gradleProperty("changelogHeadlineFa")
+
+abstract class GenerateChangelogAssetTask : DefaultTask() {
+  @get:InputFile
+  @get:Optional
+  abstract val sourceChangelogFile: RegularFileProperty
+
+  @get:Input
+  abstract val targetVersionCode: Property<Int>
+
+  @get:Input
+  abstract val targetVersionName: Property<String>
+
+  @get:Input
+  @get:Optional
+  abstract val releaseDateFaOverride: Property<String>
+
+  @get:Input
+  @get:Optional
+  abstract val headlineFaOverride: Property<String>
+
+  @get:OutputDirectory
+  abstract val outputDir: DirectoryProperty
+
+  @TaskAction
+  fun generate() {
+    val outDir = outputDir.get().asFile
+    outDir.mkdirs()
+    val outFile = outDir.resolve("changelog.json")
+
+    val parsedVersions = mutableListOf<Map<String, Any>>()
+    val sourceFile = sourceChangelogFile.orNull?.asFile
+    if (sourceFile != null && sourceFile.exists()) {
+      val raw = sourceFile.readText(Charsets.UTF_8)
+      if (raw.isNotBlank()) {
+        val parsed = JsonSlurper().parseText(raw)
+        if (parsed is Map<*, *>) {
+          val versionsRaw = parsed["versions"]
+          if (versionsRaw is List<*>) {
+            for (item in versionsRaw) {
+              if (item is Map<*, *>) {
+                val code = (item["versionCode"] as? Number)?.toInt() ?: continue
+                val name = item["versionName"]?.toString()?.trim().orEmpty()
+                if (code <= 0 || name.isEmpty()) continue
+                parsedVersions.add(
+                  linkedMapOf(
+                    "versionCode" to code,
+                    "versionName" to name,
+                    "releaseDateFa" to (item["releaseDateFa"]?.toString()?.trim().orEmpty()),
+                    "headlineFa" to (item["headlineFa"]?.toString()?.trim().orEmpty()),
+                    "features" to toStringList(item["features"]),
+                    "improvements" to toStringList(item["improvements"]),
+                    "fixes" to toStringList(item["fixes"])
+                  )
+                )
+              }
+            }
+          }
+        }
+      }
+    }
+
+    val vCode = targetVersionCode.get()
+    val vName = targetVersionName.get().trim().ifEmpty { "1.0" }
+    val alreadyExists = parsedVersions.any {
+      (it["versionCode"] as? Int) == vCode ||
+        (it["versionName"] as? String)?.equals(vName, ignoreCase = true) == true
+    }
+
+    if (!alreadyExists && vCode > 0) {
+      val dateFa = releaseDateFaOverride.orNull?.trim()?.takeIf { it.isNotEmpty() }
+        ?: currentJalaliDateFa()
+      val headline = headlineFaOverride.orNull?.trim()?.takeIf { it.isNotEmpty() }
+        ?: "انتشار نسخه $vName (کد $vCode)"
+      parsedVersions.add(
+        0,
+        linkedMapOf(
+          "versionCode" to vCode,
+          "versionName" to vName,
+          "releaseDateFa" to dateFa,
+          "headlineFa" to headline,
+          "features" to listOf(
+            "به‌روزرسانی خودکار نسخه $vName با حفظ کامل داده‌ها، یادداشت‌ها و خزانه امن حساب‌ها"
+          ),
+          "improvements" to listOf(
+            "تولید خودکار فهرست تغییرات نسخه و همگام‌سازی با مشخصات ساخت برنامه"
+          ),
+          "fixes" to listOf(
+            "بهبود پایداری، سرعت بارگذاری و سازگاری رابط کاربری در حالت روشن و تیره"
+          )
+        )
+      )
+    }
+
+    val sortedVersions = parsedVersions
+      .distinctBy { (it["versionCode"] as Int) to (it["versionName"] as String) }
+      .sortedWith(
+        compareByDescending<Map<String, Any>> { it["versionCode"] as Int }
+          .thenByDescending { it["versionName"] as String }
+      )
+
+    val generator = JsonGenerator.Options()
+      .disableUnicodeEscaping()
+      .build()
+    val jsonText = generator.toJson(linkedMapOf("versions" to sortedVersions))
+    outFile.writeText(jsonText + "\n", Charsets.UTF_8)
+  }
+
+  private fun toStringList(value: Any?): List<String> {
+    if (value !is List<*>) return emptyList()
+    return value.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
+  }
+
+  private fun currentJalaliDateFa(): String {
+    val today = LocalDate.now(ZoneId.of("Asia/Tehran"))
+    val gy = today.year
+    val gm = today.monthValue
+    val gd = today.dayOfMonth
+    val gdm = intArrayOf(0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334)
+    val gy2 = if (gm > 2) gy + 1 else gy
+    var days = 355666 + (365 * gy) + Math.floorDiv(gy2 + 3, 4) -
+      Math.floorDiv(gy2 + 99, 100) + Math.floorDiv(gy2 + 399, 400) +
+      gd + gdm[(gm - 1).coerceIn(0, 11)]
+    var jy = -1595 + 33 * Math.floorDiv(days, 12053)
+    days = Math.floorMod(days, 12053)
+    jy += 4 * Math.floorDiv(days, 1461)
+    days = Math.floorMod(days, 1461)
+    if (days > 365) {
+      jy += Math.floorDiv(days - 1, 365)
+      days = Math.floorMod(days - 1, 365)
+    }
+    val jm = if (days < 186) 1 + Math.floorDiv(days, 31) else 7 + Math.floorDiv(days - 186, 30)
+    val jd = 1 + if (days < 186) Math.floorMod(days, 31) else Math.floorMod(days - 186, 30)
+    val raw = String.format("%04d/%02d/%02d", jy, jm, jd)
+    val persianDigits = charArrayOf('۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹')
+    return buildString(raw.length) {
+      for (ch in raw) {
+        if (ch in '0'..'9') append(persianDigits[ch - '0']) else append(ch)
+      }
+    }
+  }
 }
 
 android {
@@ -16,10 +166,8 @@ android {
     applicationId = "com.aistudio.itcommands.psmenu"
     minSdk = 24
     targetSdk = 36
-    val propVersionCode = providers.gradleProperty("versionCode").orNull?.trim()?.toIntOrNull()
-    val propVersionName = providers.gradleProperty("versionName").orNull?.trim()?.takeIf { it.isNotEmpty() }
-    versionCode = propVersionCode ?: 2
-    versionName = propVersionName ?: "1.0"
+    versionCode = resolvedAppVersionCode
+    versionName = resolvedAppVersionName
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -69,6 +217,29 @@ android {
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
+  }
+}
+
+val changelogSourceFile = layout.projectDirectory.file("changelog-releases.json")
+androidComponents {
+  onVariants { variant ->
+    val capName = variant.name.replaceFirstChar { it.uppercase() }
+    val generateChangelogTask = tasks.register<GenerateChangelogAssetTask>(
+      "generate${capName}ChangelogAsset"
+    ) {
+      if (changelogSourceFile.asFile.exists()) {
+        sourceChangelogFile.set(changelogSourceFile)
+      }
+      targetVersionCode.set(resolvedAppVersionCode)
+      targetVersionName.set(resolvedAppVersionName)
+      releaseDateFaOverride.set(changelogReleaseDateFaProp)
+      headlineFaOverride.set(changelogHeadlineFaProp)
+      outputDir.set(layout.buildDirectory.dir("generated/assets/changelog/${variant.name}"))
+    }
+    variant.sources.assets?.addGeneratedSourceDirectory(
+      generateChangelogTask,
+      GenerateChangelogAssetTask::outputDir
+    )
   }
 }
 

@@ -4,6 +4,7 @@ import android.content.Context
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import java.io.InputStream
 
 @JsonClass(generateAdapter = true)
 data class AppChangelogEntryDto(
@@ -38,8 +39,18 @@ object ChangelogRepository {
         context: Context,
         remoteFallbackNote: String = ""
     ): List<AppChangelogEntryDto> {
+        return loadChangelogEntries(
+            openAsset = { context.assets.open(ASSET_CHANGELOG_FILE) },
+            remoteFallbackNote = remoteFallbackNote
+        )
+    }
+
+    fun loadChangelogEntries(
+        openAsset: () -> InputStream,
+        remoteFallbackNote: String = ""
+    ): List<AppChangelogEntryDto> {
         val parsed = runCatching {
-            context.assets.open(ASSET_CHANGELOG_FILE).bufferedReader(Charsets.UTF_8).use { reader ->
+            openAsset().bufferedReader(Charsets.UTF_8).use { reader ->
                 parseChangelogJson(reader.readText())
             }
         }.getOrNull()
@@ -64,7 +75,21 @@ object ChangelogRepository {
             val adapter = moshi.adapter(AppChangelogBundleDto::class.java)
             val bundle = adapter.fromJson(rawJson)
             bundle?.versions
-                ?.filter { it.versionCode > 0 && it.versionName.isNotBlank() }
+                ?.mapNotNull { item ->
+                    val cleanName = item.versionName.trim()
+                    if (item.versionCode <= 0 || cleanName.isBlank()) {
+                        null
+                    } else {
+                        item.copy(
+                            versionName = cleanName,
+                            releaseDateFa = item.releaseDateFa.trim(),
+                            headlineFa = item.headlineFa.trim(),
+                            features = item.features.map { it.trim() }.filter { it.isNotBlank() },
+                            improvements = item.improvements.map { it.trim() }.filter { it.isNotBlank() },
+                            fixes = item.fixes.map { it.trim() }.filter { it.isNotBlank() }
+                        )
+                    }
+                }
                 ?.takeIf { it.isNotEmpty() }
                 ?.sortedByDescending { it.versionCode }
         }.getOrNull()
@@ -104,24 +129,23 @@ object ChangelogRepository {
             AppChangelogEntryDto(
                 versionCode = 2,
                 versionName = "1.0",
-                releaseDateFa = "۱۴۰۴/۰۹/۰۱",
-                headlineFa = "اسکنر پورت TCP، چک‌لیست‌های عملیاتی، مخاطبین، بکاپ کامل و زوم پیشرفته توپولوژی",
+                releaseDateFa = "۱۴۰۵/۰۹/۰۸",
+                headlineFa = "یادآور و انجام‌شده یادداشت‌ها، خزانه چند IP و چند حساب، تشخیص تکراری و خودکارسازی تغییرات نسخه‌ها",
                 features = buildList {
                     if (cleanRemote.isNotBlank()) add(cleanRemote)
-                    add("بزرگ‌نمایی واقعی تا ۱۵ برابر و رندر باکیفیت نواحی تصویر و PDF در نمایشگر تمام‌صفحه «توپولوژی شبکه» همراه با دکمه‌های کنترل زوم")
-                    add("افزودن ابزار «اسکن سریع پورت TCP» در بخش ابزارهای IP با قابلیت لغو آنی، پورت‌های سفارشی و کپی تک‌ضرب نتایج")
-                    add("افزودن بخش «چک‌لیست‌ها و رانبوک‌های عملیاتی» با پیشرفت زنده، ذخیره خودکار در دیتابیس و دکمه «بازنشانی مراحل»")
-                    add("افزودن «دفترچه مخاطبین و ارجاع اضطراری» همراه با جستجو، فیلتر برچسب و تماس یا کپی تک‌ضرب")
-                    add("افزودن «پشتیبان‌گیری و بازیابی کامل محلی (ZIP)» برای تمام جداول برنامه و فایل‌های توپولوژی")
-                    add("افزودن بخش «قراردادها و تمدیدها» با تقویم شمسی کامل و بخش «تغییرات نسخه‌ها» با نمایش خلاصه تازه‌های نسخه جدید")
+                    add("افزودن یادآور زمان‌بندی‌شده با تقویم شمسی و نوتیفیکیشن محلی در دفترچه یادداشت")
+                    add("افزودن وضعیت «انجام شده» با تاریخ شمسی قابل ویرایش و خط‌خوردن خودکار متن در کارت‌های یادداشت")
+                    add("پشتیبانی از چند IP و چند ردیف هم‌زمان یوزر و پسورد در خزانه حساب‌ها همراه با ورود مستقیم متن JSON و تشخیص موارد تکراری")
+                    add("بخش «توپولوژی شبکه» با زوم واقعی تا ۱۵ برابر، ابزار «اسکن سریع پورت TCP»، چک‌لیست‌های عملیاتی، دفترچه مخاطبین، قراردادها و بکاپ کامل ZIP")
+                    add("خودکارسازی بخش «تغییرات نسخه‌ها» با خواندن نسخه فعلی از BuildConfig و فایل تولیدشده changelog.json")
                 },
                 improvements = listOf(
-                    "دسترسی مستقیم به «کاتالوگ جامع» و لینک ارتباطی تلگرام توسعه‌دهنده در بخش «درباره نرم افزار»",
-                    "ذخیره خودکار پیش‌نویس (Auto-Draft)، دکمه تیک سبز ثبت سریع و کنتراست بهینه در Light و Dark Mode"
+                    "اعمال لوگوی اختصاصی Soft-3D جدید در آیکون برنامه، صفحه ورود و هدر بخش‌ها",
+                    "ذخیره خودکار پیش‌نویس (Auto-Draft)، دکمه دسترسی سریع «کاتالوگ جامع» و بهینه‌سازی کنتراست در Light و Dark Mode"
                 ),
                 fixes = listOf(
-                    "حذف افت کیفیت و تاری در بزرگ‌نمایی نقشه‌های توپولوژی و محدودسازی دقیق جابه‌جایی تا لبه‌های تصویر",
-                    "مدیریت ایمن حافظه برای فایل‌های تصویری و PDF حجیم و جلوگیری از کرش در لینک‌های خارجی و فایل‌های بکاپ"
+                    "حذف افت کیفیت و تاری در بزرگ‌نمایی نقشه‌های توپولوژی و مدیریت ایمن حافظه برای فایل‌های تصویری و PDF حجیم",
+                    "بارگذاری ایمن فهرست تغییرات با بازگشت خودکار به لیست پیش‌فرض در صورت نبود یا خرابی فایل JSON"
                 )
             ),
             AppChangelogEntryDto(

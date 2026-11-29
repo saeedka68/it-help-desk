@@ -126,7 +126,8 @@ fun ChangelogHistoryDialog(
                                 Text(
                                     text = "نسخه فعلی: $currentVersionName (کد $currentVersionCode)",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.testTag("changelog_current_version_text")
                                 )
                             }
                         }
@@ -186,7 +187,9 @@ fun ChangelogHistoryDialog(
                                 items = sortedEntries,
                                 key = { "${it.versionCode}_${it.versionName}" }
                             ) { entry ->
-                                val isCurrent = entry.versionCode == currentVersionCode
+                                val isCurrent = entry.versionCode == currentVersionCode ||
+                                    (currentVersionName.isNotBlank() &&
+                                        entry.versionName.equals(currentVersionName, ignoreCase = true))
                                 ChangelogVersionCard(
                                     entry = entry,
                                     isCurrent = isCurrent,
@@ -271,13 +274,18 @@ fun WhatsNewAfterUpdateDialog(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
                     )
                 }
-                if (entry.releaseDateFa.isNotBlank()) {
-                    Text(
-                        text = "تاریخ انتشار: ${entry.releaseDateFa}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                val metaText = buildString {
+                    if (entry.releaseDateFa.isNotBlank()) {
+                        append("تاریخ انتشار: ${entry.releaseDateFa} • ")
+                    }
+                    append("کد نسخه: ${entry.versionCode}")
                 }
+                Text(
+                    text = metaText,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("whats_new_meta_text")
+                )
             }
         },
         text = {
@@ -376,6 +384,22 @@ private fun ChangelogVersionCard(
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.55f else 0.85f),
+                        border = BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                        )
+                    ) {
+                        Text(
+                            text = "کد ${entry.versionCode}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
                     if (isCurrent) {
