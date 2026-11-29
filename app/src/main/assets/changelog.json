@@ -1,44 +1,33 @@
-{
-  "versions": [
-    {
-      "versionCode": 2,
-      "versionName": "1.0",
-      "releaseDateFa": "۱۴۰۴/۰۹/۰۱",
-      "headlineFa": "اسکنر پورت TCP، چک‌لیست‌های عملیاتی، مخاطبین، بکاپ کامل و زوم پیشرفته توپولوژی",
-      "features": [
-        "بخش «توپولوژی شبکه» با نگهداری آفلاین تصاویر و اسناد PDF، بزرگ‌نمایی واقعی تا ۱۵ برابر، دابل‌تپ پله‌ای و کنترل‌های زوم",
-        "افزودن ابزار «اسکن سریع پورت TCP» در ابزارهای IP با پورت‌های پیش‌فرض و سفارشی، لغو آنی و کپی تک‌ضرب نتایج",
-        "افزودن بخش «چک‌لیست‌ها و رانبوک‌های عملیاتی» با پیشرفت زنده، ذخیره در دیتابیس و بازنشانی مراحل",
-        "افزودن «دفترچه مخاطبین و ارجاع اضطراری» با جستجو، فیلتر برچسب و تماس یا کپی سریع",
-        "افزودن «پشتیبان‌گیری و بازیابی کامل محلی (ZIP)» شامل تمامی جداول دیتابیس و فایل‌های توپولوژی",
-        "افزودن بخش «قراردادها و تمدیدها» با تقویم شمسی و بخش «تغییرات نسخه‌ها» با نمایش خلاصه تازه‌های نسخه جدید"
-      ],
-      "improvements": [
-        "افزودن دکمه دسترسی سریع «کاتالوگ جامع» و ارتباط تلگرام توسعه‌دهنده در بخش «درباره نرم افزار»",
-        "پیاده‌سازی ذخیره خودکار پیش‌نویس (Auto-Draft)، تیک سبز ثبت سریع و بهبود کنتراست در Light و Dark Mode"
-      ],
-      "fixes": [
-        "رفع افت وضوح هنگام زوم روی نقشه‌های توپولوژی با رندر باکیفیت نواحی تصویر و محدودسازی دقیق جابه‌جایی تا لبه‌ها",
-        "پیشگیری از خطای OutOfMemoryError هنگام رندر PDF و تصاویر حجیم و بررسی ایمن ساختار فایل‌های بکاپ"
-      ]
-    },
-    {
-      "versionCode": 1,
-      "versionName": "0.9",
-      "releaseDateFa": "۱۴۰۴/۰۸/۰۱",
-      "headlineFa": "نسخه پایه جعبه ابزار دستورات، شبکه و امنیت",
-      "features": [
-        "کاتالوگ دستورات دسته‌بندی‌شده شبکه، ویندوز و سرور با پارامتردار کردن سریع و پیوست فایل و تصویر",
-        "دفترچه یادداشت فنی با قابلیت پین، برچسب و اتصال مستقیم به دستورات و دسته‌بندی‌ها",
-        "ابزارهای IP Tools شامل IP عمومی، Ping، DNS، Traceroute، WHOIS، بررسی بلک‌لیست و ماشین‌حساب Subnet",
-        "بخش SSH و Remote Desktop همراه با تایید کلید میزبان (Known Hosts) و خزانه امن حساب‌ها با قفل بیومتریک"
-      ],
-      "improvements": [
-        "پشتیبانی از همگام‌سازی دوطرفه با GitHub و خروجی/ورودی JSON همراه با بکاپ لحظه‌ای پیش از تغییر"
-      ],
-      "fixes": [
-        "بهبود پایداری ناوبری و ذخیره امن رمزها با Android Keystore"
-      ]
-    }
-  ]
-}
+[
+  {
+    "version": "b13fc67",
+    "title": "به‌روزرسانی خودکار از کامیت‌ها",
+    "newFeatures": [
+      "add completion status to notes",
+      "upgrade vault entry structure to support multiple credentials",
+      "add note reminder system",
+      "add support for importing JSON from text",
+      "allow screenshots and add empty password support",
+      "implement multi-select and ID safety",
+      "add vault multi-select and batch delete support",
+      "add JSON import functionality",
+      "implement selective GitHub synchronization",
+      "add catalog access and update changelog"
+    ],
+    "improvements": [
+      "Create generate-changelog.yml",
+      "Sync update.json v1.0.9 from IT Toolkit",
+      "Sync update.json v1.0.8 from IT Toolkit",
+      "refactor(ui): update app logo presentation and styling",
+      "Sync update.json v1.0.7 from IT Toolkit",
+      "Sync update.json v1.0.6 from IT Toolkit",
+      "Sync update.json v1.0.5 from IT Toolkit",
+      "Sync update.json v1.0.4 from IT Toolkit",
+      "Sync update.json v1.0.3 from IT Toolkit",
+      "Sync update.json v1.0.2 from IT Toolkit"
+    ],
+    "bugFixes": [
+      "improve editor navigation and prevent duplicate saves"
+    ]
+  }
+]
