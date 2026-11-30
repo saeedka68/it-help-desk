@@ -221,25 +221,28 @@ android {
 }
 
 val changelogSourceFile = layout.projectDirectory.file("changelog-releases.json")
+val staticAssetsChangelogExists = layout.projectDirectory.file("src/main/assets/changelog.json").asFile.exists()
 androidComponents {
   onVariants { variant ->
-    val capName = variant.name.replaceFirstChar { it.uppercase() }
-    val generateChangelogTask = tasks.register<GenerateChangelogAssetTask>(
-      "generate${capName}ChangelogAsset"
-    ) {
-      if (changelogSourceFile.asFile.exists()) {
-        sourceChangelogFile.set(changelogSourceFile)
+    if (!staticAssetsChangelogExists) {
+      val capName = variant.name.replaceFirstChar { it.uppercase() }
+      val generateChangelogTask = tasks.register<GenerateChangelogAssetTask>(
+        "generate${capName}ChangelogAsset"
+      ) {
+        if (changelogSourceFile.asFile.exists()) {
+          sourceChangelogFile.set(changelogSourceFile)
+        }
+        targetVersionCode.set(resolvedAppVersionCode)
+        targetVersionName.set(resolvedAppVersionName)
+        releaseDateFaOverride.set(changelogReleaseDateFaProp)
+        headlineFaOverride.set(changelogHeadlineFaProp)
+        outputDir.set(layout.buildDirectory.dir("generated/assets/changelog/${variant.name}"))
       }
-      targetVersionCode.set(resolvedAppVersionCode)
-      targetVersionName.set(resolvedAppVersionName)
-      releaseDateFaOverride.set(changelogReleaseDateFaProp)
-      headlineFaOverride.set(changelogHeadlineFaProp)
-      outputDir.set(layout.buildDirectory.dir("generated/assets/changelog/${variant.name}"))
+      variant.sources.assets?.addGeneratedSourceDirectory(
+        generateChangelogTask,
+        GenerateChangelogAssetTask::outputDir
+      )
     }
-    variant.sources.assets?.addGeneratedSourceDirectory(
-      generateChangelogTask,
-      GenerateChangelogAssetTask::outputDir
-    )
   }
 }
 

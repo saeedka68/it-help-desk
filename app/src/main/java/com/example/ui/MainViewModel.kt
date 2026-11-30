@@ -1704,7 +1704,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             res.onSuccess { summary ->
                 val sizeKb = (summary.archiveBytesCount / 1024L).coerceAtLeast(1L)
                 _fullBackupUiState.value = FullBackupUiState.Success(
-                    "بکاپ کامل رمزنگاری‌شده با موفقیت ذخیره شد (${summary.totalRecords} رکورد، ${summary.topologyFileCount} فایل نقشه، حدود $sizeKb کیلوبایت)."
+                    "بکاپ کامل رمزنگاری‌شده با موفقیت ذخیره شد (${summary.totalRecords} رکورد، ${summary.topologyFileCount} فایل نقشه، ${summary.checklistAttachmentFileCount} ضمیمه چک‌لیست، حدود $sizeKb کیلوبایت)."
                 )
             }.onFailure { err ->
                 _fullBackupUiState.value = FullBackupUiState.Error(
@@ -1726,7 +1726,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             res.onSuccess { summary ->
                 val sizeKb = (summary.archiveBytesCount / 1024L).coerceAtLeast(1L)
                 _fullBackupUiState.value = FullBackupUiState.Success(
-                    "بکاپ کامل با موفقیت ذخیره شد (${summary.totalRecords} رکورد، ${summary.topologyFileCount} فایل نقشه، حدود $sizeKb کیلوبایت)."
+                    "بکاپ کامل با موفقیت ذخیره شد (${summary.totalRecords} رکورد، ${summary.topologyFileCount} فایل نقشه، ${summary.checklistAttachmentFileCount} ضمیمه چک‌لیست، حدود $sizeKb کیلوبایت)."
                 )
             }.onFailure { err ->
                 _fullBackupUiState.value = FullBackupUiState.Error(
@@ -1818,11 +1818,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 passphrase = passphrase
             )
             res.onSuccess { summary ->
-                val missingSuffix = if (summary.missingTopologyFilesCount > 0) {
+                val missingTopo = if (summary.missingTopologyFilesCount > 0) {
                     " (${summary.missingTopologyFilesCount} فایل نقشه در آرشیو یافت نشد)"
                 } else ""
+                val missingChkAtt = if (summary.missingChecklistAttachmentFilesCount > 0) {
+                    " (${summary.missingChecklistAttachmentFilesCount} ضمیمه چک‌لیست یافت نشد)"
+                } else ""
                 _fullBackupUiState.value = FullBackupUiState.Success(
-                    "بازیابی کامل با موفقیت انجام شد: ${summary.totalRecords} رکورد و ${summary.restoredTopologyFiles} فایل توپولوژی بازگردانی شدند.$missingSuffix"
+                    "بازیابی کامل با موفقیت انجام شد: ${summary.totalRecords} رکورد، ${summary.restoredTopologyFiles} فایل توپولوژی و ${summary.restoredChecklistAttachmentFiles} ضمیمه چک‌لیست بازگردانی شدند.$missingTopo$missingChkAtt"
                 )
             }.onFailure { err ->
                 _fullBackupUiState.value = FullBackupUiState.Error(

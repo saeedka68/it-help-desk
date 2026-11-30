@@ -1,9 +1,11 @@
 package com.example.data.local
 
 import android.content.Context
+import com.example.BuildConfig
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import org.json.JSONArray
 import java.io.InputStream
 
 @JsonClass(generateAdapter = true)
@@ -70,10 +72,52 @@ object ChangelogRepository {
     }
 
     fun parseChangelogJson(rawJson: String): List<AppChangelogEntryDto>? {
-        if (rawJson.isBlank()) return null
+        val trimmed = rawJson.trim()
+        if (trimmed.isBlank()) return null
+        if (trimmed.startsWith("[")) {
+            return runCatching {
+                val arr = JSONArray(trimmed)
+                val list = mutableListOf<AppChangelogEntryDto>()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val rawVer = obj.optString("version").trim()
+                    val code = obj.optInt("versionCode", 0).takeIf { it > 0 }
+                        ?: if (i == 0) BuildConfig.VERSION_CODE else (BuildConfig.VERSION_CODE - i).coerceAtLeast(1)
+                    val verName = obj.optString("versionName").trim().ifBlank {
+                        if (i == 0 && rawVer.isNotBlank() && !rawVer.contains('.')) {
+                            BuildConfig.VERSION_NAME
+                        } else {
+                            rawVer
+                        }
+                    }
+                    if (verName.isBlank()) continue
+                    val dateFa = obj.optString("releaseDateFa").trim().ifBlank {
+                        if (rawVer.isNotBlank() && verName != rawVer) "ساخت: $rawVer" else ""
+                    }
+                    val headline = obj.optString("headlineFa").trim().ifBlank {
+                        obj.optString("title").trim()
+                    }
+                    val features = jsonArrayToStrings(obj.optJSONArray("newFeatures") ?: obj.optJSONArray("features"))
+                    val improvements = jsonArrayToStrings(obj.optJSONArray("improvements"))
+                    val fixes = jsonArrayToStrings(obj.optJSONArray("bugFixes") ?: obj.optJSONArray("fixes"))
+                    list.add(
+                        AppChangelogEntryDto(
+                            versionCode = code,
+                            versionName = verName,
+                            releaseDateFa = dateFa,
+                            headlineFa = headline,
+                            features = features,
+                            improvements = improvements,
+                            fixes = fixes
+                        )
+                    )
+                }
+                list.takeIf { it.isNotEmpty() }?.sortedByDescending { it.versionCode }
+            }.getOrNull()
+        }
         return runCatching {
             val adapter = moshi.adapter(AppChangelogBundleDto::class.java)
-            val bundle = adapter.fromJson(rawJson)
+            val bundle = adapter.fromJson(trimmed)
             bundle?.versions
                 ?.mapNotNull { item ->
                     val cleanName = item.versionName.trim()
@@ -93,6 +137,16 @@ object ChangelogRepository {
                 ?.takeIf { it.isNotEmpty() }
                 ?.sortedByDescending { it.versionCode }
         }.getOrNull()
+    }
+
+    private fun jsonArrayToStrings(arr: JSONArray?): List<String> {
+        if (arr == null) return emptyList()
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val item = arr.optString(i).trim()
+                if (item.isNotBlank()) add(item)
+            }
+        }
     }
 
     fun resolveEntryForVersion(

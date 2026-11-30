@@ -83,6 +83,8 @@ import com.example.data.OnlineUpdateResult
 import com.example.data.local.AppChangelogEntryDto
 import com.example.data.local.AttachmentEntity
 import com.example.data.local.AttachmentStorage
+import com.example.data.local.ChecklistAttachmentItem
+import com.example.data.local.ChecklistAttachmentStorage
 import com.example.data.local.CommandItemEntity
 import com.example.data.local.NoteEntity
 import com.example.data.local.PersianCalendarUtils
@@ -120,6 +122,7 @@ import com.example.ui.components.TopologyViewerDialog
 import com.example.ui.components.WhatsNewAfterUpdateDialog
 import com.example.ui.screens.CategoryDetailScreen
 import com.example.ui.screens.CategoryEditorSheet
+import com.example.ui.screens.ChecklistAttachmentPreviewDialog
 import com.example.ui.screens.ChecklistEditorDialog
 import com.example.ui.screens.ChecklistsScreen
 import com.example.ui.screens.CommandEditorScreen
@@ -302,6 +305,7 @@ fun ITCommandsApp(
     var attachChoiceTarget by remember { mutableStateOf<CommandItemEntity?>(null) }
     var pendingAttachCommandId by rememberSaveable { mutableStateOf(AttachmentEntity.GENERAL_LIBRARY_ID) }
     var viewingAttachment by remember { mutableStateOf<AttachmentEntity?>(null) }
+    var viewingChecklistAttachment by remember { mutableStateOf<ChecklistAttachmentItem?>(null) }
     var viewingTopologyId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingReminderOpenNoteId by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -504,6 +508,17 @@ fun ITCommandsApp(
         }
     }
 
+    val checklistAttachmentPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        viewModel.awaitingExternalPicker = false
+        if (uris.isNotEmpty()) {
+            checklistViewModel.importAttachmentsFromUris(uris) { err ->
+                showToastMessage(err)
+            }
+        }
+    }
+
     fun handleViewAttachment(attachment: AttachmentEntity) {
         if (attachment.isImage || AttachmentStorage.isTextPreviewable(attachment.fileName, attachment.mimeType)) {
             viewingAttachment = attachment
@@ -517,6 +532,19 @@ fun ITCommandsApp(
     fun handleDeleteAttachment(attachment: AttachmentEntity) {
         viewModel.deleteAttachment(attachment.id)
         showToastMessage("فایل پیوست «${attachment.fileName}» حذف شد")
+    }
+
+    fun handleOpenChecklistAttachment(item: ChecklistAttachmentItem) {
+        if (item.isImage || item.isPdf || item.isTextPreviewable) {
+            viewingChecklistAttachment = item
+        } else {
+            ChecklistAttachmentStorage.openExternalFile(context, item).onFailure { err ->
+                showToastMessage(
+                    err.localizedMessage
+                        ?: "برنامه‌ای برای باز کردن این فایل یافت نشد. می‌توانید از گزینه اشتراک‌گذاری استفاده کنید."
+                )
+            }
+        }
     }
 
     val cloudTokens = LocalCloudTokens.current
@@ -1207,7 +1235,8 @@ fun ITCommandsApp(
                                         checklistViewModel.deleteChecklist(item.checklist.id) {
                                             showToastMessage("چک‌لیست «${item.checklist.title}» حذف شد")
                                         }
-                                    }
+                                    },
+                                    onOpenAttachment = ::handleOpenChecklistAttachment
                                 )
                             }
 
@@ -1669,8 +1698,17 @@ fun ITCommandsApp(
         ChecklistEditorDialog(
             form = form,
             isSaving = checklistUiState.isSaving,
+            isPickingAttachment = checklistUiState.isPickingAttachment,
             onUpdateForm = checklistViewModel::updateEditorForm,
-            onDismiss = checklistViewModel::closeEditor,
+            onPickAttachments = {
+                viewModel.awaitingExternalPicker = true
+                checklistAttachmentPickerLauncher.launch(
+                    arrayOf("image/*", "application/pdf", "*/*")
+                )
+            },
+            onRemoveAttachment = checklistViewModel::removeEditorAttachment,
+            onOpenAttachment = ::handleOpenChecklistAttachment,
+            onDismiss = checklistViewModel::discardAndCloseEditor,
             onSave = {
                 checklistViewModel.saveActiveChecklist { res ->
                     res.onSuccess { isNew ->
@@ -1679,6 +1717,30 @@ fun ITCommandsApp(
                         showToastMessage(err.localizedMessage ?: "خطا در ذخیره چک‌لیست")
                     }
                 }
+            }
+        )
+    }
+
+    viewingChecklistAttachment?.let { previewItem ->
+        ChecklistAttachmentPreviewDialog(
+            attachment = previewItem,
+            onDismiss = { viewingChecklistAttachment = null },
+            onOpenExternal = { item ->
+                ChecklistAttachmentStorage.openExternalFile(context, item).onFailure { err ->
+                    showToastMessage(
+                        err.localizedMessage ?: "برنامه‌ای برای باز کردن این فایل روی دستگاه نصب نیست."
+                    )
+                }
+            },
+            onShare = { item ->
+                ChecklistAttachmentStorage.shareAttachmentFile(context, item).onFailure { err ->
+                    showToastMessage(
+                        err.localizedMessage ?: "خطا در اشتراک‌گذاری فایل ضمیمه."
+                    )
+                }
+            },
+            onCopyText = { text ->
+                copyToClipboard(text, "متن فایل کپی شد")
             }
         )
     }

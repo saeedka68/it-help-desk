@@ -633,7 +633,12 @@ interface CommandDao {
             val useLocal = localChk != null && preserveNewerLocalEdits && localChk.updatedAt > incChk.updatedAt
             if (!useLocal) {
                 val incSteps = stepsByChecklist[incChk.id].orEmpty()
-                saveChecklistWithSteps(incChk, incSteps)
+                val preservedAttachments = if (incChk.attachmentsJson.isBlank() || incChk.attachmentsJson.trim() == "[]") {
+                    localChk?.attachmentsJson ?: "[]"
+                } else {
+                    incChk.attachmentsJson
+                }
+                saveChecklistWithSteps(incChk.copy(attachmentsJson = preservedAttachments), incSteps)
             }
         }
 

@@ -1,6 +1,10 @@
 package com.example.data
 
+import android.content.Context
 import com.example.data.local.AppPreferences
+import com.example.data.local.ChecklistAttachmentCodec
+import com.example.data.local.ChecklistAttachmentItem
+import com.example.data.local.ChecklistAttachmentStorage
 import com.example.data.local.ChecklistEntity
 import com.example.data.local.ChecklistStepEntity
 import com.example.data.local.CommandDao
@@ -9,7 +13,8 @@ import java.util.UUID
 
 data class ChecklistWithSteps(
     val checklist: ChecklistEntity,
-    val steps: List<ChecklistStepEntity>
+    val steps: List<ChecklistStepEntity>,
+    val attachments: List<ChecklistAttachmentItem> = ChecklistAttachmentCodec.decode(checklist.attachmentsJson)
 ) {
     val totalCount: Int get() = steps.size
     val completedCount: Int get() = steps.count { it.isCompleted }
@@ -21,7 +26,8 @@ data class ChecklistWithSteps(
 
 class ChecklistRepository(
     private val dao: CommandDao,
-    private val preferences: AppPreferences? = null
+    private val preferences: AppPreferences? = null,
+    private val context: Context? = null
 ) {
     val allChecklistsFlow: Flow<List<ChecklistEntity>> = dao.observeAllChecklists()
     val allStepsFlow: Flow<List<ChecklistStepEntity>> = dao.observeAllChecklistSteps()
@@ -80,18 +86,23 @@ class ChecklistRepository(
         title: String,
         category: String,
         description: String,
-        stepItems: List<Pair<String?, Pair<String, Boolean>>>
+        stepItems: List<Pair<String?, Pair<String, Boolean>>>,
+        attachments: List<ChecklistAttachmentItem> = emptyList()
     ): ChecklistEntity {
         val now = System.currentTimeMillis()
         val id = existingId ?: "chk_${UUID.randomUUID().toString().take(12)}"
-        val existingCreatedAt = existingId?.let { dao.getChecklistById(it)?.createdAt } ?: now
+        val existingChecklist = existingId?.let { dao.getChecklistById(it) }
+        val existingCreatedAt = existingChecklist?.createdAt ?: now
+        val cleanAttachments = attachments.distinctBy { it.id }
+
         val entity = ChecklistEntity(
             id = id,
             title = title.trim(),
             category = category.trim(),
             description = description.trim(),
             createdAt = existingCreatedAt,
-            updatedAt = now
+            updatedAt = now,
+            attachmentsJson = ChecklistAttachmentCodec.encode(cleanAttachments)
         )
         val steps = stepItems.mapIndexed { idx, (stepId, titleAndDone) ->
             ChecklistStepEntity(
@@ -103,6 +114,17 @@ class ChecklistRepository(
             )
         }
         dao.saveChecklistWithSteps(entity, steps)
+
+        if (context != null && existingChecklist != null) {
+            val oldAttachments = ChecklistAttachmentCodec.decode(existingChecklist.attachmentsJson)
+            val keptIds = cleanAttachments.map { it.id }.toSet()
+            val keptFileNames = cleanAttachments.map { it.fileName }.toSet()
+            val removedAttachments = oldAttachments.filter {
+                it.id !in keptIds && it.fileName !in keptFileNames
+            }
+            ChecklistAttachmentStorage.deleteAttachmentFiles(context, removedAttachments)
+        }
+
         preferences?.markSelectiveSyncChangesPending(true)
         return entity
     }
@@ -118,7 +140,12 @@ class ChecklistRepository(
     }
 
     suspend fun deleteChecklist(checklistId: String) {
+        val existing = dao.getChecklistById(checklistId)
         dao.deleteChecklistWithSteps(checklistId)
+        if (context != null && existing != null) {
+            val existingAttachments = ChecklistAttachmentCodec.decode(existing.attachmentsJson)
+            ChecklistAttachmentStorage.deleteAttachmentFiles(context, existingAttachments)
+        }
         preferences?.markSelectiveSyncChangesPending(true)
     }
 }

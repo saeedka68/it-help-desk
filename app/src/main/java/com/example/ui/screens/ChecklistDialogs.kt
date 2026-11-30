@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.ChecklistWithSteps
+import com.example.data.local.ChecklistAttachmentItem
 import com.example.ui.ChecklistEditorFormState
 import com.example.ui.EditableChecklistStep
 import com.example.ui.theme.LocalCloudTokens
@@ -78,6 +79,7 @@ fun ChecklistRunnerDialog(
     onToggleStep: (stepId: String, isCompleted: Boolean) -> Unit,
     onResetSteps: () -> Unit,
     onEdit: () -> Unit,
+    onOpenAttachment: (ChecklistAttachmentItem) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val cloudTokens = LocalCloudTokens.current
@@ -208,7 +210,7 @@ fun ChecklistRunnerDialog(
                         }
                     }
 
-                    // Interactive Steps
+                    // Interactive Steps + Visual Guides & Attachments
                     Column(
                         modifier = Modifier
                             .weight(1f, fill = false)
@@ -216,6 +218,15 @@ fun ChecklistRunnerDialog(
                             .padding(horizontal = 16.dp, vertical = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        if (item.attachments.isNotEmpty()) {
+                            ChecklistAttachmentsSection(
+                                attachments = item.attachments,
+                                isEditable = false,
+                                onOpenAttachment = onOpenAttachment,
+                                modifier = Modifier.padding(bottom = 4.dp)
+                            )
+                        }
+
                         item.steps.forEachIndexed { index, step ->
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
@@ -317,7 +328,11 @@ fun ChecklistRunnerDialog(
 fun ChecklistEditorDialog(
     form: ChecklistEditorFormState,
     isSaving: Boolean,
+    isPickingAttachment: Boolean = false,
     onUpdateForm: ((ChecklistEditorFormState) -> ChecklistEditorFormState) -> Unit,
+    onPickAttachments: () -> Unit = {},
+    onRemoveAttachment: (String) -> Unit = {},
+    onOpenAttachment: (ChecklistAttachmentItem) -> Unit = {},
     onDismiss: () -> Unit,
     onSave: () -> Unit
 ) {
@@ -326,6 +341,7 @@ fun ChecklistEditorDialog(
     var showDiscardDialog by rememberSaveable { mutableStateOf(false) }
 
     fun requestClose() {
+        if (isSaving || isPickingAttachment) return
         if (form.hasUnsavedChanges) {
             showDiscardDialog = true
         } else {
@@ -641,6 +657,20 @@ fun ChecklistEditorDialog(
                                 }
                             }
                         }
+
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        )
+
+                        ChecklistAttachmentsSection(
+                            attachments = form.attachments,
+                            isEditable = true,
+                            isPickingAttachment = isPickingAttachment,
+                            onAddAttachmentsClick = onPickAttachments,
+                            onOpenAttachment = onOpenAttachment,
+                            onRemoveAttachment = { item -> onRemoveAttachment(item.id) }
+                        )
                     }
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))

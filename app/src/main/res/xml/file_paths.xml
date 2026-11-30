@@ -6,6 +6,9 @@
     <files-path
         name="topologies"
         path="topologies/" />
+    <files-path
+        name="checklist_attachments"
+        path="checklist_attachments/" />
     <cache-path
         name="rdp_exports"
         path="rdp_exports/" />

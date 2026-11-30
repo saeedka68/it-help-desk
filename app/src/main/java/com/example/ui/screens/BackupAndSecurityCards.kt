@@ -647,7 +647,7 @@ fun EncryptedFullBackupCard(
                         text = "• ${summary.categoryCount} دسته‌بندی و ${summary.commandCount} دستور\n" +
                             "• ${summary.noteCount} یادداشت • ${summary.contractCount} قرارداد\n" +
                             "• ${summary.topologyCount} نقشه توپولوژی (${summary.topologyFileCount} فایل داخلی)\n" +
-                            "• ${summary.checklistCount} چک‌لیست • ${summary.contactCount} مخاطب\n" +
+                            "• ${summary.checklistCount} چک‌لیست (${summary.checklistAttachmentFileCount} فایل ضمیمه) • ${summary.contactCount} مخاطب\n" +
                             "• ${summary.vaultCount} حساب خزانه • ${summary.remoteProfileCount} پروفایل ریموت\n" +
                             "• ${summary.parameterProfileCount} پروفایل پارامتر" +
                             if (summary.includesAppSettings) " • شامل تنظیمات برنامه" else "",

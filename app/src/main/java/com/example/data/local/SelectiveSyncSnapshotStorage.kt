@@ -68,7 +68,7 @@ class SelectiveSyncSnapshotStorage(
                 BackupCommandDto(it.id, it.categoryId, it.command, it.titleFa, it.descriptionFa, it.notesFa, it.shellType, it.requiresAdmin, it.isFavorite, it.isCustom, it.lastCopiedAt, it.copyCount, it.sortOrder, it.updatedAt)
             },
             checklists = checklists.map {
-                BackupChecklistDto(it.id, it.title, it.category, it.description, it.createdAt, it.updatedAt)
+                BackupChecklistDto(it.id, it.title, it.category, it.description, it.createdAt, it.updatedAt, it.attachmentsJson)
             },
             checklistSteps = checklistSteps.map {
                 BackupChecklistStepDto(it.id, it.checklistId, it.title, it.isCompleted, it.sortOrder)
@@ -113,7 +113,7 @@ class SelectiveSyncSnapshotStorage(
                     CommandItemEntity(it.id, it.categoryId, it.command, it.titleFa, it.descriptionFa, it.notesFa, it.shellType, it.requiresAdmin, it.isFavorite, it.isCustom, it.lastCopiedAt, it.copyCount, it.sortOrder, it.updatedAt)
                 },
                 checklists = dto.checklists.map {
-                    ChecklistEntity(it.id, it.title, it.category, it.description, it.createdAt, it.updatedAt)
+                    ChecklistEntity(it.id, it.title, it.category, it.description, it.createdAt, it.updatedAt, it.attachmentsJson)
                 },
                 checklistSteps = dto.checklistSteps.map {
                     ChecklistStepEntity(it.id, it.checklistId, it.title, it.isCompleted, it.sortOrder)

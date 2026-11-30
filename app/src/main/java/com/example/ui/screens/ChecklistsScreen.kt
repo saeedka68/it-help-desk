@@ -6,6 +6,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -54,11 +57,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.ChecklistWithSteps
+import com.example.data.local.ChecklistAttachmentItem
 import com.example.ui.ChecklistsUiState
 import com.example.ui.components.CloudPillButton
 import com.example.ui.components.CloudSurfaceCard
 import com.example.ui.theme.LocalCloudTokens
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ChecklistsScreen(
     uiState: ChecklistsUiState,
@@ -69,6 +74,7 @@ fun ChecklistsScreen(
     onToggleStep: (stepId: String, isCompleted: Boolean) -> Unit,
     onResetSteps: (checklistId: String) -> Unit,
     onDeleteChecklist: (ChecklistWithSteps) -> Unit,
+    onOpenAttachment: (ChecklistAttachmentItem) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val cloudTokens = LocalCloudTokens.current
@@ -91,6 +97,7 @@ fun ChecklistsScreen(
                 activeRunnerChecklistId = null
                 onEditChecklist(activeRunnerItem)
             },
+            onOpenAttachment = onOpenAttachment,
             onDismiss = { activeRunnerChecklistId = null }
         )
     }
@@ -128,7 +135,9 @@ fun ChecklistsScreen(
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = modifier.fillMaxSize()
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("checklists_lazy_column")
     ) {
         // Header Summary + Search + Category Filter
         item(key = "checklists_header") {
@@ -297,11 +306,11 @@ fun ChecklistsScreen(
                             .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        // Category + Progress Badge Row
-                        Row(
+                        // Category + Attachment Badge + Progress Badge FlowRow
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(50),
@@ -313,8 +322,41 @@ fun ChecklistsScreen(
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = accent,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                 )
+                            }
+
+                            if (item.attachments.isNotEmpty()) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                                    border = BorderStroke(
+                                        0.7.dp,
+                                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)
+                                    ),
+                                    modifier = Modifier.testTag("checklist_attachments_badge_${item.checklist.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AttachFile,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Text(
+                                            text = "${item.attachments.size} ضمیمه",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                    }
+                                }
                             }
 
                             Surface(
