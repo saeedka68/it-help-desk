@@ -286,3 +286,38 @@ data class ParameterProfileEntity(
     val updatedAt: Long = System.currentTimeMillis()
 )
 
+object CustomReferenceKind {
+    const val PORT = "پورت"
+    const val HTTP = "کد HTTP"
+    const val ERROR = "کد خطا"
+
+    val allOptions = listOf(PORT, HTTP, ERROR)
+
+    fun normalize(raw: String?): String = when (raw?.trim()) {
+        PORT, "PORT", "پورت‌ها" -> PORT
+        HTTP, "HTTP", "کدهای HTTP" -> HTTP
+        ERROR, "ERROR", "کدهای خطا" -> ERROR
+        else -> PORT
+    }
+}
+
+@Entity(
+    tableName = "custom_reference_entries",
+    indices = [
+        Index(value = ["kind"]),
+        Index(value = ["updatedAt"])
+    ]
+)
+data class CustomReferenceEntryEntity(
+    @PrimaryKey val id: String,
+    val kind: String = CustomReferenceKind.PORT,
+    val codeOrPort: String,
+    val protocolOrSource: String = "",
+    val titleFa: String,
+    val descriptionFa: String = "",
+    val noteFa: String = "",
+    val isCustom: Boolean = true,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+

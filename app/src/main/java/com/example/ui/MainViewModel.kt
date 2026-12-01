@@ -354,6 +354,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _commandDraftSavedAt = MutableStateFlow<Long?>(null)
     val commandDraftSavedAt: StateFlow<Long?> = _commandDraftSavedAt.asStateFlow()
 
+    private var whatsNewCheckAttempted = false
     private var launchCheckAttempted = false
     private var launchUpdateDismissed = false
     private var autoPushJob: Job? = null
@@ -394,15 +395,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun checkAndShowWhatsNewIfUpdated(entries: List<AppChangelogEntryDto>) {
+        if (whatsNewCheckAttempted) return
+        whatsNewCheckAttempted = true
         val currentSettings = repository.settingsFlow.first()
         val lastSeenCode = currentSettings.lastSeenAppVersionCode
+        val lastSeenVersion = currentSettings.lastSeenChangelogVersion
         val currentCode = BuildConfig.VERSION_CODE
-        if (ChangelogRepository.shouldShowWhatsNew(lastSeenCode, currentCode)) {
+        val currentName = BuildConfig.VERSION_NAME
+        if (ChangelogRepository.shouldShowChangelogPrompt(
+                lastSeenVersionCode = lastSeenCode,
+                lastSeenChangelogVersion = lastSeenVersion,
+                currentVersionCode = currentCode,
+                currentVersionName = currentName
+            )
+        ) {
             _whatsNewEntry.value = ChangelogRepository.resolveEntryForVersion(
                 entries = entries,
                 versionCode = currentCode,
-                versionName = BuildConfig.VERSION_NAME
+                versionName = currentName
             )
+        } else if (lastSeenCode >= currentCode && lastSeenVersion.isBlank() && currentCode > 0) {
+            preferences.markAppVersionChangelogSeen(currentCode, currentName)
         }
     }
 
@@ -415,7 +428,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         when (val res = repository.checkOnlineUpdate(savedUrl, currentSettings.catalogVersion)) {
             is OnlineUpdateResult.UpdateAvailable -> {
-                if (!launchUpdateDismissed) {
+                val updateKey = res.versionKey()
+                val alreadyDismissed = currentSettings.lastDismissedUpdateVersion == updateKey
+                if (!launchUpdateDismissed && !alreadyDismissed && (res.hasNewAppBinary || res.hasNewCatalog)) {
                     _launchUpdatePrompt.value = res
                 }
             }
@@ -958,14 +973,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun dismissLaunchUpdateDialog() {
+        val dismissedKey = _launchUpdatePrompt.value?.versionKey()
         launchUpdateDismissed = true
         _launchUpdatePrompt.value = null
+        if (!dismissedKey.isNullOrBlank()) {
+            viewModelScope.launch {
+                preferences.markUpdatePromptDismissed(dismissedKey)
+            }
+        }
     }
 
     fun dismissWhatsNewDialog() {
         _whatsNewEntry.value = null
         viewModelScope.launch {
-            preferences.markAppVersionChangelogSeen(BuildConfig.VERSION_CODE)
+            preferences.markAppVersionChangelogSeen(
+                versionCode = BuildConfig.VERSION_CODE,
+                versionName = BuildConfig.VERSION_NAME
+            )
         }
     }
 

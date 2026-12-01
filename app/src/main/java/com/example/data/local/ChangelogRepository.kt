@@ -26,6 +26,7 @@ data class AppChangelogBundleDto(
 
 object ChangelogRepository {
     private const val ASSET_CHANGELOG_FILE = "changelog.json"
+    private val COMMIT_HASH_REGEX = Regex("^[0-9a-fA-F]{6,40}$")
 
     private val moshi: Moshi by lazy {
         Moshi.Builder()
@@ -35,6 +36,81 @@ object ChangelogRepository {
 
     fun shouldShowWhatsNew(lastSeenVersionCode: Int, currentVersionCode: Int): Boolean {
         return currentVersionCode > 0 && lastSeenVersionCode < currentVersionCode
+    }
+
+    fun versionSignature(versionCode: Int, versionName: String): String {
+        val cleanName = versionName.trim()
+        return if (cleanName.isNotEmpty()) "$versionCode:$cleanName" else versionCode.toString()
+    }
+
+    fun isCommitHashOnly(rawVersion: String): Boolean {
+        val clean = rawVersion.trim()
+        return clean.isNotEmpty() && !clean.contains('.') && COMMIT_HASH_REGEX.matches(clean)
+    }
+
+    fun compareDottedVersions(v1: String, v2: String): Int {
+        val clean1 = v1.trim().removePrefix("v").removePrefix("V").trim()
+        val clean2 = v2.trim().removePrefix("v").removePrefix("V").trim()
+        if (clean1.equals(clean2, ignoreCase = true)) return 0
+        if (isCommitHashOnly(clean1) || isCommitHashOnly(clean2)) return 0
+
+        val p1 = clean1.split('.').mapNotNull { seg ->
+            val digits = seg.takeWhile { it.isDigit() }
+            digits.toIntOrNull()
+        }
+        val p2 = clean2.split('.').mapNotNull { seg ->
+            val digits = seg.takeWhile { it.isDigit() }
+            digits.toIntOrNull()
+        }
+        if (p1.isEmpty() || p2.isEmpty()) {
+            return clean1.compareTo(clean2, ignoreCase = true)
+        }
+        val maxLen = maxOf(p1.size, p2.size)
+        for (i in 0 until maxLen) {
+            val a = p1.getOrElse(i) { 0 }
+            val b = p2.getOrElse(i) { 0 }
+            if (a != b) return a.compareTo(b)
+        }
+        return 0
+    }
+
+    fun isVersionNewer(
+        incomingVersionCode: Int,
+        incomingVersionName: String,
+        currentVersionCode: Int,
+        currentVersionName: String
+    ): Boolean {
+        if (incomingVersionCode > currentVersionCode && currentVersionCode >= 0) return true
+        if (incomingVersionCode < currentVersionCode) return false
+        val cleanIncoming = incomingVersionName.trim()
+        val cleanCurrent = currentVersionName.trim()
+        if (cleanIncoming.isEmpty() || isCommitHashOnly(cleanIncoming)) return false
+        if (cleanCurrent.isEmpty() || isCommitHashOnly(cleanCurrent)) return false
+        return compareDottedVersions(cleanIncoming, cleanCurrent) > 0
+    }
+
+    fun shouldShowChangelogPrompt(
+        lastSeenVersionCode: Int,
+        lastSeenChangelogVersion: String,
+        currentVersionCode: Int,
+        currentVersionName: String
+    ): Boolean {
+        if (currentVersionCode <= 0) return false
+        val cleanCurrentName = currentVersionName.trim()
+        if (cleanCurrentName.isEmpty() || isCommitHashOnly(cleanCurrentName)) return false
+
+        val currentSig = versionSignature(currentVersionCode, cleanCurrentName)
+        val cleanSeenSig = lastSeenChangelogVersion.trim()
+        if (cleanSeenSig == currentSig) return false
+
+        if (lastSeenVersionCode < currentVersionCode) return true
+        if (lastSeenVersionCode == currentVersionCode && cleanSeenSig.contains(':')) {
+            val seenName = cleanSeenSig.substringAfter(':', "").trim()
+            if (seenName.isNotEmpty() && !isCommitHashOnly(seenName)) {
+                return compareDottedVersions(cleanCurrentName, seenName) > 0
+            }
+        }
+        return false
     }
 
     fun loadChangelogEntries(
@@ -84,16 +160,14 @@ object ChangelogRepository {
                     val code = obj.optInt("versionCode", 0).takeIf { it > 0 }
                         ?: if (i == 0) BuildConfig.VERSION_CODE else (BuildConfig.VERSION_CODE - i).coerceAtLeast(1)
                     val verName = obj.optString("versionName").trim().ifBlank {
-                        if (i == 0 && rawVer.isNotBlank() && !rawVer.contains('.')) {
-                            BuildConfig.VERSION_NAME
+                        if (rawVer.isBlank() || isCommitHashOnly(rawVer)) {
+                            if (i == 0) BuildConfig.VERSION_NAME else ""
                         } else {
                             rawVer
                         }
                     }
                     if (verName.isBlank()) continue
-                    val dateFa = obj.optString("releaseDateFa").trim().ifBlank {
-                        if (rawVer.isNotBlank() && verName != rawVer) "ساخت: $rawVer" else ""
-                    }
+                    val dateFa = obj.optString("releaseDateFa").trim()
                     val headline = obj.optString("headlineFa").trim().ifBlank {
                         obj.optString("title").trim()
                     }

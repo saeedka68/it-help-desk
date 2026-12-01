@@ -107,6 +107,57 @@ class ChangelogTest {
         assertFalse(ChangelogRepository.shouldShowWhatsNew(lastSeenVersionCode = 2, currentVersionCode = 2))
         assertFalse(ChangelogRepository.shouldShowWhatsNew(lastSeenVersionCode = 3, currentVersionCode = 2))
         assertFalse(ChangelogRepository.shouldShowWhatsNew(lastSeenVersionCode = 0, currentVersionCode = 0))
+
+        // Commit-hash-only strings are never treated as valid or newer versions
+        assertTrue(ChangelogRepository.isCommitHashOnly("aededa9"))
+        assertTrue(ChangelogRepository.isCommitHashOnly("b13fc67deadbeef"))
+        assertFalse(ChangelogRepository.isCommitHashOnly("1.0"))
+        assertFalse(ChangelogRepository.isCommitHashOnly("1.0.9"))
+
+        assertTrue(ChangelogRepository.compareDottedVersions("1.0.10", "1.0.9") > 0)
+        assertEquals(0, ChangelogRepository.compareDottedVersions("1.0", "1.0.0"))
+        assertEquals(0, ChangelogRepository.compareDottedVersions("aededa9", "1.0"))
+
+        assertTrue(
+            ChangelogRepository.shouldShowChangelogPrompt(
+                lastSeenVersionCode = 1,
+                lastSeenChangelogVersion = "1:0.9",
+                currentVersionCode = 2,
+                currentVersionName = "1.0"
+            )
+        )
+        assertFalse(
+            ChangelogRepository.shouldShowChangelogPrompt(
+                lastSeenVersionCode = 2,
+                lastSeenChangelogVersion = "2:1.0",
+                currentVersionCode = 2,
+                currentVersionName = "1.0"
+            )
+        )
+        assertFalse(
+            ChangelogRepository.shouldShowChangelogPrompt(
+                lastSeenVersionCode = 2,
+                lastSeenChangelogVersion = "",
+                currentVersionCode = 2,
+                currentVersionName = "1.0"
+            )
+        )
+        assertTrue(
+            ChangelogRepository.shouldShowChangelogPrompt(
+                lastSeenVersionCode = 2,
+                lastSeenChangelogVersion = "2:1.0",
+                currentVersionCode = 2,
+                currentVersionName = "1.0.1"
+            )
+        )
+        assertFalse(
+            ChangelogRepository.shouldShowChangelogPrompt(
+                lastSeenVersionCode = 1,
+                lastSeenChangelogVersion = "1:0.9",
+                currentVersionCode = 2,
+                currentVersionName = "aededa9"
+            )
+        )
     }
 
     @Test
@@ -124,13 +175,18 @@ class ChangelogTest {
             )
         )
 
-        prefs.markAppVersionChangelogSeen(BuildConfig.VERSION_CODE)
+        prefs.markAppVersionChangelogSeen(BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME)
+        prefs.markUpdatePromptDismissed("app=3:1.1|cat=none")
         val savedSettings = prefs.settingsFlow.first()
         assertEquals(BuildConfig.VERSION_CODE, savedSettings.lastSeenAppVersionCode)
+        assertEquals("${BuildConfig.VERSION_CODE}:${BuildConfig.VERSION_NAME}", savedSettings.lastSeenChangelogVersion)
+        assertEquals("app=3:1.1|cat=none", savedSettings.lastDismissedUpdateVersion)
         assertFalse(
-            ChangelogRepository.shouldShowWhatsNew(
+            ChangelogRepository.shouldShowChangelogPrompt(
                 lastSeenVersionCode = savedSettings.lastSeenAppVersionCode,
-                currentVersionCode = BuildConfig.VERSION_CODE
+                lastSeenChangelogVersion = savedSettings.lastSeenChangelogVersion,
+                currentVersionCode = BuildConfig.VERSION_CODE,
+                currentVersionName = BuildConfig.VERSION_NAME
             )
         )
     }

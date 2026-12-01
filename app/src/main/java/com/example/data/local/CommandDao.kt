@@ -522,6 +522,28 @@ interface CommandDao {
     @Query("DELETE FROM parameter_profiles")
     suspend fun deleteAllParameterProfiles()
 
+    // Custom Ports & Error Reference Entries
+    @Query("SELECT * FROM custom_reference_entries ORDER BY updatedAt DESC, codeOrPort ASC")
+    fun observeAllCustomReferenceEntries(): Flow<List<CustomReferenceEntryEntity>>
+
+    @Query("SELECT * FROM custom_reference_entries ORDER BY updatedAt DESC, codeOrPort ASC")
+    suspend fun getAllCustomReferenceEntriesOnce(): List<CustomReferenceEntryEntity>
+
+    @Query("SELECT * FROM custom_reference_entries WHERE id = :id LIMIT 1")
+    suspend fun getCustomReferenceEntryById(id: String): CustomReferenceEntryEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCustomReferenceEntry(entry: CustomReferenceEntryEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertCustomReferenceEntries(entries: List<CustomReferenceEntryEntity>)
+
+    @Query("DELETE FROM custom_reference_entries WHERE id = :id")
+    suspend fun deleteCustomReferenceEntryById(id: String)
+
+    @Query("DELETE FROM custom_reference_entries")
+    suspend fun deleteAllCustomReferenceEntries()
+
     @Transaction
     suspend fun restoreFullDatabaseBackup(
         categories: List<CommandCategoryEntity>,
@@ -536,7 +558,8 @@ interface CommandDao {
         checklists: List<ChecklistEntity>,
         checklistSteps: List<ChecklistStepEntity>,
         directoryContacts: List<DirectoryContactEntity>,
-        parameterProfiles: List<ParameterProfileEntity> = emptyList()
+        parameterProfiles: List<ParameterProfileEntity> = emptyList(),
+        customReferenceEntries: List<CustomReferenceEntryEntity> = emptyList()
     ) {
         deleteAllCommands()
         deleteAllCategories()
@@ -551,6 +574,7 @@ interface CommandDao {
         deleteAllChecklists()
         deleteAllDirectoryContacts()
         deleteAllParameterProfiles()
+        deleteAllCustomReferenceEntries()
 
         if (categories.isNotEmpty()) upsertCategories(categories)
         if (commands.isNotEmpty()) upsertCommands(commands)
@@ -565,6 +589,7 @@ interface CommandDao {
         if (checklistSteps.isNotEmpty()) upsertChecklistSteps(checklistSteps)
         if (directoryContacts.isNotEmpty()) upsertDirectoryContacts(directoryContacts)
         if (parameterProfiles.isNotEmpty()) upsertParameterProfiles(parameterProfiles)
+        if (customReferenceEntries.isNotEmpty()) upsertCustomReferenceEntries(customReferenceEntries)
     }
 
     /**

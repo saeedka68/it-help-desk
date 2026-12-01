@@ -219,6 +219,20 @@ data class BackupParameterProfileDto(
     val updatedAt: Long = 0L
 )
 
+@JsonClass(generateAdapter = true)
+data class BackupCustomReferenceEntryDto(
+    val id: String,
+    val kind: String = CustomReferenceKind.PORT,
+    val codeOrPort: String,
+    val protocolOrSource: String = "",
+    val titleFa: String,
+    val descriptionFa: String = "",
+    val noteFa: String = "",
+    val isCustom: Boolean = true,
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L
+)
+
 /**
  * Non-secret application configuration persisted inside encrypted local backups.
  * Never stores GitHub PAT tokens or raw credentials.
@@ -257,6 +271,7 @@ data class FullBackupArchiveDto(
     val checklistSteps: List<BackupChecklistStepDto> = emptyList(),
     val directoryContacts: List<BackupDirectoryContactDto> = emptyList(),
     val parameterProfiles: List<BackupParameterProfileDto> = emptyList(),
+    val customReferenceEntries: List<BackupCustomReferenceEntryDto> = emptyList(),
     val appSettings: BackupAppSettingsDto? = null
 )
 
@@ -276,6 +291,7 @@ data class BackupPreviewSummary(
     val vaultCount: Int,
     val remoteProfileCount: Int,
     val parameterProfileCount: Int = 0,
+    val customReferenceCount: Int = 0,
     val attachmentFileCount: Int = 0,
     val checklistAttachmentFileCount: Int = 0,
     val includesAppSettings: Boolean = false,
@@ -317,6 +333,7 @@ private data class LiveDatabaseSnapshot(
     val checklistSteps: List<ChecklistStepEntity>,
     val directoryContacts: List<DirectoryContactEntity>,
     val parameterProfiles: List<ParameterProfileEntity>,
+    val customReferenceEntries: List<CustomReferenceEntryEntity>,
     val settings: AppSettings?
 )
 
@@ -527,6 +544,7 @@ object FullBackupManager {
                 vaultCount = payload.vaultEntries.size,
                 remoteProfileCount = payload.remoteProfiles.size,
                 parameterProfileCount = payload.parameterProfiles.size,
+                customReferenceCount = payload.customReferenceEntries.size,
                 attachmentFileCount = extracted.attachmentFileNames.size,
                 checklistAttachmentFileCount = extracted.checklistAttachmentFileNames.size,
                 includesAppSettings = payload.appSettings != null,
@@ -796,6 +814,20 @@ object FullBackupManager {
                     },
                     parameterProfiles = payload.parameterProfiles.map {
                         ParameterProfileEntity(it.id, it.name, it.commandId, it.valuesJson, it.notes, it.createdAt, it.updatedAt)
+                    },
+                    customReferenceEntries = payload.customReferenceEntries.map {
+                        CustomReferenceEntryEntity(
+                            id = it.id,
+                            kind = CustomReferenceKind.normalize(it.kind),
+                            codeOrPort = it.codeOrPort,
+                            protocolOrSource = it.protocolOrSource,
+                            titleFa = it.titleFa,
+                            descriptionFa = it.descriptionFa,
+                            noteFa = it.noteFa,
+                            isCustom = true,
+                            createdAt = it.createdAt,
+                            updatedAt = it.updatedAt
+                        )
                     }
                 )
 
@@ -1066,6 +1098,20 @@ object FullBackupManager {
             parameterProfiles = dao.getAllParameterProfilesOnce().map {
                 BackupParameterProfileDto(it.id, it.name, it.commandId, it.valuesJson, it.notes, it.createdAt, it.updatedAt)
             },
+            customReferenceEntries = dao.getAllCustomReferenceEntriesOnce().map {
+                BackupCustomReferenceEntryDto(
+                    id = it.id,
+                    kind = it.kind,
+                    codeOrPort = it.codeOrPort,
+                    protocolOrSource = it.protocolOrSource,
+                    titleFa = it.titleFa,
+                    descriptionFa = it.descriptionFa,
+                    noteFa = it.noteFa,
+                    isCustom = it.isCustom,
+                    createdAt = it.createdAt,
+                    updatedAt = it.updatedAt
+                )
+            },
             appSettings = safeSettings
         )
     }
@@ -1083,7 +1129,8 @@ object FullBackupManager {
             payload.checklists.size +
             payload.checklistSteps.size +
             payload.directoryContacts.size +
-            payload.parameterProfiles.size
+            payload.parameterProfiles.size +
+            payload.customReferenceEntries.size
     }
 
     private suspend fun captureLiveSnapshot(
@@ -1104,6 +1151,7 @@ object FullBackupManager {
             checklistSteps = dao.getAllChecklistStepsOnce(),
             directoryContacts = dao.getAllDirectoryContactsOnce(),
             parameterProfiles = dao.getAllParameterProfilesOnce(),
+            customReferenceEntries = dao.getAllCustomReferenceEntriesOnce(),
             settings = preferences?.settingsFlow?.first()
         )
     }
@@ -1144,7 +1192,8 @@ object FullBackupManager {
                 checklists = snapshot.checklists,
                 checklistSteps = snapshot.checklistSteps,
                 directoryContacts = snapshot.directoryContacts,
-                parameterProfiles = snapshot.parameterProfiles
+                parameterProfiles = snapshot.parameterProfiles,
+                customReferenceEntries = snapshot.customReferenceEntries
             )
         }
         runCatching {
@@ -1340,7 +1389,8 @@ object FullBackupManager {
             payload.categories.any { it.id.isBlank() } ||
             payload.checklists.any { it.id.isBlank() } ||
             payload.directoryContacts.any { it.id.isBlank() } ||
-            payload.parameterProfiles.any { it.id.isBlank() }
+            payload.parameterProfiles.any { it.id.isBlank() } ||
+            payload.customReferenceEntries.any { it.id.isBlank() }
         ) {
             error("برخی رکوردهای داخل فایل بکاپ فاقد شناسه معتبر هستند.")
         }

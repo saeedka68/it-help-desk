@@ -1,6 +1,7 @@
 package com.example.data.local
 
 import java.util.Calendar
+import java.util.Locale
 import java.util.TimeZone
 import kotlin.math.floor
 
@@ -16,6 +17,16 @@ data class JalaliDateTime(
     val minute: Int // 0..59
 )
 
+data class TodayDateBadgeInfo(
+    val weekdayFa: String,
+    val jalaliDateFa: String,
+    val gregorianDateIso: String,
+    val dayKey: Long
+) {
+    val combinedSummaryFa: String
+        get() = "$weekdayFa • $jalaliDateFa | $gregorianDateIso"
+}
+
 object PersianCalendarUtils {
 
     val monthNamesFa = listOf(
@@ -24,6 +35,107 @@ object PersianCalendarUtils {
         "مهر", "آبان", "آذر",
         "دی", "بهمن", "اسفند"
     )
+
+    private val persianDigits = charArrayOf('۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹')
+
+    fun toPersianDigits(raw: String): String = buildString(raw.length) {
+        for (ch in raw) {
+            if (ch in '0'..'9') append(persianDigits[ch - '0']) else append(ch)
+        }
+    }
+
+    fun toAsciiDigits(raw: String): String = buildString(raw.length) {
+        for (ch in raw) {
+            when (ch) {
+                in '۰'..'۹' -> append(('0'.code + (ch.code - '۰'.code)).toChar())
+                in '٠'..'٩' -> append(('0'.code + (ch.code - '٠'.code)).toChar())
+                else -> append(ch)
+            }
+        }
+    }
+
+    fun weekdayNameFa(calendarDayOfWeek: Int): String = when (calendarDayOfWeek) {
+        Calendar.SATURDAY -> "شنبه"
+        Calendar.SUNDAY -> "یکشنبه"
+        Calendar.MONDAY -> "دوشنبه"
+        Calendar.TUESDAY -> "سه‌شنبه"
+        Calendar.WEDNESDAY -> "چهارشنبه"
+        Calendar.THURSDAY -> "پنج‌شنبه"
+        Calendar.FRIDAY -> "جمعه"
+        else -> ""
+    }
+
+    fun weekdayNameFaForGregorian(gy: Int, gm: Int, gd: Int): String {
+        val epochDay = gregorianToEpochDay(gy, gm, gd)
+        // 1970-01-01 (epochDay = 0) was Thursday (Calendar.THURSDAY)
+        val mod = ((epochDay % 7) + 7) % 7
+        val dayOfWeek = when (mod.toInt()) {
+            0 -> Calendar.THURSDAY
+            1 -> Calendar.FRIDAY
+            2 -> Calendar.SATURDAY
+            3 -> Calendar.SUNDAY
+            4 -> Calendar.MONDAY
+            5 -> Calendar.TUESDAY
+            else -> Calendar.WEDNESDAY
+        }
+        return weekdayNameFa(dayOfWeek)
+    }
+
+    fun weekdayNameFaForJalali(date: JalaliDate): String {
+        val clamped = clampJalaliDate(date.year, date.month, date.day)
+        val (gy, gm, gd) = jalaliToGregorian(clamped.year, clamped.month, clamped.day)
+        return weekdayNameFaForGregorian(gy, gm, gd)
+    }
+
+    fun getTodayDateBadgeInfo(
+        nowMillis: Long = System.currentTimeMillis(),
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): TodayDateBadgeInfo {
+        val cal = Calendar.getInstance(timeZone).apply { timeInMillis = nowMillis }
+        val gy = cal.get(Calendar.YEAR)
+        val gm = cal.get(Calendar.MONTH) + 1
+        val gd = cal.get(Calendar.DAY_OF_MONTH)
+        val jalali = gregorianToJalali(gy, gm, gd)
+        val weekdayFa = weekdayNameFa(cal.get(Calendar.DAY_OF_WEEK))
+        val jalaliDateFa = toPersianDigits(formatJalaliNumeric(jalali))
+        val gregorianIso = String.format(Locale.US, "%04d-%02d-%02d", gy, gm, gd)
+        return TodayDateBadgeInfo(
+            weekdayFa = weekdayFa,
+            jalaliDateFa = jalaliDateFa,
+            gregorianDateIso = gregorianIso,
+            dayKey = gregorianToEpochDay(gy, gm, gd)
+        )
+    }
+
+    fun daysBetweenJalali(start: JalaliDate, end: JalaliDate): Long {
+        val s = clampJalaliDate(start.year, start.month, start.day)
+        val e = clampJalaliDate(end.year, end.month, end.day)
+        return jalaliToEpochDay(e.year, e.month, e.day) - jalaliToEpochDay(s.year, s.month, s.day)
+    }
+
+    fun isValidGregorianDate(gy: Int, gm: Int, gd: Int): Boolean {
+        if (gy !in 1900..2200 || gm !in 1..12) return false
+        val isLeap = (gy % 4 == 0 && gy % 100 != 0) || (gy % 400 == 0)
+        val maxDay = when (gm) {
+            1, 3, 5, 7, 8, 10, 12 -> 31
+            4, 6, 9, 11 -> 30
+            2 -> if (isLeap) 29 else 28
+            else -> return false
+        }
+        return gd in 1..maxDay
+    }
+
+    fun daysBetweenGregorian(
+        startYear: Int,
+        startMonth: Int,
+        startDay: Int,
+        endYear: Int,
+        endMonth: Int,
+        endDay: Int
+    ): Long {
+        return gregorianToEpochDay(endYear, endMonth, endDay) -
+            gregorianToEpochDay(startYear, startMonth, startDay)
+    }
 
     private val gregorianDaysBeforeMonth = intArrayOf(
         0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334

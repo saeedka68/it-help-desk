@@ -649,7 +649,7 @@ fun EncryptedFullBackupCard(
                             "• ${summary.topologyCount} نقشه توپولوژی (${summary.topologyFileCount} فایل داخلی)\n" +
                             "• ${summary.checklistCount} چک‌لیست (${summary.checklistAttachmentFileCount} فایل ضمیمه) • ${summary.contactCount} مخاطب\n" +
                             "• ${summary.vaultCount} حساب خزانه • ${summary.remoteProfileCount} پروفایل ریموت\n" +
-                            "• ${summary.parameterProfileCount} پروفایل پارامتر" +
+                            "• ${summary.parameterProfileCount} پروفایل پارامتر • ${summary.customReferenceCount} مرجع پورت/خطای سفارشی" +
                             if (summary.includesAppSettings) " • شامل تنظیمات برنامه" else "",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant

@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,6 +28,8 @@ import androidx.compose.material.icons.automirrored.rounded.EventNote
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Brightness6
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.ContactPhone
 import androidx.compose.material.icons.rounded.DarkMode
@@ -48,6 +52,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,13 +62,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
+import com.example.data.local.PersianCalendarUtils
+import com.example.data.local.TodayDateBadgeInfo
 import com.example.ui.components.CloudSurfaceCard
 import com.example.ui.components.DeveloperTelegramChip
 import com.example.ui.components.HubSectionCard
@@ -86,6 +95,7 @@ private data class HubGroup(
     val items: List<HubTileItem>
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HubDashboardScreen(
     catalogVersion: String,
@@ -93,6 +103,7 @@ fun HubDashboardScreen(
     onNavigateToSection: (String) -> Unit,
     onCycleThemeMode: () -> Unit,
     modifier: Modifier = Modifier,
+    todayDateInfo: TodayDateBadgeInfo = PersianCalendarUtils.getTodayDateBadgeInfo(),
     onOpenChangelog: () -> Unit = {}
 ) {
     val cloudTokens = LocalCloudTokens.current
@@ -274,6 +285,15 @@ fun HubDashboardScreen(
                         icon = Icons.Rounded.Star,
                         style = cloudTokens.favoritesStyle,
                         testTag = "hub_card_favorites"
+                    ),
+                    HubTileItem(
+                        route = "utilities",
+                        titleFa = "ابزارهای کاربردی",
+                        subtitleFa = "ماشین‌حساب، تولید رمز، مبدل مبنا و تاریخ، مقایسه‌گر متن و مرجع پورت و خطا",
+                        badgeFa = "۶ ابزار آفلاین",
+                        icon = Icons.Rounded.Build,
+                        style = cloudTokens.utilitiesStyle,
+                        testTag = "hub_card_utilities"
                     )
                 )
             ),
@@ -394,83 +414,140 @@ fun HubDashboardScreen(
                     cornerRadius = 24.dp,
                     elevation = 10.dp
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Row(
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.weight(1f)
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = cloudTokens.cloudSurfaceElevated,
-                                shadowElevation = 4.dp,
-                                border = BorderStroke(
-                                    0.9.dp,
-                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
-                                ),
-                                modifier = Modifier
-                                    .size(52.dp)
-                                    .testTag("hub_brand_logo")
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.weight(1f)
                             ) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.logo_it_toolkit_brand),
-                                    contentDescription = stringResource(R.string.cd_app_logo),
-                                    contentScale = ContentScale.Fit,
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = cloudTokens.cloudSurfaceElevated,
+                                    shadowElevation = 4.dp,
+                                    border = BorderStroke(
+                                        0.9.dp,
+                                        MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                                    ),
                                     modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(5.dp)
-                                )
-                            }
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = "صفحه مرکزی IT Toolkit",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "نسخه ${BuildConfig.VERSION_NAME} • ابزارهای یکپارچه پشتیبانی و شبکه",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-                                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-                                modifier = Modifier.testTag("hub_theme_toggle_btn")
-                            ) {
-                                IconButton(
-                                    onClick = onCycleThemeMode,
-                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                        .size(52.dp)
+                                        .testTag("hub_brand_logo")
                                 ) {
-                                    Icon(
-                                        imageVector = themeIcon,
-                                        contentDescription = "تغییر تم ($themeLabel)",
-                                        tint = MaterialTheme.colorScheme.primary
+                                    Image(
+                                        painter = painterResource(id = R.drawable.logo_it_toolkit_brand),
+                                        contentDescription = stringResource(R.string.cd_app_logo),
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(5.dp)
+                                    )
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "صفحه مرکزی IT Toolkit",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "نسخه ${BuildConfig.VERSION_NAME} • ابزارهای یکپارچه پشتیبانی و شبکه",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
-                            IconButton(
-                                onClick = { showAboutDialog = true },
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("hub_about_btn")
+
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+                                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                                    modifier = Modifier.testTag("hub_theme_toggle_btn")
+                                ) {
+                                    IconButton(
+                                        onClick = onCycleThemeMode,
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Icon(
+                                            imageVector = themeIcon,
+                                            contentDescription = "تغییر تم ($themeLabel)",
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { showAboutDialog = true },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("hub_about_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Info,
+                                        contentDescription = stringResource(R.string.cd_about),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            shadowElevation = 2.dp,
+                            border = BorderStroke(
+                                0.8.dp,
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                            ),
+                            modifier = Modifier.testTag("hub_today_date_badge")
+                        ) {
+                            FlowRow(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Info,
-                                    contentDescription = stringResource(R.string.cd_about),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    imageVector = Icons.Rounded.CalendarToday,
+                                    contentDescription = "تاریخ امروز",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .size(15.dp)
+                                        .align(Alignment.CenterVertically)
                                 )
+                                Text(
+                                    text = "${todayDateInfo.weekdayFa} • ${todayDateInfo.jalaliDateFa}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier
+                                        .align(Alignment.CenterVertically)
+                                        .testTag("hub_today_jalali_text")
+                                )
+                                Text(
+                                    text = "|",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                    modifier = Modifier.align(Alignment.CenterVertically)
+                                )
+                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                    Text(
+                                        text = todayDateInfo.gregorianDateIso,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier
+                                            .align(Alignment.CenterVertically)
+                                            .testTag("hub_today_gregorian_text")
+                                    )
+                                }
                             }
                         }
                     }

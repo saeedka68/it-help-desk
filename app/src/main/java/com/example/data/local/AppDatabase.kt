@@ -21,9 +21,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ChecklistEntity::class,
         ChecklistStepEntity::class,
         DirectoryContactEntity::class,
-        ParameterProfileEntity::class
+        ParameterProfileEntity::class,
+        CustomReferenceEntryEntity::class
     ],
-    version = 14,
+    version = 15,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -349,6 +350,34 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_14_15 = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `custom_reference_entries` (
+                        `id` TEXT NOT NULL,
+                        `kind` TEXT NOT NULL DEFAULT 'پورت',
+                        `codeOrPort` TEXT NOT NULL,
+                        `protocolOrSource` TEXT NOT NULL DEFAULT '',
+                        `titleFa` TEXT NOT NULL,
+                        `descriptionFa` TEXT NOT NULL DEFAULT '',
+                        `noteFa` TEXT NOT NULL DEFAULT '',
+                        `isCustom` INTEGER NOT NULL DEFAULT 1,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_custom_reference_entries_kind` ON `custom_reference_entries` (`kind`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_custom_reference_entries_updatedAt` ON `custom_reference_entries` (`updatedAt`)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -369,7 +398,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_10_11,
                         MIGRATION_11_12,
                         MIGRATION_12_13,
-                        MIGRATION_13_14
+                        MIGRATION_13_14,
+                        MIGRATION_14_15
                     )
                     .build()
                 INSTANCE = instance

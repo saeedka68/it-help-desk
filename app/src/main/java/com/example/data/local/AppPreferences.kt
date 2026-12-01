@@ -51,6 +51,8 @@ data class AppSettings(
     val lastVaultSyncMessage: String = "",
     val lastVaultSnapshotAt: Long = 0L,
     val lastSeenAppVersionCode: Int = 0,
+    val lastSeenChangelogVersion: String = "",
+    val lastDismissedUpdateVersion: String = "",
     val checklistsStarterSeeded: Boolean = false,
     // Selective Encrypted Workspace GitHub Sync (excludes passwords & topologies)
     val selectiveSyncGitHubFilePath: String = DEFAULT_SELECTIVE_SYNC_GITHUB_FILE_PATH,
@@ -91,6 +93,8 @@ class AppPreferences(private val context: Context) {
         val LAST_VAULT_SYNC_MESSAGE = stringPreferencesKey("last_vault_sync_message")
         val LAST_VAULT_SNAPSHOT_AT = longPreferencesKey("last_vault_snapshot_at")
         val LAST_SEEN_APP_VERSION_CODE = intPreferencesKey("last_seen_app_version_code")
+        val LAST_SEEN_CHANGELOG_VERSION = stringPreferencesKey("last_seen_changelog_version")
+        val LAST_DISMISSED_UPDATE_VERSION = stringPreferencesKey("last_dismissed_update_version")
         val CHECKLISTS_STARTER_SEEDED = booleanPreferencesKey("checklists_starter_seeded")
         // Selective Sync keys
         val SELECTIVE_SYNC_FILE_PATH = stringPreferencesKey("selective_sync_github_file_path")
@@ -134,6 +138,8 @@ class AppPreferences(private val context: Context) {
             lastVaultSyncMessage = prefs[Keys.LAST_VAULT_SYNC_MESSAGE] ?: "",
             lastVaultSnapshotAt = prefs[Keys.LAST_VAULT_SNAPSHOT_AT] ?: 0L,
             lastSeenAppVersionCode = prefs[Keys.LAST_SEEN_APP_VERSION_CODE] ?: 0,
+            lastSeenChangelogVersion = prefs[Keys.LAST_SEEN_CHANGELOG_VERSION] ?: "",
+            lastDismissedUpdateVersion = prefs[Keys.LAST_DISMISSED_UPDATE_VERSION] ?: "",
             checklistsStarterSeeded = prefs[Keys.CHECKLISTS_STARTER_SEEDED] ?: false,
             selectiveSyncGitHubFilePath = prefs[Keys.SELECTIVE_SYNC_FILE_PATH]?.takeIf { it.isNotBlank() }
                 ?: DEFAULT_SELECTIVE_SYNC_GITHUB_FILE_PATH,
@@ -152,11 +158,31 @@ class AppPreferences(private val context: Context) {
         prefs[Keys.GITHUB_TOKEN_ENC].orEmpty()
     }
 
-    suspend fun markAppVersionChangelogSeen(versionCode: Int) {
+    suspend fun markAppVersionChangelogSeen(
+        versionCode: Int,
+        versionName: String = ""
+    ) {
         context.dataStore.edit { prefs ->
             val current = prefs[Keys.LAST_SEEN_APP_VERSION_CODE] ?: 0
             if (versionCode > current) {
                 prefs[Keys.LAST_SEEN_APP_VERSION_CODE] = versionCode
+            }
+            if (versionCode > 0) {
+                val cleanName = versionName.trim()
+                prefs[Keys.LAST_SEEN_CHANGELOG_VERSION] = if (cleanName.isNotEmpty()) {
+                    "$versionCode:$cleanName"
+                } else {
+                    versionCode.toString()
+                }
+            }
+        }
+    }
+
+    suspend fun markUpdatePromptDismissed(updateVersionKey: String) {
+        val cleanKey = updateVersionKey.trim()
+        if (cleanKey.isNotEmpty()) {
+            context.dataStore.edit { prefs ->
+                prefs[Keys.LAST_DISMISSED_UPDATE_VERSION] = cleanKey
             }
         }
     }

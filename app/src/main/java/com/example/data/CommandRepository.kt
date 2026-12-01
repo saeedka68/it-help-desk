@@ -7,6 +7,7 @@ import com.example.data.local.AppSettings
 import com.example.data.local.AttachmentEntity
 import com.example.data.local.AttachmentStorage
 import com.example.data.local.CatalogSnapshotStorage
+import com.example.data.local.ChangelogRepository
 import com.example.data.local.CommandCategoryEntity
 import com.example.data.local.CommandDao
 import com.example.data.local.CommandItemEntity
@@ -46,7 +47,21 @@ sealed class OnlineUpdateResult {
         val manifest: RemoteManifestDto,
         val hasNewCatalog: Boolean,
         val hasNewAppBinary: Boolean
-    ) : OnlineUpdateResult()
+    ) : OnlineUpdateResult() {
+        fun versionKey(): String {
+            val appPart = if (hasNewAppBinary) {
+                "${manifest.latestAppVersionCode}:${manifest.latestAppVersionName.trim()}"
+            } else {
+                "none"
+            }
+            val catPart = if (hasNewCatalog) {
+                manifest.catalogVersion.trim()
+            } else {
+                "none"
+            }
+            return "app=$appPart|cat=$catPart"
+        }
+    }
 
     data class UpToDate(val currentVersion: String) : OnlineUpdateResult()
     data class Error(val messageFa: String) : OnlineUpdateResult()
@@ -1138,17 +1153,8 @@ class CommandRepository(
         }
     }
 
-    private fun compareDottedVersions(v1: String, v2: String): Int {
-        val p1 = v1.split('.').map { it.toIntOrNull() ?: 0 }
-        val p2 = v2.split('.').map { it.toIntOrNull() ?: 0 }
-        val maxLen = maxOf(p1.size, p2.size)
-        for (i in 0 until maxLen) {
-            val a = p1.getOrElse(i) { 0 }
-            val b = p2.getOrElse(i) { 0 }
-            if (a != b) return a.compareTo(b)
-        }
-        return v1.compareTo(v2)
-    }
+    private fun compareDottedVersions(v1: String, v2: String): Int =
+        ChangelogRepository.compareDottedVersions(v1, v2)
 
     suspend fun checkOnlineUpdate(manifestUrl: String, currentCatalogVersion: String): OnlineUpdateResult {
         val cleanUrl = manifestUrl.trim()
@@ -1163,8 +1169,10 @@ class CommandRepository(
         return withContext(Dispatchers.IO) {
             try {
                 val manifest = updateApi.fetchManifest(requestUrl)
-                val hasNewCatalog = manifest.catalogVersion.isNotBlank() &&
-                    manifest.catalogVersion != currentCatalogVersion &&
+                val cleanRemoteCatalog = manifest.catalogVersion.trim()
+                val hasNewCatalog = cleanRemoteCatalog.isNotBlank() &&
+                    !ChangelogRepository.isCommitHashOnly(cleanRemoteCatalog) &&
+                    ChangelogRepository.compareDottedVersions(cleanRemoteCatalog, currentCatalogVersion) > 0 &&
                     (manifest.categories.isNotEmpty() || manifest.commands.isNotEmpty())
                 val hasNewApp = manifest.latestAppVersionCode > BuildConfig.VERSION_CODE
 

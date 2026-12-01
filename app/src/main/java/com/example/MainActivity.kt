@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.EventNote
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.ContactPhone
 import androidx.compose.material.icons.rounded.FactCheck
@@ -108,6 +109,8 @@ import com.example.ui.RemoteViewModel
 import com.example.ui.SelectiveSyncUiState
 import com.example.ui.TopologyUiState
 import com.example.ui.TopologyViewModel
+import com.example.ui.UtilitiesUiState
+import com.example.ui.UtilitiesViewModel
 import com.example.ui.VaultAuthAvailability
 import com.example.ui.VaultBiometricHelper
 import com.example.ui.VaultUiState
@@ -144,6 +147,7 @@ import com.example.ui.screens.SshRdpScreen
 import com.example.ui.screens.TopologyEditorDialog
 import com.example.ui.screens.TopologyScreen
 import com.example.ui.screens.UpdateAndManageScreen
+import com.example.ui.screens.UtilitiesScreen
 import com.example.ui.screens.VaultEntryEditorSheet
 import com.example.ui.screens.VaultGitHubSyncSheet
 import com.example.ui.screens.VaultImportSheet
@@ -164,6 +168,7 @@ const val ROUTE_TOPOLOGY = "topology"
 const val ROUTE_VAULT = "vault"
 const val ROUTE_IP_TOOLS = "ip_tools"
 const val ROUTE_SSH_RDP = "ssh_rdp"
+const val ROUTE_UTILITIES = "utilities"
 const val ROUTE_MANAGE = "manage"
 const val ROUTE_CATEGORY_DETAIL = "category_detail/{categoryId}"
 const val ROUTE_NOTE_EDITOR = "note_editor"
@@ -190,6 +195,7 @@ class MainActivity : FragmentActivity() {
             val topologyViewModel: TopologyViewModel = viewModel()
             val checklistViewModel: ChecklistViewModel = viewModel()
             val contactsViewModel: ContactsDirectoryViewModel = viewModel()
+            val utilitiesViewModel: UtilitiesViewModel = viewModel()
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val vaultUiState by vaultViewModel.uiState.collectAsStateWithLifecycle()
             val remoteUiState by remoteViewModel.uiState.collectAsStateWithLifecycle()
@@ -197,6 +203,7 @@ class MainActivity : FragmentActivity() {
             val topologyUiState by topologyViewModel.uiState.collectAsStateWithLifecycle()
             val checklistUiState by checklistViewModel.uiState.collectAsStateWithLifecycle()
             val contactsUiState by contactsViewModel.uiState.collectAsStateWithLifecycle()
+            val utilitiesUiState by utilitiesViewModel.uiState.collectAsStateWithLifecycle()
             val ipToolsState by viewModel.ipToolsState.collectAsStateWithLifecycle()
             val updateState by viewModel.updateUiState.collectAsStateWithLifecycle()
             val gitHubPushState by viewModel.gitHubPushUiState.collectAsStateWithLifecycle()
@@ -215,6 +222,7 @@ class MainActivity : FragmentActivity() {
                     topologyViewModel = topologyViewModel,
                     checklistViewModel = checklistViewModel,
                     contactsViewModel = contactsViewModel,
+                    utilitiesViewModel = utilitiesViewModel,
                     uiState = uiState,
                     vaultUiState = vaultUiState,
                     remoteUiState = remoteUiState,
@@ -222,6 +230,7 @@ class MainActivity : FragmentActivity() {
                     topologyUiState = topologyUiState,
                     checklistUiState = checklistUiState,
                     contactsUiState = contactsUiState,
+                    utilitiesUiState = utilitiesUiState,
                     ipToolsState = ipToolsState,
                     updateState = updateState,
                     gitHubPushState = gitHubPushState,
@@ -252,6 +261,7 @@ fun ITCommandsApp(
     topologyViewModel: TopologyViewModel,
     checklistViewModel: ChecklistViewModel,
     contactsViewModel: ContactsDirectoryViewModel,
+    utilitiesViewModel: UtilitiesViewModel,
     uiState: com.example.ui.MainUiState,
     vaultUiState: VaultUiState,
     remoteUiState: RemoteUiState,
@@ -259,6 +269,7 @@ fun ITCommandsApp(
     topologyUiState: TopologyUiState,
     checklistUiState: ChecklistsUiState,
     contactsUiState: ContactsDirectoryUiState,
+    utilitiesUiState: UtilitiesUiState,
     ipToolsState: com.example.ui.IpToolsUiState,
     updateState: com.example.ui.UpdateUiState,
     gitHubPushState: GitHubPushUiState,
@@ -285,6 +296,12 @@ fun ITCommandsApp(
 
     val latestNoteDraft = remember(noteDrafts) { noteDrafts.values.maxByOrNull { it.updatedAt } }
     val latestCommandDraft = remember(commandDrafts) { commandDrafts.values.maxByOrNull { it.updatedAt } }
+
+    // Today's date badge (auto-refreshed on app open and ON_RESUME)
+    var todayDateRefreshMillis by remember { mutableStateOf(System.currentTimeMillis()) }
+    val todayDateInfo = remember(todayDateRefreshMillis) {
+        PersianCalendarUtils.getTodayDateBadgeInfo(todayDateRefreshMillis)
+    }
 
     // App-level biometric lock state (persists across rotation while app stays in foreground)
     var appUnlockedInSession by rememberSaveable { mutableStateOf(false) }
@@ -660,9 +677,12 @@ fun ITCommandsApp(
         }
     }
 
-    // Re-lock App & Credential Vault and flush Auto-Drafts immediately on background/pause.
+    // Re-lock App & Credential Vault, flush Auto-Drafts, and refresh today's date badge on resume.
     DisposableEffect(lifecycleOwner, activity) {
         val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                todayDateRefreshMillis = System.currentTimeMillis()
+            }
             if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
                 viewModel.flushPendingDraftsNow()
             }
@@ -873,6 +893,7 @@ fun ITCommandsApp(
                     ROUTE_VAULT -> Triple("خزانه حساب‌ها", Icons.Rounded.Lock, cloudTokens.vaultStyle)
                     ROUTE_IP_TOOLS -> Triple("IP Tools", Icons.Rounded.Lan, cloudTokens.ipToolsStyle)
                     ROUTE_SSH_RDP -> Triple("SSH و Remote Desktop", Icons.Rounded.SettingsRemote, cloudTokens.remoteStyle)
+                    ROUTE_UTILITIES -> Triple("ابزارهای کاربردی", Icons.Rounded.Build, cloudTokens.utilitiesStyle)
                     ROUTE_MANAGE -> Triple("تنظیمات و همگام‌سازی", Icons.Rounded.CloudSync, cloudTokens.manageStyle)
                     else -> null
                 }
@@ -899,6 +920,7 @@ fun ITCommandsApp(
                                 HubDashboardScreen(
                                     catalogVersion = uiState.settings.catalogVersion,
                                     themeMode = uiState.settings.themeMode,
+                                    todayDateInfo = todayDateInfo,
                                     onNavigateToSection = ::navigateToSection,
                                     onCycleThemeMode = {
                                         val next = when (uiState.settings.themeMode) {
@@ -1509,6 +1531,60 @@ fun ITCommandsApp(
                                         },
                                         onCopyText = ::copyToClipboard,
                                         onShowMessage = ::showToastMessage
+                                    )
+                                }
+
+                                composable(ROUTE_UTILITIES) {
+                                    UtilitiesScreen(
+                                        uiState = utilitiesUiState,
+                                        onSelectTab = utilitiesViewModel::selectTab,
+                                        onCalcAppendToken = utilitiesViewModel::appendCalcToken,
+                                        onCalcBackspace = utilitiesViewModel::backspaceCalc,
+                                        onCalcClear = utilitiesViewModel::clearCalc,
+                                        onCalcEvaluate = utilitiesViewModel::evaluateCalc,
+                                        onCalcApplyHistory = utilitiesViewModel::applyCalcHistoryItem,
+                                        onCalcClearHistory = utilitiesViewModel::clearCalcHistory,
+                                        onPasswordOptionsChange = utilitiesViewModel::updatePasswordOptions,
+                                        onRegeneratePassword = utilitiesViewModel::regeneratePassword,
+                                        onBaseInputChange = utilitiesViewModel::updateBaseInput,
+                                        onStorageInputChange = utilitiesViewModel::updateStorageConversion,
+                                        onBandwidthInputChange = utilitiesViewModel::updateBandwidthConversion,
+                                        onJalaliInputChange = utilitiesViewModel::updateJalaliInput,
+                                        onGregorianInputChange = utilitiesViewModel::updateGregorianInput,
+                                        onSetDateConverterToday = utilitiesViewModel::setConverterToToday,
+                                        onDiffDatesChange = utilitiesViewModel::updateDiffDates,
+                                        formatDaysDifferenceFa = utilitiesViewModel::formatDaysDifferenceFa,
+                                        onBeforeTextChange = utilitiesViewModel::updateBeforeText,
+                                        onAfterTextChange = utilitiesViewModel::updateAfterText,
+                                        onRemoveDuplicatesBefore = utilitiesViewModel::removeDuplicateLinesInBeforeText,
+                                        onRemoveBlankLinesBefore = utilitiesViewModel::removeExtraBlankLinesInBeforeText,
+                                        onRemoveDuplicatesAfter = utilitiesViewModel::removeDuplicateLinesInAfterText,
+                                        onRemoveBlankLinesAfter = utilitiesViewModel::removeExtraBlankLinesInAfterText,
+                                        onSwapDiffTexts = utilitiesViewModel::swapDiffTexts,
+                                        onClearDiffTexts = utilitiesViewModel::clearDiffTexts,
+                                        onReferenceSearchChange = utilitiesViewModel::updateReferenceSearch,
+                                        onReferenceFilterSelect = utilitiesViewModel::selectReferenceFilter,
+                                        onOpenAddCustomReference = { utilitiesViewModel.openNewCustomReference() },
+                                        onOpenEditCustomReference = utilitiesViewModel::openEditCustomReference,
+                                        onRequestDeleteCustomReference = utilitiesViewModel::requestDeleteCustomReference,
+                                        onDismissDeleteCustomReference = utilitiesViewModel::dismissDeleteCustomReference,
+                                        onConfirmDeleteCustomReference = {
+                                            utilitiesViewModel.confirmDeleteCustomReference { deleted ->
+                                                showToastMessage("مورد سفارشی «${deleted.codeOrPort}» حذف شد")
+                                            }
+                                        },
+                                        onUpdateReferenceEditorForm = utilitiesViewModel::updateReferenceEditorForm,
+                                        onCloseReferenceEditor = utilitiesViewModel::closeReferenceEditor,
+                                        onSaveReferenceEditor = {
+                                            utilitiesViewModel.saveReferenceEntry { res ->
+                                                res.onSuccess { isNew ->
+                                                    showToastMessage(
+                                                        if (isNew) "مورد سفارشی جدید ذخیره شد" else "تغییرات مورد سفارشی ذخیره شد"
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        onCopyText = ::copyToClipboard
                                     )
                                 }
 

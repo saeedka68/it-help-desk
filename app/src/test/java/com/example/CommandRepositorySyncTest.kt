@@ -572,6 +572,50 @@ class CommandRepositorySyncTest {
         val upToDateRes = repoUpToDate.checkOnlineUpdate(rawUrl, "1.0.0")
         assertTrue(upToDateRes is com.example.data.OnlineUpdateResult.UpToDate)
 
+        // When remote catalog is older (e.g. 1.0.5 vs local 1.0.9) or commit-hash-only -> UpToDate (never prompt downgrade)
+        val olderCatalogApi = object : UpdateApi {
+            override suspend fun fetchManifest(manifestUrl: String): RemoteManifestDto {
+                return RemoteManifestDto(
+                    catalogVersion = "1.0.5",
+                    latestAppVersionCode = BuildConfig.VERSION_CODE,
+                    latestAppVersionName = BuildConfig.VERSION_NAME,
+                    categories = listOf(RemoteCategoryDto("c1", "Cat", "", "router", 0xFF0000FF, 0))
+                )
+            }
+        }
+        val repoOlderCatalog = CommandRepository(
+            dao = db.commandDao(),
+            preferences = prefs,
+            updateApi = olderCatalogApi,
+            moshi = moshi,
+            gitHubSyncApi = FakeGitHubSyncApi({ _, _, _, _, _ -> error("unused") }),
+            snapshotStorage = snapshotStorage,
+            tokenDecryptor = { "" }
+        )
+        val olderCatalogRes = repoOlderCatalog.checkOnlineUpdate(rawUrl, "1.0.9")
+        assertTrue(olderCatalogRes is com.example.data.OnlineUpdateResult.UpToDate)
+
+        val hashCatalogApi = object : UpdateApi {
+            override suspend fun fetchManifest(manifestUrl: String): RemoteManifestDto {
+                return RemoteManifestDto(
+                    catalogVersion = "aededa9",
+                    latestAppVersionCode = BuildConfig.VERSION_CODE,
+                    latestAppVersionName = BuildConfig.VERSION_NAME,
+                    categories = listOf(RemoteCategoryDto("c1", "Cat", "", "router", 0xFF0000FF, 0))
+                )
+            }
+        }
+        val repoHashCatalog = CommandRepository(
+            dao = db.commandDao(),
+            preferences = prefs,
+            updateApi = hashCatalogApi,
+            moshi = moshi,
+            gitHubSyncApi = FakeGitHubSyncApi({ _, _, _, _, _ -> error("unused") }),
+            snapshotStorage = snapshotStorage,
+            tokenDecryptor = { "" }
+        )
+        assertTrue(repoHashCatalog.checkOnlineUpdate(rawUrl, "1.0.0") is com.example.data.OnlineUpdateResult.UpToDate)
+
         // When server returns HTTP 404 -> friendly Persian Error without crash
         val notFoundApi = object : UpdateApi {
             override suspend fun fetchManifest(manifestUrl: String): RemoteManifestDto {
