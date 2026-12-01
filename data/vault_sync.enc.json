@@ -1,0 +1,10 @@
+{
+  "formatVersion": 1,
+  "kdf": "PBKDF2WithHmacSHA256",
+  "cipher": "AES-256-GCM",
+  "iterations": 120000,
+  "saltBase64": "r4gLqRwXeY5QuRvhwpxhhQ==",
+  "ivBase64": "T2Eg4URrTSkmWlU4",
+  "ciphertextBase64": "4ytsQtI1qc9Z/dpxfeQMgCa6Tt8hcqF2Eilx2pH/j1qoaIUXo8YAHhsLqVeNX6q18d1UXGcIW7Q/OlWFK2C+xL0BzSrj4MoMcZM=",
+  "updatedAt": 1796119245737
+}
