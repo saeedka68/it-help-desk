@@ -2,8 +2,14 @@ name: Build Android APK
 
 on:
   workflow_dispatch:
+    inputs:
+      release_notes:
+        description: "توضیحات نسخه جدید (اختیاری)"
+        required: false
+        default: ""
   push:
-    branches: [main, master]
+    tags:
+      - "v*"
 
 permissions:
   contents: write
@@ -29,7 +35,7 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Calculate dynamic version from main commit count
+      - name: Calculate release version from tag or commit count
         id: version
         run: |
           set -euo pipefail
@@ -40,9 +46,19 @@ jobs:
           else
             COMMIT_COUNT=$(git rev-list --count HEAD)
           fi
-          VERSION_CODE=$((BASE_CODE + COMMIT_COUNT))
-          VERSION_NAME="1.0.${COMMIT_COUNT}"
-          TAG="v${VERSION_NAME}"
+
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            RAW_TAG="${{ github.ref_name }}"
+            CLEAN_VER="${RAW_TAG#v}"
+            VERSION_NAME="${CLEAN_VER}"
+            VERSION_CODE=$((BASE_CODE + COMMIT_COUNT))
+            TAG="${RAW_TAG}"
+          else
+            VERSION_CODE=$((BASE_CODE + COMMIT_COUNT))
+            VERSION_NAME="1.0.${COMMIT_COUNT}"
+            TAG="v${VERSION_NAME}"
+          fi
+
           APK_NAME="IT-Toolkit-${TAG}.apk"
 
           echo "commit_count=${COMMIT_COUNT}" >> "$GITHUB_OUTPUT"
@@ -164,7 +180,6 @@ jobs:
           path: ${{ steps.apk.outputs.apk_path }}
 
       - name: Checkout Public Releases Repository
-        if: github.ref == 'refs/heads/main'
         uses: actions/checkout@v4
         with:
           repository: ${{ env.PUBLIC_RELEASES_REPO }}
@@ -173,10 +188,10 @@ jobs:
           ref: main
 
       - name: Publish GitHub Release to Public Repo
-        if: github.ref == 'refs/heads/main'
         id: release
         env:
           GH_TOKEN: ${{ secrets.RELEASES_REPO_TOKEN }}
+          CUSTOM_NOTES: ${{ inputs.release_notes }}
         run: |
           set -euo pipefail
           TAG="${{ steps.version.outputs.tag }}"
@@ -184,27 +199,29 @@ jobs:
           APK_NAME="${{ steps.version.outputs.apk_name }}"
           VERSION_CODE="${{ steps.version.outputs.version_code }}"
           VERSION_NAME="${{ steps.version.outputs.version_name }}"
+          NOTES_TEXT="${CUSTOM_NOTES:-انتشار نسخه ${VERSION_NAME} (کد نسخه: ${VERSION_CODE})}"
 
           if gh release view "$TAG" --repo "${PUBLIC_RELEASES_REPO}" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK_PATH" --repo "${PUBLIC_RELEASES_REPO}" --clobber
+            gh release edit "$TAG" --repo "${PUBLIC_RELEASES_REPO}" --notes "$NOTES_TEXT"
           else
             gh release create "$TAG" "$APK_PATH" \
               --repo "${PUBLIC_RELEASES_REPO}" \
               --target main \
               --title "IT Toolkit ${TAG}" \
-              --notes "انتشار خودکار نسخه ${VERSION_NAME} (کد نسخه: ${VERSION_CODE})"
+              --notes "$NOTES_TEXT"
           fi
 
           DOWNLOAD_URL="https://github.com/${PUBLIC_RELEASES_REPO}/releases/download/${TAG}/${APK_NAME}"
           echo "download_url=${DOWNLOAD_URL}" >> "$GITHUB_OUTPUT"
 
       - name: Update update.json and push to Public Repo
-        if: github.ref == 'refs/heads/main'
         working-directory: releases-repo
         env:
           VERSION_CODE: ${{ steps.version.outputs.version_code }}
           VERSION_NAME: ${{ steps.version.outputs.version_name }}
           DOWNLOAD_URL: ${{ steps.release.outputs.download_url }}
+          CUSTOM_NOTES: ${{ inputs.release_notes }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
@@ -227,13 +244,19 @@ jobs:
           if not isinstance(data, dict):
               data = {}
 
+          ver_name = os.environ["VERSION_NAME"]
+          ver_code = int(os.environ["VERSION_CODE"])
+          custom_notes = os.environ.get("CUSTOM_NOTES", "").strip()
+
           data.setdefault("catalogVersion", "1.0.0")
           data.setdefault("minAppVersionCode", 1)
-          data["latestAppVersionCode"] = int(os.environ["VERSION_CODE"])
-          data["latestAppVersionName"] = os.environ["VERSION_NAME"]
+          data["latestAppVersionCode"] = ver_code
+          data["latestAppVersionName"] = ver_name
           data["apkDownloadUrl"] = os.environ["DOWNLOAD_URL"]
-          if not data.get("changelogFa"):
-              data["changelogFa"] = f"نسخه {os.environ['VERSION_NAME']} آماده دریافت است."
+          if custom_notes:
+              data["changelogFa"] = custom_notes
+          elif not data.get("changelogFa"):
+              data["changelogFa"] = f"نسخه {ver_name} آماده دریافت است."
           data.setdefault("categories", [])
           data.setdefault("commands", [])
 
