@@ -7,19 +7,27 @@
       "releaseDateFa": "۱۴۰۵/۰۹/۱۱",
       "headlineFa": "پیوست فایل و راهنمای تصویری چک‌لیست‌ها، یادآور و وضعیت انجام یادداشت‌ها، خزانه چندکاربره و همگام‌سازی گزینشی",
       "features": [
-        "افزودن پشتیبانی از پیوست فایل، تصویر و PDF در چک‌لیست‌ها با پیش‌نمایش تمام‌صفحه و بکاپ کامل",
-        "افزودن یادآور زمان‌بندی‌شده با تقویم شمسی و وضعیت «انجام شده» در دفترچه یادداشت",
-        "پشتیبانی از چند IP و چند جفت نام کاربری/رمز عبور، ورود مستقیم JSON و تشخیص تکراری در خزانه حساب‌ها",
-        "همگام‌سازی گزینشی با GitHub و خودکارسازی تاریخچه نسخه‌ها"
+        "add utilities screen and automated changelog",
+        "add attachment support to checklists",
+        "add automated changelog and version tracking",
+        "add completion status to notes",
+        "upgrade vault entry structure to support multiple credentials",
+        "add note reminder system",
+        "add support for importing JSON from text",
+        "allow screenshots and add empty password support",
+        "implement multi-select and ID safety",
+        "add vault multi-select and batch delete support"
       ],
       "improvements": [
-        "اعمال لوگوی جدید Soft-3D در آیکون برنامه و بخش‌های اصلی رابط کاربری",
-        "جلوگیری از اعلان‌های تکراری به‌روزرسانی هنگام بازشدن برنامه بدون تغییر واقعی نسخه",
-        "بهبود ناوبری ویرایشگرها و پشتیبانی کامل از حالت روشن و تیره"
+        "Sync encrypted credential vault (data/vault_sync.enc.json)",
+        "Selective encrypted workspace sync (data/workspace_sync.enc.json)",
+        "update app logo presentation and styling",
+        "Update Gemini model version in workflow",
+        "Update default GEMINI_MODEL to gemini-3.8-flash",
+        "Update build-apk.yml"
       ],
       "fixes": [
-        "جلوگیری از ذخیره‌سازی تکراری در ویرایشگر و بهبود پایداری بازگشت به صفحه قبل",
-        "پایداری بررسی به‌روزرسانی و مقایسه دقیق نسخه‌های برنامه و کاتالوگ"
+        "improve editor navigation and prevent duplicate saves"
       ]
     },
     {
