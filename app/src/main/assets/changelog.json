@@ -1,6 +1,6 @@
 [
   {
-    "version": "0b6e364",
+    "version": "68e593a",
     "title": "به‌روزرسانی خودکار از کامیت‌ها",
     "newFeatures": [
       "add attachment support to checklists",
@@ -15,6 +15,8 @@
       "add JSON import functionality"
     ],
     "improvements": [
+      "Sync encrypted credential vault (data/vault_sync.enc.json)",
+      "chore: update changelog.json [skip ci]",
       "Selective encrypted workspace sync (data/workspace_sync.enc.json)",
       "chore: update changelog.json [skip ci]",
       "chore: update changelog.json [skip ci]",
@@ -22,9 +24,7 @@
       "Create generate-changelog.yml",
       "Sync update.json v1.0.9 from IT Toolkit",
       "Sync update.json v1.0.8 from IT Toolkit",
-      "refactor(ui): update app logo presentation and styling",
-      "Sync update.json v1.0.7 from IT Toolkit",
-      "Sync update.json v1.0.6 from IT Toolkit"
+      "refactor(ui): update app logo presentation and styling"
     ],
     "bugFixes": [
       "improve editor navigation and prevent duplicate saves"
