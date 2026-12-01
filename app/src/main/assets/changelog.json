@@ -1,6 +1,6 @@
 [
   {
-    "version": "47e15f2",
+    "version": "1ed4f26",
     "title": "به‌روزرسانی خودکار از کامیت‌ها",
     "newFeatures": [
       "add attachment support to checklists",
@@ -19,15 +19,13 @@
       "chore: update changelog.json [skip ci]",
       "Sync encrypted credential vault (data/vault_sync.enc.json)",
       "chore: update changelog.json [skip ci]",
+      "Sync encrypted credential vault (data/vault_sync.enc.json)",
+      "chore: update changelog.json [skip ci]",
       "Selective encrypted workspace sync (data/workspace_sync.enc.json)",
       "chore: update changelog.json [skip ci]",
       "chore: update changelog.json [skip ci]",
-      "chore: update changelog.json [skip ci]",
-      "Create generate-changelog.yml",
-      "Sync update.json v1.0.9 from IT Toolkit"
+      "chore: update changelog.json [skip ci]"
     ],
-    "bugFixes": [
-      "improve editor navigation and prevent duplicate saves"
-    ]
+    "bugFixes": []
   }
 ]
