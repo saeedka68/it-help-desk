@@ -19,9 +19,12 @@ import androidx.compose.ui.test.swipeUp
 import androidx.test.core.app.ApplicationProvider
 import java.io.ByteArrayInputStream
 import java.io.FileNotFoundException
+import com.example.data.OnlineUpdateResult
 import com.example.data.local.AppChangelogEntryDto
 import com.example.data.local.AppPreferences
+import com.example.data.local.AppSettings
 import com.example.data.local.ChangelogRepository
+import com.example.data.remote.RemoteManifestDto
 import com.example.ui.GitHubPushUiState
 import com.example.ui.MainUiState
 import com.example.ui.UpdateUiState
@@ -176,11 +179,12 @@ class ChangelogTest {
         )
 
         prefs.markAppVersionChangelogSeen(BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME)
-        prefs.markUpdatePromptDismissed("app=3:1.1|cat=none")
+        prefs.markUpdatePromptDismissed("app=3:1.1|cat=none", appVersionCode = 3)
         val savedSettings = prefs.settingsFlow.first()
         assertEquals(BuildConfig.VERSION_CODE, savedSettings.lastSeenAppVersionCode)
         assertEquals("${BuildConfig.VERSION_CODE}:${BuildConfig.VERSION_NAME}", savedSettings.lastSeenChangelogVersion)
         assertEquals("app=3:1.1|cat=none", savedSettings.lastDismissedUpdateVersion)
+        assertEquals(3, savedSettings.lastDismissedAppVersionCode)
         assertFalse(
             ChangelogRepository.shouldShowChangelogPrompt(
                 lastSeenVersionCode = savedSettings.lastSeenAppVersionCode,
@@ -189,6 +193,80 @@ class ChangelogTest {
                 currentVersionName = BuildConfig.VERSION_NAME
             )
         )
+
+        // Strict launch update prompt guard:
+        // 1) latestAppVersionCode <= BuildConfig.VERSION_CODE -> null (never triggers APK download prompt)
+        val sameCodeResult = OnlineUpdateResult.UpdateAvailable(
+            manifest = RemoteManifestDto(
+                catalogVersion = "1.0.9",
+                latestAppVersionCode = BuildConfig.VERSION_CODE,
+                latestAppVersionName = BuildConfig.VERSION_NAME,
+                apkDownloadUrl = "https://example.com/app.apk"
+            ),
+            hasNewCatalog = false,
+            hasNewAppBinary = false
+        )
+        assertNull(
+            ChangelogRepository.filterLaunchUpdatePrompt(
+                result = sameCodeResult,
+                settings = AppSettings(),
+                currentAppVersionCode = BuildConfig.VERSION_CODE
+            )
+        )
+
+        // 2) latestAppVersionCode > BuildConfig.VERSION_CODE with APK URL triggers once when not dismissed
+        val newerRelease = OnlineUpdateResult.UpdateAvailable(
+            manifest = RemoteManifestDto(
+                catalogVersion = "1.0.9",
+                latestAppVersionCode = 3,
+                latestAppVersionName = "1.1",
+                apkDownloadUrl = "https://example.com/v1.1.apk"
+            ),
+            hasNewCatalog = false,
+            hasNewAppBinary = true
+        )
+        val initialPrompt = ChangelogRepository.filterLaunchUpdatePrompt(
+            result = newerRelease,
+            settings = AppSettings(lastDismissedAppVersionCode = 0),
+            currentAppVersionCode = BuildConfig.VERSION_CODE
+        )
+        assertTrue(initialPrompt?.hasNewAppBinary == true)
+
+        // 3) After persisting lastDismissedAppVersionCode = 3, restart or catalogVersion bump never re-triggers APK prompt
+        assertNull(
+            ChangelogRepository.filterLaunchUpdatePrompt(
+                result = newerRelease,
+                settings = savedSettings,
+                currentAppVersionCode = BuildConfig.VERSION_CODE
+            )
+        )
+
+        // 4) Newer latestAppVersionCode (4) DOES trigger again
+        val evenNewerRelease = newerRelease.copy(
+            manifest = newerRelease.manifest.copy(latestAppVersionCode = 4, latestAppVersionName = "1.2")
+        )
+        assertTrue(
+            ChangelogRepository.filterLaunchUpdatePrompt(
+                result = evenNewerRelease,
+                settings = savedSettings,
+                currentAppVersionCode = BuildConfig.VERSION_CODE
+            )?.hasNewAppBinary == true
+        )
+
+        // 5) Asset changelog.json strictly aligns with AppChangelogEntryDto (no legacy "version" key)
+        val rawAssetJson = context.assets.open("changelog.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
+        val rootObj = org.json.JSONObject(rawAssetJson)
+        val arr = rootObj.getJSONArray("versions")
+        assertTrue(arr.length() >= 2)
+        val firstObj = arr.getJSONObject(0)
+        assertFalse(firstObj.has("version"))
+        assertTrue(firstObj.has("versionCode"))
+        assertTrue(firstObj.has("versionName"))
+        assertTrue(firstObj.has("releaseDateFa"))
+        assertTrue(firstObj.has("headlineFa"))
+        assertTrue(firstObj.has("features"))
+        assertTrue(firstObj.has("improvements"))
+        assertTrue(firstObj.has("fixes"))
     }
 
     @Test

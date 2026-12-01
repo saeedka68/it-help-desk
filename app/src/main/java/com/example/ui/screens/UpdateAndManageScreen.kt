@@ -586,8 +586,16 @@ fun UpdateAndManageScreen(
                                     .padding(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
+                                val updateBannerTitle = when {
+                                    updateState.hasNewCatalog && updateState.hasNewAppBinary ->
+                                        "نسخه جدید برنامه (${manifest.latestAppVersionName}) و کاتالوگ (${manifest.catalogVersion}) آماده دریافت است!"
+                                    updateState.hasNewAppBinary ->
+                                        "نسخه جدید برنامه آماده دریافت است! (نسخه ${manifest.latestAppVersionName} • کد ${manifest.latestAppVersionCode})"
+                                    else ->
+                                        "نسخه جدید دستورات آماده دریافت است! (کاتالوگ ${manifest.catalogVersion})"
+                                }
                                 Text(
-                                    text = "نسخه جدید آماده دریافت است! (کاتالوگ ${manifest.catalogVersion})",
+                                    text = updateBannerTitle,
                                     style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )

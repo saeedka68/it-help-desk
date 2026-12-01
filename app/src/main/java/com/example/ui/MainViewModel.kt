@@ -428,10 +428,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         when (val res = repository.checkOnlineUpdate(savedUrl, currentSettings.catalogVersion)) {
             is OnlineUpdateResult.UpdateAvailable -> {
-                val updateKey = res.versionKey()
-                val alreadyDismissed = currentSettings.lastDismissedUpdateVersion == updateKey
-                if (!launchUpdateDismissed && !alreadyDismissed && (res.hasNewAppBinary || res.hasNewCatalog)) {
-                    _launchUpdatePrompt.value = res
+                val filteredPrompt = ChangelogRepository.filterLaunchUpdatePrompt(
+                    result = res,
+                    settings = currentSettings,
+                    currentAppVersionCode = BuildConfig.VERSION_CODE
+                )
+                if (!launchUpdateDismissed && filteredPrompt != null) {
+                    _launchUpdatePrompt.value = filteredPrompt
+                    preferences.markUpdatePromptDismissed(
+                        updateVersionKey = res.versionKey(),
+                        appVersionCode = if (filteredPrompt.hasNewAppBinary) {
+                            filteredPrompt.manifest.latestAppVersionCode
+                        } else {
+                            0
+                        }
+                    )
                 }
             }
             is OnlineUpdateResult.UpToDate,
@@ -942,8 +953,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val result = repository.applyRemoteManifest(manifest)
             result.onSuccess { count ->
+                val currentPrompt = _launchUpdatePrompt.value
                 launchUpdateDismissed = true
                 _launchUpdatePrompt.value = null
+                if (currentPrompt != null) {
+                    preferences.markUpdatePromptDismissed(
+                        updateVersionKey = currentPrompt.versionKey(),
+                        appVersionCode = if (currentPrompt.hasNewAppBinary) manifest.latestAppVersionCode else 0
+                    )
+                }
                 _updateUiState.value = UpdateUiState.Applied(
                     "به‌روزرسانی به نسخه ${manifest.catalogVersion} با موفقیت انجام شد ($count دستور همگام‌سازی شد)."
                 )
@@ -963,8 +981,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val result = repository.applyRemoteManifest(manifest)
             result.onSuccess { count ->
+                val currentPrompt = _launchUpdatePrompt.value
                 launchUpdateDismissed = true
                 _launchUpdatePrompt.value = null
+                if (currentPrompt != null) {
+                    preferences.markUpdatePromptDismissed(
+                        updateVersionKey = currentPrompt.versionKey(),
+                        appVersionCode = if (currentPrompt.hasNewAppBinary) manifest.latestAppVersionCode else 0
+                    )
+                }
                 onSuccess("دستورات به نسخه ${manifest.catalogVersion} به‌روزرسانی شد ($count دستور).")
             }.onFailure { err ->
                 onError(err.localizedMessage ?: "خطا در به‌روزرسانی دستورات")
@@ -973,12 +998,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun dismissLaunchUpdateDialog() {
-        val dismissedKey = _launchUpdatePrompt.value?.versionKey()
+        val currentPrompt = _launchUpdatePrompt.value
+        val dismissedKey = currentPrompt?.versionKey()
+        val dismissedAppCode = if (currentPrompt?.hasNewAppBinary == true) {
+            currentPrompt.manifest.latestAppVersionCode
+        } else {
+            0
+        }
         launchUpdateDismissed = true
         _launchUpdatePrompt.value = null
-        if (!dismissedKey.isNullOrBlank()) {
+        if (!dismissedKey.isNullOrBlank() || dismissedAppCode > 0) {
             viewModelScope.launch {
-                preferences.markUpdatePromptDismissed(dismissedKey)
+                preferences.markUpdatePromptDismissed(
+                    updateVersionKey = dismissedKey.orEmpty(),
+                    appVersionCode = dismissedAppCode
+                )
             }
         }
     }

@@ -1001,11 +1001,23 @@ class CommandRepository(
                 val summaryChangelog = changelogFa?.takeIf { it.isNotBlank() }
                     ?: "به‌روزرسانی خودکار از IT Toolkit (${commands.size} دستور در ${categories.size} دسته)"
 
+                val hasRemoteApkRelease = !remoteManifest?.apkDownloadUrl.isNullOrBlank()
+                val resolvedLatestAppCode = if (hasRemoteApkRelease) {
+                    remoteManifest?.latestAppVersionCode?.takeIf { it > 0 } ?: BuildConfig.VERSION_CODE
+                } else {
+                    BuildConfig.VERSION_CODE
+                }
+                val resolvedLatestAppName = if (hasRemoteApkRelease) {
+                    remoteManifest?.latestAppVersionName?.takeIf { it.isNotBlank() } ?: BuildConfig.VERSION_NAME
+                } else {
+                    BuildConfig.VERSION_NAME
+                }
+
                 val manifest = RemoteManifestDto(
                     catalogVersion = nextCatalogVersion,
                     minAppVersionCode = remoteManifest?.minAppVersionCode ?: 1,
-                    latestAppVersionCode = remoteManifest?.latestAppVersionCode ?: BuildConfig.VERSION_CODE,
-                    latestAppVersionName = remoteManifest?.latestAppVersionName ?: BuildConfig.VERSION_NAME,
+                    latestAppVersionCode = resolvedLatestAppCode,
+                    latestAppVersionName = resolvedLatestAppName,
                     apkDownloadUrl = remoteManifest?.apkDownloadUrl,
                     changelogFa = summaryChangelog,
                     categories = categories.map { cat ->

@@ -709,4 +709,84 @@ class CommandRepositorySyncTest {
             assertTrue((eofErr as com.example.data.OnlineUpdateResult.Error).messageFa.contains("JSON"))
         }
     }
+
+    @Test
+    fun `pushCatalogToGitHub without incrementing versionCode does not bump latestAppVersionCode or trigger update download prompt`() = runBlocking {
+        prefs.saveGitHubSyncConfig(
+            repo = "saeedka68/it-help-desk",
+            branch = "main",
+            filePath = "update.json",
+            plainToken = "github_pat_test_token_123",
+            autoPushEnabled = false
+        )
+        prefs.recordGitHubPull(
+            newCatalogVersion = "1.0.9",
+            newFileSha = "sha_current",
+            keepPendingLocalChanges = true,
+            message = "ready"
+        )
+
+        // Simulate remote update.json with stale 117 and no apkDownloadUrl
+        val staleRemoteManifest = RemoteManifestDto(
+            catalogVersion = "1.0.9",
+            minAppVersionCode = 1,
+            latestAppVersionCode = 117,
+            latestAppVersionName = "1.0.17",
+            apkDownloadUrl = null
+        )
+        var pushedManifest: RemoteManifestDto? = null
+        val syncApi = FakeGitHubSyncApi(
+            getResponder = { _, _, _, _, _ ->
+                Response.success(
+                    GitHubContentFileDto(
+                        name = "update.json",
+                        path = "update.json",
+                        sha = "sha_current",
+                        content = encodeManifest(staleRemoteManifest)
+                    )
+                )
+            },
+            putResponder = { _, _, _, _, body ->
+                val decoded = String(Base64.decode(body.content, Base64.DEFAULT), Charsets.UTF_8)
+                pushedManifest = moshi.adapter(RemoteManifestDto::class.java).fromJson(decoded)
+                Response.success(
+                    GitHubPutContentResponseDto(
+                        content = GitHubContentFileDto(sha = "sha_after_push")
+                    )
+                )
+            }
+        )
+
+        val updateCheckApi = object : UpdateApi {
+            override suspend fun fetchManifest(manifestUrl: String): RemoteManifestDto {
+                return pushedManifest ?: staleRemoteManifest
+            }
+        }
+
+        val repo = CommandRepository(
+            dao = db.commandDao(),
+            preferences = prefs,
+            updateApi = updateCheckApi,
+            moshi = moshi,
+            gitHubSyncApi = syncApi,
+            snapshotStorage = snapshotStorage,
+            tokenDecryptor = { "github_pat_test_token_123" }
+        )
+        repo.ensureSeeded()
+
+        val pushResult = repo.pushCatalogToGitHub(changelogFa = "تغییر دستور محلی")
+        assertTrue(pushResult is GitHubPushResult.Success)
+        assertNotNull(pushedManifest)
+        assertEquals(BuildConfig.VERSION_CODE, pushedManifest!!.latestAppVersionCode)
+        assertEquals(BuildConfig.VERSION_NAME, pushedManifest!!.latestAppVersionName)
+
+        // After push, local catalogVersion matches pushed catalogVersion and latestAppVersionCode == BuildConfig.VERSION_CODE
+        val updatedSettings = prefs.settingsFlow.first()
+        val updateCheck = repo.checkOnlineUpdate(
+            "https://raw.githubusercontent.com/saeedka68/it-help-desk/main/update.json",
+            updatedSettings.catalogVersion
+        )
+        assertTrue(updateCheck is com.example.data.OnlineUpdateResult.UpToDate)
+    }
 }
+

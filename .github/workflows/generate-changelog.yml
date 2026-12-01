@@ -4,8 +4,11 @@ on:
   push:
     branches:
       - main
+    tags:
+      - 'v*'
     paths-ignore:
       - 'app/src/main/assets/changelog.json'
+      - 'update.json'
   workflow_dispatch:
 
 permissions:
@@ -13,6 +16,9 @@ permissions:
 
 jobs:
   build-changelog:
+    if: >-
+      (github.event.head_commit == null || !contains(github.event.head_commit.message, '[skip ci]')) &&
+      github.actor != 'github-actions[bot]'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository with full history
@@ -20,11 +26,12 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Generate app/src/main/assets/changelog.json
+      - name: Generate app/src/main/assets/changelog.json on version/tag release
         shell: bash
         env:
           BEFORE_SHA: ${{ github.event.before }}
           AFTER_SHA: ${{ github.sha }}
+          GITHUB_REF: ${{ github.ref }}
         run: |
           mkdir -p app/src/main/assets
           python3 - <<'EOF'
@@ -55,6 +62,30 @@ jobs:
                   return True
               return any(p in low for p in NOISE_SUBJECT_PATTERNS)
 
+          def parse_dotted(ver: str) -> list[int]:
+              clean = ver.strip().lstrip("vV").strip()
+              if not clean or HASH_ONLY_RE.match(clean):
+                  return []
+              parts = []
+              for seg in clean.split("."):
+                  digits = "".join(ch for ch in seg if ch.isdigit())
+                  if not digits:
+                      break
+                  parts.append(int(digits))
+              return parts
+
+          def compare_dotted(v1: str, v2: str) -> int:
+              p1, p2 = parse_dotted(v1), parse_dotted(v2)
+              if not p1 or not p2:
+                  return 0
+              max_len = max(len(p1), len(p2))
+              for i in range(max_len):
+                  a = p1[i] if i < len(p1) else 0
+                  b = p2[i] if i < len(p2) else 0
+                  if a != b:
+                      return 1 if a > b else -1
+              return 0
+
           def tehran_jalali_date() -> str:
               now_tehran = datetime.now(timezone(timedelta(hours=3, minutes=30)))
               gy, gm, gd = now_tehran.year, now_tehran.month, now_tehran.day
@@ -78,19 +109,41 @@ jobs:
               persian_digits = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
               return raw.translate(persian_digits)
 
-          def read_gradle_version() -> tuple[int, str]:
-              v_code = 2
-              v_name = "1.0"
-              if os.path.exists(GRADLE_PATH):
-                  with open(GRADLE_PATH, "r", encoding="utf-8") as f:
-                      text = f.read()
-                  m_code = re.search(r"resolvedAppVersionCode\b[^\n]*?:\s*(\d+)", text) or re.search(r"\bversionCode\s*=\s*(\d+)", text)
-                  if m_code:
-                      v_code = int(m_code.group(1))
-                  m_name = re.search(r'resolvedAppVersionName\b[^\n]*?:\s*"([^"]+)"', text) or re.search(r'\bversionName\s*=\s*"([^"]+)"', text)
-                  if m_name and m_name.group(1).strip():
-                      v_name = m_name.group(1).strip()
-              # Prefer explicit release tag on HEAD if present (e.g., v1.0.2)
+          def parse_gradle_version_text(text: str) -> tuple[int, str]:
+              v_code = 0
+              v_name = ""
+              m_code = re.search(r"resolvedAppVersionCode\b[^\n]*?:\s*(\d+)", text) or re.search(r"\bversionCode\s*=\s*(\d+)", text)
+              if m_code:
+                  v_code = int(m_code.group(1))
+              m_name = re.search(r'resolvedAppVersionName\b[^\n]*?:\s*"([^"]+)"', text) or re.search(r'\bversionName\s*=\s*"([^"]+)"', text)
+              if m_name and m_name.group(1).strip():
+                  v_name = m_name.group(1).strip()
+              return v_code, v_name
+
+          def read_gradle_version_at_ref(git_ref: str | None = None) -> tuple[int, str]:
+              text = ""
+              if git_ref is None:
+                  if os.path.exists(GRADLE_PATH):
+                      with open(GRADLE_PATH, "r", encoding="utf-8") as f:
+                          text = f.read()
+              else:
+                  try:
+                      text = subprocess.check_output(
+                          ["git", "show", f"{git_ref}:{GRADLE_PATH}"],
+                          stderr=subprocess.DEVNULL,
+                          text=True,
+                      )
+                  except Exception:
+                      return 0, ""
+              return parse_gradle_version_text(text)
+
+          def detect_exact_version_tag() -> str | None:
+              github_ref = os.environ.get("GITHUB_REF", "").strip()
+              if github_ref.startswith("refs/tags/"):
+                  tag_name = github_ref[len("refs/tags/"):].strip()
+                  m_ref = DOTTED_VER_RE.match(tag_name)
+                  if m_ref:
+                      return m_ref.group(1)
               try:
                   tag = subprocess.check_output(
                       ["git", "describe", "--tags", "--exact-match", "HEAD"],
@@ -99,10 +152,10 @@ jobs:
                   ).strip()
                   m_tag = DOTTED_VER_RE.match(tag)
                   if m_tag:
-                      v_name = m_tag.group(1)
+                      return m_tag.group(1)
               except Exception:
                   pass
-              return v_code, v_name
+              return None
 
           def load_existing_entries() -> list[dict]:
               if not os.path.exists(CHANGELOG_PATH):
@@ -114,20 +167,18 @@ jobs:
                   return []
               items = raw.get("versions", []) if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
               normalized = []
-              for idx, item in enumerate(items):
+              for item in items:
                   if not isinstance(item, dict):
                       continue
-                  raw_ver = str(item.get("version", "")).strip()
-                  ver_name = str(item.get("versionName", "")).strip() or ("" if HASH_ONLY_RE.match(raw_ver) else raw_ver)
+                  ver_name = str(item.get("versionName", "")).strip()
                   code = item.get("versionCode")
                   if not isinstance(code, int) or code <= 0:
                       continue
-                  if not ver_name:
+                  if not ver_name or HASH_ONLY_RE.match(ver_name):
                       continue
                   normalized.append({
                       "versionCode": code,
                       "versionName": ver_name,
-                      "version": ver_name,
                       "releaseDateFa": str(item.get("releaseDateFa", "")).strip(),
                       "headlineFa": str(item.get("headlineFa") or item.get("title") or "").strip(),
                       "features": [str(x).strip() for x in (item.get("features") or item.get("newFeatures") or []) if str(x).strip()],
@@ -136,55 +187,49 @@ jobs:
                   })
               return normalized
 
-          def detect_meaningful_push_changes() -> bool:
-              before_sha = os.environ.get("BEFORE_SHA", "").strip()
-              after_sha = os.environ.get("AFTER_SHA", "HEAD").strip() or "HEAD"
-              rev_range = None
-              if before_sha and set(before_sha) != {"0"}:
-                  rev_range = f"{before_sha}..{after_sha}"
-              else:
-                  try:
-                      subprocess.check_call(["git", "rev-parse", "--verify", "HEAD~1"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                      rev_range = "HEAD~1..HEAD"
-                  except Exception:
-                      return True
-
-              subjects = subprocess.check_output(
-                  ["git", "log", rev_range, "--pretty=format:%s"],
-                  text=True,
-              ).splitlines()
-              non_noise_subjects = [s.strip() for s in subjects if not is_noise_commit(s)]
-              if not non_noise_subjects:
-                  return False
-
-              changed_files = subprocess.check_output(
-                  ["git", "diff", "--name-only", rev_range],
-                  text=True,
-              ).splitlines()
-              app_code_changed = any(
-                  (f.startswith("app/src/") and f != CHANGELOG_PATH)
-                  or f == GRADLE_PATH
-                  or f == "gradle/libs.versions.toml"
-                  for f in changed_files
-              )
-              meaningful_commit = any(
-                  re.match(r"^(feat|fix|perf|refactor)(\([^)]+\))?:", s, re.IGNORECASE)
-                  for s in non_noise_subjects
-              )
-              return app_code_changed or meaningful_commit
-
-          version_code, version_name = read_gradle_version()
-          existing_entries = load_existing_entries()
-          has_current_entry = any(
-              e["versionCode"] == version_code and e["versionName"] == version_name
-              for e in existing_entries
-          )
-
-          if has_current_entry and not detect_meaningful_push_changes():
-              print(f"No meaningful app/release change for v{version_name} (code {version_code}); skipping changelog rewrite.")
+          version_code, version_name = read_gradle_version_at_ref(None)
+          if version_code <= 0 or not version_name or HASH_ONLY_RE.match(version_name):
+              print("No valid versionCode/versionName found in app/build.gradle.kts; skipping.")
               raise SystemExit(0)
 
-          # Collect commit notes since the previous tag (or recent commits) excluding automated commits
+          tag_version_name = detect_exact_version_tag()
+          is_version_tag = tag_version_name is not None
+          if tag_version_name:
+              version_name = tag_version_name
+
+          before_sha = os.environ.get("BEFORE_SHA", "").strip()
+          prev_ref = before_sha if (before_sha and set(before_sha) != {"0"}) else "HEAD~1"
+          prev_code, prev_name = read_gradle_version_at_ref(prev_ref)
+          gradle_version_increased = (
+              prev_code > 0 and (
+                  version_code > prev_code
+                  or (version_code == prev_code and prev_name and compare_dotted(version_name, prev_name) > 0)
+              )
+          )
+
+          existing_entries = load_existing_entries()
+          highest_entry = max(
+              existing_entries,
+              key=lambda e: (e["versionCode"], parse_dotted(e["versionName"])),
+              default=None,
+          )
+          exceeds_existing = (
+              highest_entry is None
+              or version_code > highest_entry["versionCode"]
+              or (
+                  version_code == highest_entry["versionCode"]
+                  and compare_dotted(version_name, highest_entry["versionName"]) > 0
+              )
+          )
+
+          if not (is_version_tag or gradle_version_increased or exceeds_existing):
+              print(
+                  f"versionCode={version_code} / versionName={version_name} did not increase and no v* tag is present; "
+                  "skipping changelog generation (never bumping latestAppVersionCode or creating commit-SHA versions)."
+              )
+              raise SystemExit(0)
+
+          # Collect commit notes since the previous tag (or recent commits) excluding automated noise commits
           log_range = ["-n", "40"]
           try:
               prev_tag = subprocess.check_output(
@@ -232,10 +277,10 @@ jobs:
           merged_improvements = (improvements or (existing_current or {}).get("improvements") or ["بهبود عملکرد و پایداری بخش‌های عملیاتی"])[:10]
           merged_fixes = (fixes or (existing_current or {}).get("fixes") or ["رفع اشکالات جزئی و بهبود پایداری رابط کاربری"])[:10]
 
+          # Exact AppChangelogEntryDto schema
           current_entry = {
               "versionCode": version_code,
               "versionName": version_name,
-              "version": version_name,
               "releaseDateFa": release_date_fa,
               "headlineFa": headline_fa,
               "features": merged_features,
@@ -248,7 +293,7 @@ jobs:
               if not (e["versionCode"] == version_code and e["versionName"] == version_name)
           ]
           all_entries = [current_entry] + other_entries
-          all_entries.sort(key=lambda e: (e["versionCode"], e["versionName"]), reverse=True)
+          all_entries.sort(key=lambda e: (e["versionCode"], parse_dotted(e["versionName"])), reverse=True)
           all_entries = all_entries[:10]
 
           with open(CHANGELOG_PATH, "w", encoding="utf-8") as f:
@@ -258,6 +303,16 @@ jobs:
 
       - name: Commit updated changelog.json if changed
         run: |
+          if [ ! -f app/src/main/assets/changelog.json ]; then
+            exit 0
+          fi
+          if git diff --quiet app/src/main/assets/changelog.json; then
+            exit 0
+          fi
+          if ! git symbolic-ref -q HEAD >/dev/null; then
+            echo "Detached tag checkout; skipping automated push to avoid non-branch push error."
+            exit 0
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add app/src/main/assets/changelog.json

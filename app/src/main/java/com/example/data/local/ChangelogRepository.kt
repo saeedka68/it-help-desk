@@ -2,6 +2,7 @@ package com.example.data.local
 
 import android.content.Context
 import com.example.BuildConfig
+import com.example.data.OnlineUpdateResult
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
@@ -113,6 +114,31 @@ object ChangelogRepository {
         return false
     }
 
+    fun filterLaunchUpdatePrompt(
+        result: OnlineUpdateResult.UpdateAvailable,
+        settings: AppSettings,
+        currentAppVersionCode: Int = BuildConfig.VERSION_CODE
+    ): OnlineUpdateResult.UpdateAvailable? {
+        val remoteAppCode = result.manifest.latestAppVersionCode
+        val hasApkUrl = !result.manifest.apkDownloadUrl.isNullOrBlank()
+        val showAppBinaryUpdate = result.hasNewAppBinary &&
+            hasApkUrl &&
+            remoteAppCode > currentAppVersionCode &&
+            remoteAppCode > settings.lastDismissedAppVersionCode
+
+        val updateKey = result.versionKey()
+        val alreadyDismissedKey = settings.lastDismissedUpdateVersion == updateKey
+        val showCatalogUpdate = result.hasNewCatalog && !alreadyDismissedKey
+
+        if (!showAppBinaryUpdate && !showCatalogUpdate) {
+            return null
+        }
+        return result.copy(
+            hasNewAppBinary = showAppBinaryUpdate,
+            hasNewCatalog = result.hasNewCatalog && (showCatalogUpdate || showAppBinaryUpdate)
+        )
+    }
+
     fun loadChangelogEntries(
         context: Context,
         remoteFallbackNote: String = ""
@@ -141,10 +167,10 @@ object ChangelogRepository {
 
         return baseList
             .distinctBy { it.versionCode to it.versionName }
-            .sortedWith(
-                compareByDescending<AppChangelogEntryDto> { it.versionCode }
-                    .thenByDescending { it.versionName }
-            )
+            .sortedWith { a, b ->
+                val codeCmp = b.versionCode.compareTo(a.versionCode)
+                if (codeCmp != 0) codeCmp else compareDottedVersions(b.versionName, a.versionName)
+            }
     }
 
     fun parseChangelogJson(rawJson: String): List<AppChangelogEntryDto>? {
@@ -157,23 +183,18 @@ object ChangelogRepository {
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
                     val rawVer = obj.optString("version").trim()
-                    val code = obj.optInt("versionCode", 0).takeIf { it > 0 }
-                        ?: if (i == 0) BuildConfig.VERSION_CODE else (BuildConfig.VERSION_CODE - i).coerceAtLeast(1)
+                    val code = obj.optInt("versionCode", 0)
                     val verName = obj.optString("versionName").trim().ifBlank {
-                        if (rawVer.isBlank() || isCommitHashOnly(rawVer)) {
-                            if (i == 0) BuildConfig.VERSION_NAME else ""
-                        } else {
-                            rawVer
-                        }
+                        if (rawVer.isBlank() || isCommitHashOnly(rawVer)) "" else rawVer
                     }
-                    if (verName.isBlank()) continue
+                    if (code <= 0 || verName.isBlank() || isCommitHashOnly(verName)) continue
                     val dateFa = obj.optString("releaseDateFa").trim()
                     val headline = obj.optString("headlineFa").trim().ifBlank {
                         obj.optString("title").trim()
                     }
-                    val features = jsonArrayToStrings(obj.optJSONArray("newFeatures") ?: obj.optJSONArray("features"))
+                    val features = jsonArrayToStrings(obj.optJSONArray("features") ?: obj.optJSONArray("newFeatures"))
                     val improvements = jsonArrayToStrings(obj.optJSONArray("improvements"))
-                    val fixes = jsonArrayToStrings(obj.optJSONArray("bugFixes") ?: obj.optJSONArray("fixes"))
+                    val fixes = jsonArrayToStrings(obj.optJSONArray("fixes") ?: obj.optJSONArray("bugFixes"))
                     list.add(
                         AppChangelogEntryDto(
                             versionCode = code,
@@ -186,7 +207,10 @@ object ChangelogRepository {
                         )
                     )
                 }
-                list.takeIf { it.isNotEmpty() }?.sortedByDescending { it.versionCode }
+                list.takeIf { it.isNotEmpty() }?.sortedWith { a, b ->
+                    val codeCmp = b.versionCode.compareTo(a.versionCode)
+                    if (codeCmp != 0) codeCmp else compareDottedVersions(b.versionName, a.versionName)
+                }
             }.getOrNull()
         }
         return runCatching {
@@ -195,7 +219,7 @@ object ChangelogRepository {
             bundle?.versions
                 ?.mapNotNull { item ->
                     val cleanName = item.versionName.trim()
-                    if (item.versionCode <= 0 || cleanName.isBlank()) {
+                    if (item.versionCode <= 0 || cleanName.isBlank() || isCommitHashOnly(cleanName)) {
                         null
                     } else {
                         item.copy(
@@ -209,7 +233,10 @@ object ChangelogRepository {
                     }
                 }
                 ?.takeIf { it.isNotEmpty() }
-                ?.sortedByDescending { it.versionCode }
+                ?.sortedWith { a, b ->
+                    val codeCmp = b.versionCode.compareTo(a.versionCode)
+                    if (codeCmp != 0) codeCmp else compareDottedVersions(b.versionName, a.versionName)
+                }
         }.getOrNull()
     }
 

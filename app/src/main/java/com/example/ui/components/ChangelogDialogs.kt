@@ -47,6 +47,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.BuildConfig
 import com.example.data.local.AppChangelogEntryDto
+import com.example.data.local.ChangelogRepository
 import com.example.ui.theme.LocalCloudTokens
 
 @Composable
@@ -58,10 +59,13 @@ fun ChangelogHistoryDialog(
 ) {
     val cloudTokens = LocalCloudTokens.current
     val sortedEntries = remember(entries) {
-        entries.sortedWith(
-            compareByDescending<AppChangelogEntryDto> { it.versionCode }
-                .thenByDescending { it.versionName }
-        )
+        entries.sortedWith { a, b ->
+            val codeCmp = b.versionCode.compareTo(a.versionCode)
+            if (codeCmp != 0) codeCmp else ChangelogRepository.compareDottedVersions(b.versionName, a.versionName)
+        }
+    }
+    val hasExactCodeMatch = remember(sortedEntries, currentVersionCode) {
+        sortedEntries.any { it.versionCode == currentVersionCode }
     }
 
     Dialog(
@@ -187,9 +191,12 @@ fun ChangelogHistoryDialog(
                                 items = sortedEntries,
                                 key = { "${it.versionCode}_${it.versionName}" }
                             ) { entry ->
-                                val isCurrent = entry.versionCode == currentVersionCode ||
-                                    (currentVersionName.isNotBlank() &&
-                                        entry.versionName.equals(currentVersionName, ignoreCase = true))
+                                val isCurrent = if (hasExactCodeMatch) {
+                                    entry.versionCode == currentVersionCode
+                                } else {
+                                    currentVersionName.isNotBlank() &&
+                                        entry.versionName.equals(currentVersionName, ignoreCase = true)
+                                }
                                 ChangelogVersionCard(
                                     entry = entry,
                                     isCurrent = isCurrent,
