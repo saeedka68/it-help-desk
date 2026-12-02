@@ -24,16 +24,26 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.local.AppDatabase
 import com.example.data.local.AppPreferences
+import com.example.data.local.CommandItemEntity
 import com.example.data.local.FullBackupManager
 import com.example.data.local.NavigationDisplayMode
 import com.example.data.local.NoteEntity
 import com.example.data.local.NoteFollowUp
 import com.example.data.local.NoteFollowUpCodec
 import com.example.data.local.NoteFollowUpStatus
+import com.example.data.local.PersianCalendarUtils
+import com.example.ui.ContactsDirectoryUiState
+import com.example.ui.ContractsUiState
+import com.example.ui.MainUiState
+import com.example.ui.VaultUiState
 import com.example.ui.components.ConfigurableBottomNavigationBar
 import com.example.ui.components.ConfigurableTopNavigationChrome
 import com.example.ui.components.HubSectionCard
+import com.example.ui.components.TelegramFolderCounts
+import com.example.ui.components.TelegramFolderTab
 import com.example.ui.screens.HubDashboardScreen
+import com.example.ui.screens.TelegramAllOverviewFeed
+import com.example.ui.screens.TelegramCommandsDirectList
 import com.example.ui.theme.ITCommandsTheme
 import com.example.ui.theme.LocalCloudTokens
 import com.example.ui.theme.ThemeMode
@@ -141,7 +151,22 @@ class NavigationModesAndPreferencesTest {
     fun `ConfigurableNavigationChrome renders TelegramTabs TopFilterChips QuickDrawer and CompactBottomBar`() {
         var modeState by mutableStateOf(NavigationDisplayMode.TELEGRAM_TABS)
         var routeState by mutableStateOf("hub")
+        var selectedFolder by mutableStateOf(TelegramFolderTab.ALL)
         var globalSearchOpened = 0
+        var vaultToggleCount = 0
+        var themeCycleCount = 0
+
+        val counts = TelegramFolderCounts(
+            commands = 12,
+            notes = 4,
+            contracts = 3,
+            urgentContracts = 1,
+            checklists = 2,
+            contacts = 6,
+            vault = 8,
+            networkItems = 5,
+            hasPendingSync = true
+        )
 
         composeRule.setContent {
             ITCommandsTheme(themeMode = ThemeMode.LIGHT) {
@@ -150,31 +175,75 @@ class NavigationModesAndPreferencesTest {
                         navigationMode = modeState,
                         currentRoute = routeState,
                         onSelectRoute = { routeState = it },
-                        onBackToHub = { routeState = "hub" },
-                        onOpenGlobalSearch = { globalSearchOpened++ }
+                        onBackToHub = {
+                            routeState = "hub"
+                            selectedFolder = TelegramFolderTab.ALL
+                        },
+                        onOpenGlobalSearch = { globalSearchOpened++ },
+                        selectedTelegramFolder = selectedFolder,
+                        onSelectTelegramFolder = { folder ->
+                            selectedFolder = folder
+                            routeState = "hub"
+                        },
+                        telegramFolderCounts = counts,
+                        isVaultUnlocked = false,
+                        onToggleVaultLock = { vaultToggleCount++ },
+                        onCycleThemeMode = { themeCycleCount++ },
+                        onChangeNavigationDisplayMode = { modeState = it }
                     )
                     ConfigurableBottomNavigationBar(
                         navigationMode = modeState,
                         currentRoute = routeState,
                         onSelectRoute = { routeState = it },
-                        onBackToHub = { routeState = "hub" },
-                        onOpenGlobalSearch = { globalSearchOpened++ }
+                        onBackToHub = {
+                            routeState = "hub"
+                            selectedFolder = TelegramFolderTab.ALL
+                        },
+                        onOpenGlobalSearch = { globalSearchOpened++ },
+                        selectedTelegramFolder = selectedFolder,
+                        onSelectTelegramFolder = { folder ->
+                            selectedFolder = folder
+                            routeState = "hub"
+                        },
+                        telegramFolderCounts = counts,
+                        isVaultUnlocked = false
                     )
                 }
             }
         }
 
-        // TELEGRAM_TABS
+        // TELEGRAM_TABS dual-tier top bar + 4-tab bottom bar
+        composeRule.onNodeWithTag("nav_telegram_compact_topbar").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_telegram_app_title").assertIsDisplayed()
+        composeRule.onNodeWithText("IT Toolkit").assertIsDisplayed()
         composeRule.onNodeWithTag("nav_telegram_tabs_bar").assertIsDisplayed()
         composeRule.onNodeWithTag("nav_telegram_tab_hub").assertIsSelected()
         composeRule.onNodeWithTag("nav_telegram_active_indicator_hub").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_telegram_badge_notes").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("nav_telegram_bottom_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_telegram_bottom_home").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_telegram_bottom_contacts").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_telegram_bottom_vault").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_telegram_bottom_manage").assertIsDisplayed()
+
         composeRule.onNodeWithTag("nav_telegram_tab_notes").performClick()
-        assertEquals("notes", routeState)
+        assertEquals(TelegramFolderTab.NOTES, selectedFolder)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("nav_telegram_tab_notes").assertIsSelected()
         composeRule.onNodeWithTag("nav_telegram_active_indicator_notes").assertIsDisplayed()
+
         composeRule.onNodeWithTag("nav_telegram_search_btn").performClick()
         assertEquals(1, globalSearchOpened)
+
+        composeRule.onNodeWithTag("nav_telegram_vault_lock_btn").performClick()
+        assertEquals(1, vaultToggleCount)
+
+        composeRule.onNodeWithTag("nav_telegram_overflow_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("nav_telegram_overflow_menu").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_telegram_menu_theme").performClick()
+        assertEquals(1, themeCycleCount)
 
         // TOP_FILTER_CHIPS
         modeState = NavigationDisplayMode.TOP_FILTER_CHIPS
@@ -268,5 +337,100 @@ class NavigationModesAndPreferencesTest {
         composeRule.onNodeWithText("نگهداری امن رمزها با Keystore و ورود بیومتریک").assertIsDisplayed()
         composeRule.onNodeWithTag("hub_card_vault").performClick()
         assertEquals("vault", navigatedRoute)
+    }
+
+    @Test
+    fun `TelegramAllOverviewFeed and TelegramCommandsDirectList render direct content without hub hero`() {
+        val sampleCmd = CommandItemEntity(
+            id = "cmd_ping_1",
+            categoryId = "net",
+            command = "ping 8.8.8.8",
+            titleFa = "تست پینگ گوگل",
+            descriptionFa = "بررسی اتصال اینترنت",
+            isFavorite = true
+        )
+        val sampleNote = NoteEntity(
+            id = "note_tg_1",
+            title = "یادداشت مهم سرور",
+            content = "بررسی سرویس DNS",
+            isPinned = true
+        )
+        val mainState = MainUiState(
+            isLoading = false,
+            allCommands = listOf(sampleCmd),
+            allNotes = listOf(sampleNote)
+        )
+
+        composeRule.setContent {
+            ITCommandsTheme(themeMode = ThemeMode.DARK) {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    TelegramAllOverviewFeed(
+                        uiState = mainState,
+                        contractUiState = ContractsUiState(),
+                        checklistCount = 0,
+                        checklists = emptyList(),
+                        contactsUiState = ContactsDirectoryUiState(),
+                        vaultUiState = VaultUiState(),
+                        todayDateInfo = PersianCalendarUtils.getTodayDateBadgeInfo(),
+                        onSelectFolder = {},
+                        onOpenFavoritesRoute = {},
+                        onOpenUtilitiesRoute = {},
+                        onOpenManageRoute = {},
+                        onCopyCommand = {},
+                        onOpenNote = {},
+                        onOpenContact = {},
+                        onCopyText = { _, _ -> },
+                        onRequestUnlockVault = {}
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("telegram_all_overview_feed").assertIsDisplayed()
+        composeRule.onNodeWithTag("telegram_today_date_pill").assertIsDisplayed()
+        composeRule.onNodeWithText("صفحه مرکزی IT Toolkit").assertDoesNotExist()
+        composeRule.onNodeWithText("یادداشت مهم سرور").assertIsDisplayed()
+    }
+
+    @Test
+    fun `TelegramCommandsDirectList filters and shows command cards directly`() {
+        val sampleCmd = CommandItemEntity(
+            id = "cmd_direct_1",
+            categoryId = "net",
+            command = "ipconfig /flushdns",
+            titleFa = "پاکسازی کش DNS",
+            descriptionFa = "پاک کردن حافظه DNS در ویندوز"
+        )
+        var searchState by mutableStateOf("")
+
+        composeRule.setContent {
+            ITCommandsTheme(themeMode = ThemeMode.LIGHT) {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    TelegramCommandsDirectList(
+                        uiState = MainUiState(
+                            isLoading = false,
+                            allCommands = listOf(sampleCmd),
+                            searchQuery = searchState
+                        ),
+                        onSearchQueryChange = { searchState = it },
+                        onCopyCommand = {},
+                        onShareCommand = {},
+                        onToggleFavorite = {},
+                        onEditCommand = {},
+                        onDeleteCommand = {},
+                        onCustomizeParams = { _, _ -> },
+                        onAttachMedia = {},
+                        onViewAttachment = {},
+                        onDeleteAttachment = {},
+                        onAddNoteForCommand = {},
+                        onAddCommand = {}
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("telegram_commands_search_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("telegram_commands_direct_list").assertIsDisplayed()
+        composeRule.onNodeWithText("پاکسازی کش DNS").assertIsDisplayed()
     }
 }

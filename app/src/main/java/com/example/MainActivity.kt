@@ -124,6 +124,9 @@ import com.example.ui.components.ConfigurableBottomNavigationBar
 import com.example.ui.components.ConfigurableTopNavigationChrome
 import com.example.ui.components.ImageViewerDialog
 import com.example.ui.components.SkyCloudBackdrop
+import com.example.ui.components.TelegramFolderCounts
+import com.example.ui.components.TelegramFolderTab
+import com.example.ui.components.TelegramNetworkSubTab
 import com.example.ui.components.TextFileViewerDialog
 import com.example.ui.components.TopologyViewerDialog
 import com.example.ui.components.WhatsNewAfterUpdateDialog
@@ -150,6 +153,7 @@ import com.example.ui.screens.NoteEditorScreen
 import com.example.ui.screens.NotesScreen
 import com.example.ui.screens.ParameterBuilderSheet
 import com.example.ui.screens.SshRdpScreen
+import com.example.ui.screens.TelegramWorkspaceHost
 import com.example.ui.screens.TopologyEditorDialog
 import com.example.ui.screens.TopologyScreen
 import com.example.ui.screens.UpdateAndManageScreen
@@ -637,22 +641,68 @@ fun ITCommandsApp(
     val currentRoute = navBackStackEntry?.destination?.route
     val isImeVisible = WindowInsets.isImeVisible
     var isVaultSearchFocused by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(currentRoute) {
-        if (currentRoute != ROUTE_VAULT && isVaultSearchFocused) {
+    var selectedTelegramFolder by rememberSaveable { mutableStateOf(TelegramFolderTab.ALL) }
+    var selectedTelegramNetworkSubTab by rememberSaveable { mutableStateOf(TelegramNetworkSubTab.IP_TOOLS) }
+    val isTelegramMode = uiState.settings.navigationDisplayMode == com.example.data.local.NavigationDisplayMode.TELEGRAM_TABS
+
+    val telegramFolderCounts = remember(
+        uiState.allCommands.size,
+        uiState.allNotes.size,
+        contractUiState.allItemsSorted.size,
+        contractUiState.summary.expiredCount,
+        contractUiState.summary.expiringSoonCount,
+        checklistUiState.items.size,
+        contactsUiState.allContacts.size,
+        vaultUiState.entries.size,
+        remoteUiState.sshProfiles.size,
+        remoteUiState.rdpProfiles.size,
+        topologyUiState.allMaps.size,
+        uiState.settings.hasPendingLocalChanges,
+        uiState.settings.hasPendingVaultChanges
+    ) {
+        TelegramFolderCounts(
+            commands = uiState.allCommands.size,
+            notes = uiState.allNotes.size,
+            contracts = contractUiState.allItemsSorted.size,
+            urgentContracts = contractUiState.summary.expiredCount +
+                contractUiState.summary.expiringSoonCount,
+            checklists = checklistUiState.items.size,
+            contacts = contactsUiState.allContacts.size,
+            vault = vaultUiState.entries.size,
+            networkItems = remoteUiState.sshProfiles.size +
+                remoteUiState.rdpProfiles.size +
+                topologyUiState.allMaps.size,
+            hasPendingSync = uiState.settings.hasPendingLocalChanges ||
+                uiState.settings.hasPendingVaultChanges
+        )
+    }
+
+    LaunchedEffect(currentRoute, selectedTelegramFolder, isTelegramMode) {
+        val onVaultView = currentRoute == ROUTE_VAULT ||
+            (isTelegramMode && currentRoute == ROUTE_HUB && selectedTelegramFolder == TelegramFolderTab.VAULT)
+        if (!onVaultView && isVaultSearchFocused) {
             isVaultSearchFocused = false
         }
     }
-    val showAddCommandFab = currentRoute == ROUTE_MENU || currentRoute?.startsWith("category_detail") == true
-    val showAddNoteFab = currentRoute == ROUTE_NOTES
-    val showAddVaultFab = currentRoute == ROUTE_VAULT &&
+    val activeTelegramTab = if (isTelegramMode && currentRoute == ROUTE_HUB) selectedTelegramFolder else null
+    val showAddCommandFab = currentRoute == ROUTE_MENU ||
+        currentRoute?.startsWith("category_detail") == true ||
+        activeTelegramTab == TelegramFolderTab.COMMANDS
+    val showAddNoteFab = currentRoute == ROUTE_NOTES ||
+        activeTelegramTab == TelegramFolderTab.NOTES
+    val showAddVaultFab = (currentRoute == ROUTE_VAULT || activeTelegramTab == TelegramFolderTab.VAULT) &&
         vaultUiState.isUnlocked &&
         !vaultUiState.isMultiSelectMode &&
         !isImeVisible &&
         !isVaultSearchFocused
-    val showAddContractFab = currentRoute == ROUTE_CONTRACTS
-    val showAddTopologyFab = currentRoute == ROUTE_TOPOLOGY
-    val showAddChecklistFab = currentRoute == ROUTE_CHECKLISTS
-    val showAddContactFab = currentRoute == ROUTE_CONTACTS
+    val showAddContractFab = currentRoute == ROUTE_CONTRACTS ||
+        activeTelegramTab == TelegramFolderTab.CONTRACTS
+    val showAddTopologyFab = currentRoute == ROUTE_TOPOLOGY ||
+        (activeTelegramTab == TelegramFolderTab.NETWORK && selectedTelegramNetworkSubTab == TelegramNetworkSubTab.TOPOLOGY)
+    val showAddChecklistFab = currentRoute == ROUTE_CHECKLISTS ||
+        activeTelegramTab == TelegramFolderTab.CHECKLISTS
+    val showAddContactFab = currentRoute == ROUTE_CONTACTS ||
+        activeTelegramTab == TelegramFolderTab.CONTACTS
 
     fun triggerAppUnlock() {
         val hostActivity = activity
@@ -805,8 +855,47 @@ fun ITCommandsApp(
         }
     }
 
+    fun selectTelegramFolder(folder: TelegramFolderTab) {
+        viewModel.setHighlightedCommand(null)
+        selectedTelegramFolder = folder
+        if (navController.currentDestination?.route != ROUTE_HUB) {
+            val popped = navController.popBackStack(ROUTE_HUB, inclusive = false)
+            if (!popped) {
+                navController.navigate(ROUTE_HUB) {
+                    popUpTo(ROUTE_HUB) { inclusive = false }
+                    launchSingleTop = true
+                }
+            }
+        }
+    }
+
     fun navigateToSection(route: String) {
         viewModel.setHighlightedCommand(null)
+        if (uiState.settings.navigationDisplayMode == com.example.data.local.NavigationDisplayMode.TELEGRAM_TABS) {
+            val mappedFolder = when (route) {
+                ROUTE_IP_TOOLS -> {
+                    selectedTelegramNetworkSubTab = TelegramNetworkSubTab.IP_TOOLS
+                    TelegramFolderTab.NETWORK
+                }
+                ROUTE_SSH_RDP -> {
+                    selectedTelegramNetworkSubTab = TelegramNetworkSubTab.SSH_RDP
+                    TelegramFolderTab.NETWORK
+                }
+                ROUTE_TOPOLOGY -> {
+                    selectedTelegramNetworkSubTab = TelegramNetworkSubTab.TOPOLOGY
+                    TelegramFolderTab.NETWORK
+                }
+                ROUTE_UTILITIES -> {
+                    selectedTelegramNetworkSubTab = TelegramNetworkSubTab.UTILITIES
+                    TelegramFolderTab.NETWORK
+                }
+                else -> TelegramFolderTab.fromRoute(route)
+            }
+            if (mappedFolder != null) {
+                selectTelegramFolder(mappedFolder)
+                return
+            }
+        }
         if (navController.currentDestination?.route == route) return
         navController.navigate(route) {
             popUpTo(ROUTE_HUB) { inclusive = false }
@@ -816,6 +905,9 @@ fun ITCommandsApp(
 
     fun navigateBackToHub() {
         viewModel.setHighlightedCommand(null)
+        if (uiState.settings.navigationDisplayMode == com.example.data.local.NavigationDisplayMode.TELEGRAM_TABS) {
+            selectedTelegramFolder = TelegramFolderTab.ALL
+        }
         if (navController.currentDestination?.route == ROUTE_HUB) return
         val popped = navController.popBackStack(ROUTE_HUB, inclusive = false)
         if (!popped) {
@@ -838,7 +930,11 @@ fun ITCommandsApp(
                         currentRoute = currentRoute,
                         onSelectRoute = ::navigateToSection,
                         onBackToHub = ::navigateBackToHub,
-                        onOpenGlobalSearch = { showGlobalSearchDialog = true }
+                        onOpenGlobalSearch = { showGlobalSearchDialog = true },
+                        selectedTelegramFolder = selectedTelegramFolder,
+                        onSelectTelegramFolder = ::selectTelegramFolder,
+                        telegramFolderCounts = telegramFolderCounts,
+                        isVaultUnlocked = vaultUiState.isUnlocked
                     )
                 }
             },
@@ -979,7 +1075,32 @@ fun ITCommandsApp(
                     currentRoute = currentRoute,
                     onSelectRoute = ::navigateToSection,
                     onBackToHub = ::navigateBackToHub,
-                    onOpenGlobalSearch = { showGlobalSearchDialog = true }
+                    onOpenGlobalSearch = { showGlobalSearchDialog = true },
+                    selectedTelegramFolder = selectedTelegramFolder,
+                    onSelectTelegramFolder = ::selectTelegramFolder,
+                    telegramFolderCounts = telegramFolderCounts,
+                    isVaultUnlocked = vaultUiState.isUnlocked,
+                    onToggleVaultLock = {
+                        if (vaultUiState.isUnlocked) {
+                            vaultViewModel.lockVault()
+                            showToastMessage("خزانه حساب‌ها قفل شد.")
+                        } else {
+                            selectTelegramFolder(TelegramFolderTab.VAULT)
+                            triggerVaultUnlock()
+                        }
+                    },
+                    themeMode = uiState.settings.themeMode,
+                    onCycleThemeMode = {
+                        val next = when (uiState.settings.themeMode) {
+                            ThemeMode.SYSTEM -> ThemeMode.LIGHT
+                            ThemeMode.LIGHT -> ThemeMode.DARK
+                            ThemeMode.DARK -> ThemeMode.SYSTEM
+                        }
+                        viewModel.setThemeMode(next)
+                    },
+                    onOpenUtilities = { navigateToSection(ROUTE_UTILITIES) },
+                    onOpenChangelog = { showChangelogDialog = true },
+                    onChangeNavigationDisplayMode = viewModel::setNavigationDisplayMode
                 )
 
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -992,25 +1113,87 @@ fun ITCommandsApp(
                             modifier = Modifier.fillMaxSize()
                         ) {
                             composable(ROUTE_HUB) {
-                                HubDashboardScreen(
-                                    catalogVersion = uiState.settings.catalogVersion,
-                                    themeMode = uiState.settings.themeMode,
-                                    todayDateInfo = todayDateInfo,
-                                    onNavigateToSection = ::navigateToSection,
-                                    onCycleThemeMode = {
-                                        val next = when (uiState.settings.themeMode) {
-                                            ThemeMode.SYSTEM -> ThemeMode.LIGHT
-                                            ThemeMode.LIGHT -> ThemeMode.DARK
-                                            ThemeMode.DARK -> ThemeMode.SYSTEM
-                                        }
-                                        viewModel.setThemeMode(next)
-                                    },
-                                    onOpenChangelog = { showChangelogDialog = true },
-                                    compactCardDensity = uiState.settings.compactCardDensity,
-                                    onOpenGlobalSearch = { showGlobalSearchDialog = true },
-                                    navigationDisplayMode = uiState.settings.navigationDisplayMode,
-                                    onChangeNavigationDisplayMode = viewModel::setNavigationDisplayMode
-                                )
+                                if (isTelegramMode) {
+                                    TelegramWorkspaceHost(
+                                        selectedFolder = selectedTelegramFolder,
+                                        onFolderSelected = { selectedTelegramFolder = it },
+                                        selectedNetworkSubTab = selectedTelegramNetworkSubTab,
+                                        onSelectNetworkSubTab = { selectedTelegramNetworkSubTab = it },
+                                        todayDateInfo = todayDateInfo,
+                                        viewModel = viewModel,
+                                        vaultViewModel = vaultViewModel,
+                                        remoteViewModel = remoteViewModel,
+                                        contractViewModel = contractViewModel,
+                                        topologyViewModel = topologyViewModel,
+                                        checklistViewModel = checklistViewModel,
+                                        contactsViewModel = contactsViewModel,
+                                        utilitiesViewModel = utilitiesViewModel,
+                                        uiState = uiState,
+                                        vaultUiState = vaultUiState,
+                                        remoteUiState = remoteUiState,
+                                        contractUiState = contractUiState,
+                                        topologyUiState = topologyUiState,
+                                        checklistUiState = checklistUiState,
+                                        contactsUiState = contactsUiState,
+                                        utilitiesUiState = utilitiesUiState,
+                                        ipToolsState = ipToolsState,
+                                        onNavigateToSection = ::navigateToSection,
+                                        onOpenCategoryDetail = { catId, highlightedId ->
+                                            viewModel.setHighlightedCommand(highlightedId)
+                                            navController.navigate("category_detail/$catId") {
+                                                launchSingleTop = true
+                                            }
+                                        },
+                                        onOpenNewCommand = ::openNewCommand,
+                                        onOpenEditCommand = ::openEditCommand,
+                                        onOpenNewNote = ::openNewNote,
+                                        onOpenEditNote = ::openEditNote,
+                                        onDeleteCommandTarget = { cmd -> deleteCommandTarget = cmd },
+                                        onCustomizeParams = { cmd, params -> parameterTarget = cmd to params },
+                                        onAttachMedia = { cmd -> attachChoiceTarget = cmd },
+                                        onViewAttachment = ::handleViewAttachment,
+                                        onDeleteAttachment = ::handleDeleteAttachment,
+                                        onOpenChecklistAttachment = ::handleOpenChecklistAttachment,
+                                        onRequestVaultUnlock = ::triggerVaultUnlock,
+                                        onOpenVaultImportSheet = { showVaultImportSheet = true },
+                                        onOpenVaultSyncSheet = { showVaultSyncSheet = true },
+                                        onOpenVaultExportDialog = { showVaultExportDialog = true },
+                                        onVaultSearchFocusChanged = { focused -> isVaultSearchFocused = focused },
+                                        onPickSshPrivateKey = {
+                                            viewModel.awaitingExternalPicker = true
+                                            sshPrivateKeyPickerLauncher.launch(arrayOf("*/*"))
+                                        },
+                                        onOpenTopologyViewer = { map -> viewingTopologyId = map.id },
+                                        onClearViewingTopologyIdIfMatches = { deletedId ->
+                                            if (viewingTopologyId == deletedId) {
+                                                viewingTopologyId = null
+                                            }
+                                        },
+                                        onCopyToClipboard = ::copyToClipboard,
+                                        onShareCommandText = ::shareCommandText,
+                                        onShowToastMessage = ::showToastMessage
+                                    )
+                                } else {
+                                    HubDashboardScreen(
+                                        catalogVersion = uiState.settings.catalogVersion,
+                                        themeMode = uiState.settings.themeMode,
+                                        todayDateInfo = todayDateInfo,
+                                        onNavigateToSection = ::navigateToSection,
+                                        onCycleThemeMode = {
+                                            val next = when (uiState.settings.themeMode) {
+                                                ThemeMode.SYSTEM -> ThemeMode.LIGHT
+                                                ThemeMode.LIGHT -> ThemeMode.DARK
+                                                ThemeMode.DARK -> ThemeMode.SYSTEM
+                                            }
+                                            viewModel.setThemeMode(next)
+                                        },
+                                        onOpenChangelog = { showChangelogDialog = true },
+                                        compactCardDensity = uiState.settings.compactCardDensity,
+                                        onOpenGlobalSearch = { showGlobalSearchDialog = true },
+                                        navigationDisplayMode = uiState.settings.navigationDisplayMode,
+                                        onChangeNavigationDisplayMode = viewModel::setNavigationDisplayMode
+                                    )
+                                }
                             }
 
                             composable(ROUTE_MENU) {

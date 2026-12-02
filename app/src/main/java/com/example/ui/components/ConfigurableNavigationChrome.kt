@@ -79,6 +79,7 @@ import com.example.data.local.NavigationDisplayMode
 import com.example.ui.theme.CloudThemeTokens
 import com.example.ui.theme.LocalCloudTokens
 import com.example.ui.theme.Soft3DSectionStyle
+import com.example.ui.theme.ThemeMode
 
 data class NavSectionMeta(
     val route: String,
@@ -117,7 +118,19 @@ fun ConfigurableTopNavigationChrome(
     currentRoute: String?,
     onSelectRoute: (String) -> Unit,
     onBackToHub: () -> Unit,
-    onOpenGlobalSearch: () -> Unit
+    onOpenGlobalSearch: () -> Unit,
+    selectedTelegramFolder: TelegramFolderTab = TelegramFolderTab.ALL,
+    onSelectTelegramFolder: (TelegramFolderTab) -> Unit = { folder ->
+        if (folder == TelegramFolderTab.ALL) onBackToHub() else onSelectRoute(folder.route)
+    },
+    telegramFolderCounts: TelegramFolderCounts = TelegramFolderCounts(),
+    isVaultUnlocked: Boolean = false,
+    onToggleVaultLock: () -> Unit = { onSelectRoute("vault") },
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
+    onCycleThemeMode: () -> Unit = {},
+    onOpenUtilities: () -> Unit = { onSelectRoute("utilities") },
+    onOpenChangelog: () -> Unit = {},
+    onChangeNavigationDisplayMode: (NavigationDisplayMode) -> Unit = {}
 ) {
     if (currentRoute == "command_editor" || currentRoute == "note_editor") return
 
@@ -146,120 +159,21 @@ fun ConfigurableTopNavigationChrome(
         }
 
         NavigationDisplayMode.TELEGRAM_TABS -> {
-            val rowState = rememberLazyListState()
-            val selectedIndex = sections.indexOfFirst { it.route == effectiveRoute }.coerceAtLeast(0)
-            LaunchedEffect(selectedIndex) {
-                rowState.animateScrollToItem(selectedIndex)
-            }
-
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                        .testTag("nav_telegram_tabs_bar"),
-                    shape = RoundedCornerShape(20.dp),
-                    color = cloudTokens.cloudSurface.copy(alpha = 0.96f),
-                    shadowElevation = 6.dp,
-                    border = BorderStroke(
-                        1.dp,
-                        MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 5.dp, horizontal = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(
-                            onClick = onOpenGlobalSearch,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("nav_telegram_search_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = "جستجوی سراسری",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-
-                        LazyRow(
-                            state = rowState,
-                            modifier = Modifier.weight(1f),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            contentPadding = PaddingValues(horizontal = 4.dp)
-                        ) {
-                            items(sections, key = { it.route }) { section ->
-                                val isSelected = section.route == effectiveRoute
-                                val accent = section.style.accent
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = if (isSelected) {
-                                        accent.copy(alpha = if (cloudTokens.isDark) 0.28f else 0.16f)
-                                    } else {
-                                        Color.Transparent
-                                    },
-                                    border = if (isSelected) {
-                                        BorderStroke(
-                                            1.2.dp,
-                                            accent.copy(alpha = if (cloudTokens.isDark) 0.72f else 0.58f)
-                                        )
-                                    } else null,
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .semantics { selected = isSelected }
-                                        .clickable {
-                                            if (section.route == "hub") onBackToHub() else onSelectRoute(section.route)
-                                        }
-                                        .testTag("nav_telegram_tab_${section.route}")
-                                ) {
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(
-                                                horizontal = 12.dp,
-                                                vertical = if (isSelected) 7.dp else 8.dp
-                                            ),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = section.icon,
-                                                contentDescription = null,
-                                                tint = if (isSelected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Text(
-                                                text = section.shortTitleFa,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                                color = if (isSelected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        if (isSelected) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .width(28.dp)
-                                                    .height(3.dp)
-                                                    .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
-                                                    .background(accent)
-                                                    .testTag("nav_telegram_active_indicator_${section.route}")
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            TelegramTopNavigationBar(
+                currentRoute = currentRoute,
+                selectedFolder = selectedTelegramFolder,
+                onSelectFolder = onSelectTelegramFolder,
+                folderCounts = telegramFolderCounts,
+                isVaultUnlocked = isVaultUnlocked,
+                onToggleVaultLock = onToggleVaultLock,
+                onOpenGlobalSearch = onOpenGlobalSearch,
+                themeMode = themeMode,
+                onCycleThemeMode = onCycleThemeMode,
+                onOpenBackupAndSync = { onSelectRoute("manage") },
+                onOpenUtilities = onOpenUtilities,
+                onOpenChangelog = onOpenChangelog,
+                onChangeNavigationDisplayMode = onChangeNavigationDisplayMode
+            )
         }
 
         NavigationDisplayMode.TOP_FILTER_CHIPS -> {
@@ -445,10 +359,29 @@ fun ConfigurableBottomNavigationBar(
     currentRoute: String?,
     onSelectRoute: (String) -> Unit,
     onBackToHub: () -> Unit,
-    onOpenGlobalSearch: () -> Unit
+    onOpenGlobalSearch: () -> Unit,
+    selectedTelegramFolder: TelegramFolderTab = TelegramFolderTab.ALL,
+    onSelectTelegramFolder: (TelegramFolderTab) -> Unit = { folder ->
+        if (folder == TelegramFolderTab.ALL) onBackToHub() else onSelectRoute(folder.route)
+    },
+    telegramFolderCounts: TelegramFolderCounts = TelegramFolderCounts(),
+    isVaultUnlocked: Boolean = false
 ) {
-    if (navigationMode != NavigationDisplayMode.COMPACT_BOTTOM_BAR) return
     if (currentRoute == "command_editor" || currentRoute == "note_editor") return
+
+    if (navigationMode == NavigationDisplayMode.TELEGRAM_TABS) {
+        TelegramBottomNavigationBar(
+            currentRoute = currentRoute,
+            selectedFolder = selectedTelegramFolder,
+            onSelectFolder = onSelectTelegramFolder,
+            onOpenManage = { onSelectRoute("manage") },
+            folderCounts = telegramFolderCounts,
+            isVaultUnlocked = isVaultUnlocked
+        )
+        return
+    }
+
+    if (navigationMode != NavigationDisplayMode.COMPACT_BOTTOM_BAR) return
 
     val cloudTokens = LocalCloudTokens.current
     val sections = rememberAllAppSections(cloudTokens)
