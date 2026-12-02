@@ -74,7 +74,7 @@ class SelectiveSyncSnapshotStorage(
                 BackupChecklistStepDto(it.id, it.checklistId, it.title, it.isCompleted, it.sortOrder)
             },
             notes = notes.map {
-                BackupNoteDto(it.id, it.title, it.content, it.tag, it.linkedCategoryId, it.linkedCategoryTitleSnapshot, it.linkedCommandId, it.linkedCommandTitleSnapshot, it.isPinned, it.updatedAt, it.reminderAtMillis, it.isReminderActive, it.repeatInterval, it.isCompleted, it.completedAtMillis)
+                BackupNoteDto(it.id, it.title, it.content, it.tag, it.linkedCategoryId, it.linkedCategoryTitleSnapshot, it.linkedCommandId, it.linkedCommandTitleSnapshot, it.isPinned, it.updatedAt, it.reminderAtMillis, it.isReminderActive, it.repeatInterval, it.isCompleted, it.completedAtMillis, it.followUpsJson)
             },
             contracts = contracts.map {
                 BackupContractDto(it.id, it.title, it.partyOrVendor, it.category, it.contractCode, it.startDateMillis, it.endDateMillis, it.reminderDaysBefore, it.autoNotify, it.notes, it.createdAt, it.updatedAt)
@@ -119,7 +119,7 @@ class SelectiveSyncSnapshotStorage(
                     ChecklistStepEntity(it.id, it.checklistId, it.title, it.isCompleted, it.sortOrder)
                 },
                 notes = dto.notes.map {
-                    NoteEntity(it.id, it.title, it.content, it.tag, it.linkedCategoryId, it.linkedCategoryTitleSnapshot, it.linkedCommandId, it.linkedCommandTitleSnapshot, it.isPinned, it.updatedAt, it.reminderAtMillis, it.isReminderActive, NoteRepeatInterval.normalize(it.repeatInterval), it.isCompleted, if (it.isCompleted) it.completedAtMillis else null)
+                    NoteEntity(it.id, it.title, it.content, it.tag, it.linkedCategoryId, it.linkedCategoryTitleSnapshot, it.linkedCommandId, it.linkedCommandTitleSnapshot, it.isPinned, it.updatedAt, it.reminderAtMillis, it.isReminderActive, NoteRepeatInterval.normalize(it.repeatInterval), it.isCompleted, if (it.isCompleted) it.completedAtMillis else null, NoteFollowUpCodec.encode(NoteFollowUpCodec.decode(it.followUpsJson)))
                 },
                 contracts = dto.contracts.map {
                     ContractEntity(it.id, it.title, it.partyOrVendor, it.category, it.contractCode, it.startDateMillis, it.endDateMillis, it.reminderDaysBefore, it.autoNotify, it.notes, it.createdAt, it.updatedAt)

@@ -117,7 +117,8 @@ import com.example.ui.VaultUiState
 import com.example.ui.VaultViewModel
 import com.example.ui.components.AddAttachmentChoiceDialog
 import com.example.ui.components.ChangelogHistoryDialog
-import com.example.ui.components.HubReturnBar
+import com.example.ui.components.ConfigurableBottomNavigationBar
+import com.example.ui.components.ConfigurableTopNavigationChrome
 import com.example.ui.components.ImageViewerDialog
 import com.example.ui.components.SkyCloudBackdrop
 import com.example.ui.components.TextFileViewerDialog
@@ -134,7 +135,9 @@ import com.example.ui.screens.ContactsDirectoryScreen
 import com.example.ui.screens.ContractEditorDialog
 import com.example.ui.screens.ContractsScreen
 import com.example.ui.screens.CsvImportMappingDialog
+import com.example.ui.screens.EncryptedVaultUnlockDialog
 import com.example.ui.screens.FavoritesAndRecentScreen
+import com.example.ui.screens.GlobalSearchDialog
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.HubDashboardScreen
 import com.example.ui.screens.IpToolsScreen
@@ -149,9 +152,12 @@ import com.example.ui.screens.TopologyScreen
 import com.example.ui.screens.UpdateAndManageScreen
 import com.example.ui.screens.UtilitiesScreen
 import com.example.ui.screens.VaultEntryEditorSheet
+import com.example.ui.screens.VaultExportDialog
+import com.example.ui.screens.VaultExportFormat
 import com.example.ui.screens.VaultGitHubSyncSheet
 import com.example.ui.screens.VaultImportSheet
 import com.example.ui.screens.VaultScreen
+import com.example.ui.screens.WorkspaceCsvJsonDialog
 import com.example.ui.theme.ITCommandsTheme
 import com.example.ui.theme.LocalCloudTokens
 import com.example.ui.theme.ThemeMode
@@ -315,7 +321,12 @@ fun ITCommandsApp(
     var editingCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
     var showVaultSyncSheet by rememberSaveable { mutableStateOf(false) }
     var showVaultImportSheet by rememberSaveable { mutableStateOf(false) }
+    var showVaultExportDialog by rememberSaveable { mutableStateOf(false) }
+    var showGlobalSearchDialog by rememberSaveable { mutableStateOf(false) }
+    var showWorkspaceCsvJsonDialog by rememberSaveable { mutableStateOf(false) }
     var showChangelogDialog by rememberSaveable { mutableStateOf(false) }
+    var pendingVaultExportPassphrase by remember { mutableStateOf<String?>(null) }
+    var pendingEncryptedVaultUri by remember { mutableStateOf<Uri?>(null) }
 
     var parameterTarget by remember { mutableStateOf<Pair<CommandItemEntity, List<String>>?>(null) }
     var deleteCommandTarget by remember { mutableStateOf<CommandItemEntity?>(null) }
@@ -499,6 +510,58 @@ fun ITCommandsApp(
             vaultViewModel.exportJsonTemplateToUri(uri) { res ->
                 res.onSuccess { showToastMessage(it) }
                     .onFailure { showToastMessage(it.localizedMessage ?: "خطا در ذخیره فایل قالب.") }
+            }
+        }
+    }
+
+    val encryptedVaultPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        vaultViewModel.awaitingExternalPicker = false
+        viewModel.awaitingExternalPicker = false
+        if (uri != null) {
+            showVaultImportSheet = false
+            pendingEncryptedVaultUri = uri
+        }
+    }
+
+    val exportVaultPlainCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        vaultViewModel.awaitingExternalPicker = false
+        viewModel.awaitingExternalPicker = false
+        if (uri != null) {
+            vaultViewModel.exportVaultPlainCsvToUri(uri) { res ->
+                res.onSuccess { showToastMessage(it) }
+                    .onFailure { showToastMessage(it.localizedMessage ?: "خطا در خروجی CSV خزانه.") }
+            }
+        }
+    }
+
+    val exportVaultPlainJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        vaultViewModel.awaitingExternalPicker = false
+        viewModel.awaitingExternalPicker = false
+        if (uri != null) {
+            vaultViewModel.exportVaultPlainJsonToUri(uri) { res ->
+                res.onSuccess { showToastMessage(it) }
+                    .onFailure { showToastMessage(it.localizedMessage ?: "خطا در خروجی JSON خزانه.") }
+            }
+        }
+    }
+
+    val exportVaultEncryptedLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("*/*")
+    ) { uri ->
+        vaultViewModel.awaitingExternalPicker = false
+        viewModel.awaitingExternalPicker = false
+        val passphrase = pendingVaultExportPassphrase
+        pendingVaultExportPassphrase = null
+        if (uri != null && !passphrase.isNullOrBlank()) {
+            vaultViewModel.exportVaultEncryptedToUri(uri, passphrase) { res ->
+                res.onSuccess { showToastMessage(it) }
+                    .onFailure { showToastMessage(it.localizedMessage ?: "خطا در خروجی رمزنگاری‌شده خزانه.") }
             }
         }
     }
@@ -751,6 +814,15 @@ fun ITCommandsApp(
             containerColor = Color.Transparent,
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            bottomBar = {
+                ConfigurableBottomNavigationBar(
+                    navigationMode = uiState.settings.navigationDisplayMode,
+                    currentRoute = currentRoute,
+                    onSelectRoute = ::navigateToSection,
+                    onBackToHub = ::navigateBackToHub,
+                    onOpenGlobalSearch = { showGlobalSearchDialog = true }
+                )
+            },
             floatingActionButton = {
                 if (showAddCommandFab) {
                     ExtendedFloatingActionButton(
@@ -882,30 +954,13 @@ fun ITCommandsApp(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                val sectionHeaderMeta = when (currentRoute) {
-                    ROUTE_MENU -> Triple("کاتالوگ دستورات", Icons.Rounded.Terminal, cloudTokens.menuStyle)
-                    ROUTE_FAVORITES -> Triple("علاقه‌مندی و پیوست‌ها", Icons.Rounded.Star, cloudTokens.favoritesStyle)
-                    ROUTE_NOTES -> Triple("دفترچه یادداشت", Icons.Rounded.StickyNote2, cloudTokens.notesStyle)
-                    ROUTE_CONTRACTS -> Triple("قراردادها و تمدیدها", Icons.AutoMirrored.Rounded.EventNote, cloudTokens.contractsStyle)
-                    ROUTE_CHECKLISTS -> Triple("چک‌لیست‌ها و راهنماها", Icons.Rounded.FactCheck, cloudTokens.checklistsStyle)
-                    ROUTE_CONTACTS -> Triple("دفترچه تماس و پشتیبانی", Icons.Rounded.ContactPhone, cloudTokens.contactsStyle)
-                    ROUTE_TOPOLOGY -> Triple("توپولوژی شبکه", Icons.Rounded.Hub, cloudTokens.topologyStyle)
-                    ROUTE_VAULT -> Triple("خزانه حساب‌ها", Icons.Rounded.Lock, cloudTokens.vaultStyle)
-                    ROUTE_IP_TOOLS -> Triple("IP Tools", Icons.Rounded.Lan, cloudTokens.ipToolsStyle)
-                    ROUTE_SSH_RDP -> Triple("SSH و Remote Desktop", Icons.Rounded.SettingsRemote, cloudTokens.remoteStyle)
-                    ROUTE_UTILITIES -> Triple("ابزارهای کاربردی", Icons.Rounded.Build, cloudTokens.utilitiesStyle)
-                    ROUTE_MANAGE -> Triple("تنظیمات و همگام‌سازی", Icons.Rounded.CloudSync, cloudTokens.manageStyle)
-                    else -> null
-                }
-
-                if (sectionHeaderMeta != null) {
-                    HubReturnBar(
-                        titleFa = sectionHeaderMeta.first,
-                        icon = sectionHeaderMeta.second,
-                        style = sectionHeaderMeta.third,
-                        onBackToHub = ::navigateBackToHub
-                    )
-                }
+                ConfigurableTopNavigationChrome(
+                    navigationMode = uiState.settings.navigationDisplayMode,
+                    currentRoute = currentRoute,
+                    onSelectRoute = ::navigateToSection,
+                    onBackToHub = ::navigateBackToHub,
+                    onOpenGlobalSearch = { showGlobalSearchDialog = true }
+                )
 
                 Box(modifier = Modifier.fillMaxSize()) {
                     if (uiState.isLoading) {
@@ -930,7 +985,9 @@ fun ITCommandsApp(
                                         }
                                         viewModel.setThemeMode(next)
                                     },
-                                    onOpenChangelog = { showChangelogDialog = true }
+                                    onOpenChangelog = { showChangelogDialog = true },
+                                    compactCardDensity = uiState.settings.compactCardDensity,
+                                    onOpenGlobalSearch = { showGlobalSearchDialog = true }
                                 )
                             }
 
@@ -1417,7 +1474,8 @@ fun ITCommandsApp(
                                                 onDone(res)
                                             }
                                         },
-                                        onSelectDuplicateGroupForMerge = vaultViewModel::selectDuplicateGroupForMerge
+                                        onSelectDuplicateGroupForMerge = vaultViewModel::selectDuplicateGroupForMerge,
+                                        onOpenExportDialog = { showVaultExportDialog = true }
                                     )
                                 }
 
@@ -1663,7 +1721,10 @@ fun ITCommandsApp(
                                         },
                                         onSetAwaitingExternalPicker = { awaiting ->
                                             viewModel.awaitingExternalPicker = awaiting
-                                        }
+                                        },
+                                        onChangeNavigationDisplayMode = viewModel::setNavigationDisplayMode,
+                                        onChangeCompactCardDensity = viewModel::setCompactCardDensity,
+                                        onOpenWorkspaceCsvJson = { showWorkspaceCsvJsonDialog = true }
                                     )
                                 }
                             }
@@ -1935,6 +1996,16 @@ fun ITCommandsApp(
                         showToastMessage(err.localizedMessage ?: "خطا در ورود ردیف‌های CSV.")
                     }
                 }
+            },
+            existingEntries = vaultUiState.entries,
+            onConfirmPreparedImport = { preparedRows ->
+                vaultViewModel.importPreparedCsvRows(preparedRows) { res ->
+                    res.onSuccess { summary ->
+                        showToastMessage(summary.summaryFa)
+                    }.onFailure { err ->
+                        showToastMessage(err.localizedMessage ?: "خطا در ورود ردیف‌های CSV.")
+                    }
+                }
             }
         )
     }
@@ -1980,6 +2051,10 @@ fun ITCommandsApp(
                         showToastMessage(toastText)
                     }
                 }
+            },
+            onPickEncryptedFile = {
+                vaultViewModel.awaitingExternalPicker = true
+                encryptedVaultPickerLauncher.launch(arrayOf("*/*"))
             }
         )
     }
@@ -2002,9 +2077,83 @@ fun ITCommandsApp(
                             showToastMessage(err.localizedMessage ?: "خطا در ورود فایل JSON.")
                         }
                     }
+                },
+                existingEntries = vaultUiState.entries,
+                onConfirmPreparedImport = { preparedRows ->
+                    vaultViewModel.importPreparedJsonItems(preparedRows) { res ->
+                        res.onSuccess { summary ->
+                            showToastMessage(summary.summaryFa)
+                        }.onFailure { err ->
+                            showToastMessage(err.localizedMessage ?: "خطا در ورود فایل JSON.")
+                        }
+                    }
                 }
             )
         }
+    }
+
+    pendingEncryptedVaultUri?.let { encryptedUri ->
+        if (vaultUiState.isUnlocked) {
+            EncryptedVaultUnlockDialog(
+                onDismiss = { pendingEncryptedVaultUri = null },
+                onConfirmPassphrase = { passphrase ->
+                    vaultViewModel.parseEncryptedVaultFromUri(encryptedUri, passphrase) { res ->
+                        res.onSuccess {
+                            pendingEncryptedVaultUri = null
+                        }.onFailure { err ->
+                            showToastMessage(err.localizedMessage ?: "رمز عبور فایل نادرست است یا ساختار فایل معتبر نیست.")
+                        }
+                    }
+                }
+            )
+        }
+    }
+
+    if (showVaultExportDialog && vaultUiState.isUnlocked) {
+        VaultExportDialog(
+            entriesCount = vaultUiState.entries.size,
+            onDismiss = { showVaultExportDialog = false },
+            onExportEncrypted = { passphrase ->
+                showVaultExportDialog = false
+                pendingVaultExportPassphrase = passphrase
+                vaultViewModel.awaitingExternalPicker = true
+                exportVaultEncryptedLauncher.launch("it-toolkit-vault.itvault")
+            },
+            onConfirmPlaintextExport = { format ->
+                val hostActivity = activity
+                if (hostActivity == null) {
+                    showToastMessage("امکان احراز هویت در این صفحه وجود ندارد.")
+                    return@VaultExportDialog
+                }
+                when (val avail = VaultBiometricHelper.checkAvailability(hostActivity)) {
+                    VaultAuthAvailability.Ready -> {
+                        VaultBiometricHelper.authenticate(
+                            activity = hostActivity,
+                            promptTitle = "تایید هویت برای خروجی متن باز",
+                            promptSubtitle = "برای ذخیره رمزهای خزانه به صورت بدون رمزنگاری، اثر انگشت یا قفل دستگاه را تایید کنید",
+                            onSuccess = {
+                                showVaultExportDialog = false
+                                vaultViewModel.awaitingExternalPicker = true
+                                if (format == VaultExportFormat.PLAIN_CSV) {
+                                    exportVaultPlainCsvLauncher.launch("it-toolkit-vault.csv")
+                                } else {
+                                    exportVaultPlainJsonLauncher.launch("it-toolkit-vault.json")
+                                }
+                            },
+                            onError = { msg, _ ->
+                                showToastMessage(msg)
+                            }
+                        )
+                    }
+                    VaultAuthAvailability.NeedsDeviceSecuritySetup -> {
+                        showToastMessage("برای خروجی متن باز، ابتدا قفل صفحه یا اثر انگشت دستگاه را فعال کنید.")
+                    }
+                    is VaultAuthAvailability.Unavailable -> {
+                        showToastMessage(avail.reasonFa)
+                    }
+                }
+            }
+        )
     }
 
     vaultUiState.lastJsonImportSummary?.let { summary ->
@@ -2208,6 +2357,50 @@ fun ITCommandsApp(
                 viewModel.dismissWhatsNewDialog()
                 showChangelogDialog = true
             }
+        )
+    }
+
+    if (showGlobalSearchDialog) {
+        GlobalSearchDialog(
+            categories = uiState.allCategoriesRaw,
+            commands = uiState.allCommands,
+            notes = uiState.allNotes,
+            contacts = contactsUiState.allContacts,
+            vaultEntries = vaultUiState.entries,
+            isVaultUnlocked = vaultUiState.isUnlocked,
+            onDismiss = { showGlobalSearchDialog = false },
+            onSelectCommand = { cmd ->
+                showGlobalSearchDialog = false
+                viewModel.setHighlightedCommand(cmd.id)
+                navController.navigate("category_detail/${cmd.categoryId}") {
+                    launchSingleTop = true
+                }
+            },
+            onSelectNote = { note ->
+                showGlobalSearchDialog = false
+                openEditNote(note)
+            },
+            onSelectContact = { contact ->
+                showGlobalSearchDialog = false
+                contactsViewModel.openEditContactEditor(contact)
+                navigateToSection(ROUTE_CONTACTS)
+            },
+            onSelectVaultEntry = { entry ->
+                showGlobalSearchDialog = false
+                vaultViewModel.updateSearchQuery(entry.title)
+                navigateToSection(ROUTE_VAULT)
+            },
+            onRequestOpenVault = {
+                navigateToSection(ROUTE_VAULT)
+            }
+        )
+    }
+
+    if (showWorkspaceCsvJsonDialog) {
+        WorkspaceCsvJsonDialog(
+            onDismiss = { showWorkspaceCsvJsonDialog = false },
+            onSetAwaitingExternalPicker = { awaiting -> viewModel.awaitingExternalPicker = awaiting },
+            onShowMessage = ::showToastMessage
         )
     }
 

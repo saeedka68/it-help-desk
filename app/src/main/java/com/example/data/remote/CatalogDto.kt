@@ -154,7 +154,8 @@ data class SelectiveSyncNoteDto(
     val isReminderActive: Boolean = false,
     val repeatInterval: String = "NONE",
     val isCompleted: Boolean = false,
-    val completedAtMillis: Long? = null
+    val completedAtMillis: Long? = null,
+    val followUpsJson: String = "[]"
 )
 
 @JsonClass(generateAdapter = true)

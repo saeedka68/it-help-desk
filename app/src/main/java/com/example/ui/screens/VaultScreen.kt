@@ -39,6 +39,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Key
@@ -132,6 +133,7 @@ fun VaultScreen(
             ids.drop(1).forEach { id -> onToggleSelectEntry(id) }
         }
     },
+    onOpenExportDialog: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val cloudTokens = LocalCloudTokens.current
@@ -423,6 +425,33 @@ fun VaultScreen(
                             } else {
                                 "سینک گیت‌هاب"
                             },
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                if (onOpenExportDialog != null) {
+                    OutlinedButton(
+                        onClick = onOpenExportDialog,
+                        enabled = uiState.entries.isNotEmpty(),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, accent.copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .testTag("vault_export_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "خروجی گرفتن از خزانه (.itvault / CSV / JSON)",
                             style = MaterialTheme.typography.labelMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis

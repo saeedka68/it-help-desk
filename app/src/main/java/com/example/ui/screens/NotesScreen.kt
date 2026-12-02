@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -82,8 +83,10 @@ import com.example.data.local.CommandCategoryEntity
 import com.example.data.local.CommandItemEntity
 import com.example.data.local.NoteDraftDto
 import com.example.data.local.NoteEntity
+import com.example.data.local.NoteFollowUpCodec
 import com.example.data.local.NoteRepeatInterval
 import com.example.data.local.PersianCalendarUtils
+import com.example.data.local.VaultEntryCodec
 import com.example.ui.MainUiState
 import com.example.ui.components.CloudPillButton
 import com.example.ui.components.CloudSurfaceCard
@@ -622,11 +625,15 @@ private fun NoteCard(
                 }
             }
 
-            // Tag + Completed + Pin + Reminder + Linked References Badges
+            // Tag + Completed + Pin + Reminder + FollowUps + Linked References Badges
+            val followUpsList = remember(note.followUpsJson) { NoteFollowUpCodec.decode(note.followUpsJson) }
+            val followUpCount = followUpsList.size
+            val latestFollowUp = followUpsList.firstOrNull()
             val hasActiveReminderBadge = note.isReminderActive && note.reminderAtMillis != null
             val hasBadges = note.isCompleted ||
                 note.isPinned ||
                 hasActiveReminderBadge ||
+                followUpCount > 0 ||
                 note.tag.isNotBlank() ||
                 !note.linkedCategoryId.isNullOrBlank() ||
                 !note.linkedCommandId.isNullOrBlank()
@@ -701,6 +708,43 @@ private fun NoteCard(
                                 )
                                 Text(
                                     text = reminderText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = cloudTokens.navNotesAccent
+                                )
+                            }
+                        }
+                    }
+
+                    if (followUpCount > 0) {
+                        val followUpLabel = buildString {
+                            append(VaultEntryCodec.toPersianDigits(followUpCount))
+                            append(" پیگیری")
+                            val latestDate = latestFollowUp?.dateLabelFa.orEmpty()
+                            if (latestDate.isNotBlank()) {
+                                append(" • ")
+                                append(latestDate)
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = cloudTokens.navNotesAccent.copy(alpha = if (cloudTokens.isDark) 0.18f else 0.10f),
+                            border = BorderStroke(0.8.dp, cloudTokens.navNotesAccent.copy(alpha = 0.35f)),
+                            modifier = Modifier.testTag("note_followup_badge_${note.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.History,
+                                    contentDescription = "تعداد پیگیری‌ها",
+                                    tint = cloudTokens.navNotesAccent,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = followUpLabel,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = cloudTokens.navNotesAccent

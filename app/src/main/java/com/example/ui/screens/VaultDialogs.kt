@@ -93,6 +93,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.data.local.AppSettings
 import com.example.data.local.CsvVaultParser
 import com.example.data.local.DuplicateGroup
+import com.example.data.local.ImportConflictResolution
 import com.example.data.local.JsonVaultParseResult
 import com.example.data.local.JsonVaultParser
 import com.example.data.local.MappedCsvVaultRow
@@ -101,7 +102,9 @@ import com.example.data.local.VaultCredentialPair
 import com.example.data.local.VaultCrypto
 import com.example.data.local.VaultEntryCodec
 import com.example.data.local.VaultEntryEntity
+import com.example.data.local.VaultImportPreparedRow
 import com.example.data.local.VaultJsonImportSummary
+import com.example.data.local.WorkspaceCsvJsonExchange
 import com.example.ui.VaultSyncUiState
 import com.example.ui.components.CloudPillButton
 import com.example.ui.components.CloudSurfaceCard
@@ -732,7 +735,9 @@ fun VaultEntryEditorSheet(
 fun CsvImportMappingDialog(
     table: ParsedCsvTable,
     onDismiss: () -> Unit,
-    onConfirmImport: (List<MappedCsvVaultRow>) -> Unit
+    onConfirmImport: (List<MappedCsvVaultRow>) -> Unit,
+    existingEntries: List<VaultEntryEntity> = emptyList(),
+    onConfirmPreparedImport: ((List<VaultImportPreparedRow>) -> Unit)? = null
 ) {
     val cloudTokens = LocalCloudTokens.current
     val accent = cloudTokens.navVaultAccent
@@ -740,6 +745,20 @@ fun CsvImportMappingDialog(
     var mapping by remember(table) { mutableStateOf(table.suggestedMapping) }
     val mappedPreview = remember(table, mapping) {
         CsvVaultParser.applyMapping(table.rows, mapping)
+    }
+    val detectedPreset = remember(table.headers) {
+        CsvVaultParser.detectSourcePresetFa(table.headers)
+    }
+    val basePreparedRows = remember(mappedPreview, existingEntries) {
+        WorkspaceCsvJsonExchange.prepareVaultRowsWithDuplicates(mappedPreview, existingEntries)
+    }
+    var resolutionByKey by remember(table, mapping, existingEntries) {
+        mutableStateOf<Map<String, ImportConflictResolution>>(emptyMap())
+    }
+    val preparedRows = remember(basePreparedRows, resolutionByKey) {
+        basePreparedRows.map { row ->
+            resolutionByKey[row.key]?.let { row.copy(resolution = it) } ?: row
+        }
     }
 
     AlertDialog(
@@ -757,7 +776,7 @@ fun CsvImportMappingDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 460.dp)
+                    .heightIn(max = 480.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -765,11 +784,23 @@ fun CsvImportMappingDialog(
                     shape = RoundedCornerShape(12.dp),
                     color = accent.copy(alpha = 0.1f)
                 ) {
-                    Text(
-                        text = "${table.rows.size} ردیف و ${table.headers.size} ستون شناسایی شد (جداکننده: «${if (table.detectedDelimiter == '\t') "Tab" else table.detectedDelimiter}»). هر ردیف پس از ورود با Keystore رمزنگاری می‌شود.",
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(10.dp)
-                    )
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "${table.rows.size} ردیف و ${table.headers.size} ستون شناسایی شد (جداکننده: «${if (table.detectedDelimiter == '\t') "Tab" else table.detectedDelimiter}»). هر ردیف پس از ورود با Keystore رمزنگاری می‌شود.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        if (!detectedPreset.isNullOrBlank()) {
+                            Text(
+                                text = "فرمت شناسایی‌شده: $detectedPreset",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = accent
+                            )
+                        }
+                    }
                 }
 
                 CsvFieldMapperRow(
@@ -809,6 +840,22 @@ fun CsvImportMappingDialog(
                     onSelect = { mapping = mapping.copy(notesCol = it) }
                 )
 
+                if (onConfirmPreparedImport != null) {
+                    VaultPreSaveDuplicateResolverPanel(
+                        rows = preparedRows,
+                        onUpdateResolution = { key, res ->
+                            resolutionByKey = resolutionByKey + (key to res)
+                        },
+                        onApplyAllResolution = { res ->
+                            val updated = LinkedHashMap<String, ImportConflictResolution>()
+                            basePreparedRows.filter { it.matchedExistingId != null }.forEach {
+                                updated[it.key] = res
+                            }
+                            resolutionByKey = updated
+                        }
+                    )
+                }
+
                 if (mappedPreview.isNotEmpty()) {
                     Text(
                         text = "پیش‌نمایش اولین ردیف:",
@@ -840,7 +887,13 @@ fun CsvImportMappingDialog(
         confirmButton = {
             TextButton(
                 enabled = mappedPreview.isNotEmpty(),
-                onClick = { onConfirmImport(mappedPreview) },
+                onClick = {
+                    if (onConfirmPreparedImport != null) {
+                        onConfirmPreparedImport(preparedRows)
+                    } else {
+                        onConfirmImport(mappedPreview)
+                    }
+                },
                 modifier = Modifier.testTag("confirm_csv_import_btn")
             ) {
                 Text("ورود ${mappedPreview.size} حساب")
@@ -1235,7 +1288,8 @@ fun VaultImportSheet(
     onPickCsvFile: () -> Unit,
     onCopyJsonTemplate: () -> Unit,
     onExportJsonTemplate: () -> Unit,
-    onImportJsonText: (rawJson: String, onResult: (Result<VaultJsonImportSummary>) -> Unit) -> Unit
+    onImportJsonText: (rawJson: String, onResult: (Result<VaultJsonImportSummary>) -> Unit) -> Unit,
+    onPickEncryptedFile: (() -> Unit)? = null
 ) {
     val cloudTokens = LocalCloudTokens.current
     val accent = cloudTokens.navVaultAccent
@@ -1273,7 +1327,7 @@ fun VaultImportSheet(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "از طریق انتخاب فایل JSON/CSV یا چسباندن مستقیم متن JSON",
+                        text = "از طریق فایل JSON / CSV (Bitwarden، 1Password، Chrome، KeePass) یا فایل رمزنگاری‌شده",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1314,7 +1368,28 @@ fun VaultImportSheet(
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("انتخاب فایل CSV (خروجی اکسل یا مرورگر)")
+                Text("انتخاب فایل CSV (Bitwarden / Chrome / اکسل)")
+            }
+
+            if (onPickEncryptedFile != null) {
+                OutlinedButton(
+                    onClick = onPickEncryptedFile,
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("vault_pick_encrypted_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Key,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("انتخاب فایل خزانه رمزنگاری‌شده (.itvault)")
+                }
             }
 
             // Direct Paste JSON Text Section
@@ -1589,10 +1664,24 @@ fun VaultImportSheet(
 fun JsonImportPreviewDialog(
     parseResult: JsonVaultParseResult,
     onDismiss: () -> Unit,
-    onConfirmImport: () -> Unit
+    onConfirmImport: () -> Unit,
+    existingEntries: List<VaultEntryEntity> = emptyList(),
+    onConfirmPreparedImport: ((List<VaultImportPreparedRow>) -> Unit)? = null
 ) {
     val cloudTokens = LocalCloudTokens.current
     val accent = cloudTokens.navVaultAccent
+
+    val basePreparedRows = remember(parseResult, existingEntries) {
+        WorkspaceCsvJsonExchange.prepareVaultJsonWithDuplicates(parseResult.items, existingEntries)
+    }
+    var resolutionByKey by remember(parseResult, existingEntries) {
+        mutableStateOf<Map<String, ImportConflictResolution>>(emptyMap())
+    }
+    val preparedRows = remember(basePreparedRows, resolutionByKey) {
+        basePreparedRows.map { row ->
+            resolutionByKey[row.key]?.let { row.copy(resolution = it) } ?: row
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1609,7 +1698,7 @@ fun JsonImportPreviewDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 440.dp)
+                    .heightIn(max = 460.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -1647,6 +1736,22 @@ fun JsonImportPreviewDialog(
                             )
                         }
                     }
+                }
+
+                if (onConfirmPreparedImport != null) {
+                    VaultPreSaveDuplicateResolverPanel(
+                        rows = preparedRows,
+                        onUpdateResolution = { key, res ->
+                            resolutionByKey = resolutionByKey + (key to res)
+                        },
+                        onApplyAllResolution = { res ->
+                            val updated = LinkedHashMap<String, ImportConflictResolution>()
+                            basePreparedRows.filter { it.matchedExistingId != null }.forEach {
+                                updated[it.key] = res
+                            }
+                            resolutionByKey = updated
+                        }
+                    )
                 }
 
                 if (parseResult.nonSensitiveErrors.isNotEmpty()) {
@@ -1748,7 +1853,13 @@ fun JsonImportPreviewDialog(
         confirmButton = {
             TextButton(
                 enabled = parseResult.items.isNotEmpty(),
-                onClick = onConfirmImport,
+                onClick = {
+                    if (onConfirmPreparedImport != null) {
+                        onConfirmPreparedImport(preparedRows)
+                    } else {
+                        onConfirmImport()
+                    }
+                },
                 modifier = Modifier.testTag("confirm_json_import_btn")
             ) {
                 Text("ورود ${parseResult.items.size} حساب")

@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.SettingsBrightness
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.TableView
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -61,7 +62,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -93,6 +96,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
+import com.example.data.local.NavigationDisplayMode
 import com.example.data.local.RELEASES_MANIFEST_URL
 import com.example.ui.FullBackupUiState
 import com.example.ui.GitHubPushUiState
@@ -157,7 +161,10 @@ fun UpdateAndManageScreen(
     onToggleWeeklyBackupReminder: (Boolean) -> Unit = {},
     onSetAppBiometricLockEnabled: (Boolean) -> Unit = {},
     onSetAwaitingExternalPicker: (Boolean) -> Unit = {},
-    onSaveManifestUrl: (String) -> Unit = {}
+    onSaveManifestUrl: (String) -> Unit = {},
+    onChangeNavigationDisplayMode: (NavigationDisplayMode) -> Unit = {},
+    onChangeCompactCardDensity: (Boolean) -> Unit = {},
+    onOpenWorkspaceCsvJson: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var manifestUrlInput by remember(uiState.settings.remoteManifestUrl) {
@@ -1344,6 +1351,122 @@ fun UpdateAndManageScreen(
                             selected = uiState.settings.themeMode == ThemeMode.DARK,
                             onClick = { onChangeTheme(ThemeMode.DARK) },
                             modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f))
+
+                    Text(
+                        text = "نحوه نمایش منوها و ناوبری",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        NavigationDisplayMode.entries.forEach { mode ->
+                            val selected = uiState.settings.navigationDisplayMode == mode
+                            Surface(
+                                onClick = { onChangeNavigationDisplayMode(mode) },
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                },
+                                border = BorderStroke(
+                                    width = if (selected) 1.2.dp else 0.7.dp,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("nav_mode_${mode.name}")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    RadioButton(
+                                        selected = selected,
+                                        onClick = { onChangeNavigationDisplayMode(mode) }
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = mode.labelFa,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = mode.descriptionFa,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "حالت فشرده کارت‌ها",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "کاهش فاصله‌ها و ارتفاع کارت‌ها برای نمایش موارد بیشتر در صفحه اصلی",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Switch(
+                                checked = uiState.settings.compactCardDensity,
+                                onCheckedChange = onChangeCompactCardDensity,
+                                modifier = Modifier.testTag("compact_density_switch")
+                            )
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = onOpenWorkspaceCsvJson,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .testTag("open_workspace_csv_json_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.TableView,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "ورود و خروجی CSV / JSON (دستورات، یادداشت‌ها، مخاطبین، چک‌لیست)",
+                            style = MaterialTheme.typography.labelLarge
                         )
                     }
 

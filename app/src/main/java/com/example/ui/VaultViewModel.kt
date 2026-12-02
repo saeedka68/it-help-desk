@@ -24,8 +24,11 @@ import com.example.data.local.ParsedCsvTable
 import com.example.data.local.VaultCredentialPair
 import com.example.data.local.VaultEntryCodec
 import com.example.data.local.VaultEntryEntity
+import com.example.data.local.VaultImportPreparedRow
 import com.example.data.local.VaultJsonImportSummary
 import com.example.data.local.VaultSnapshotStorage
+import com.example.data.local.WorkspaceCsvJsonExchange
+import com.example.data.local.WorkspaceImportApplySummary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -740,6 +743,132 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                         out.flush()
                     } ?: throw IllegalStateException("امکان ذخیره فایل قالب در مسیر انتخاب‌شده وجود ندارد.")
                     "فایل قالب JSON با موفقیت ذخیره شد."
+                }
+            }
+            onResult(res)
+        }
+    }
+
+    fun importPreparedCsvRows(
+        rows: List<VaultImportPreparedRow>,
+        onResult: (Result<WorkspaceImportApplySummary>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = repository.applyPreparedVaultImport(rows)
+            if (res.isSuccess) {
+                pendingCsvTable.value = null
+            }
+            onResult(res)
+        }
+    }
+
+    fun importPreparedJsonItems(
+        rows: List<VaultImportPreparedRow>,
+        onResult: (Result<WorkspaceImportApplySummary>) -> Unit
+    ) {
+        val pending = pendingJsonImport.value
+        viewModelScope.launch {
+            val res = repository.applyPreparedVaultImport(rows)
+            if (res.isSuccess) {
+                pendingJsonImport.value = null
+                if (pending != null) {
+                    val summary = res.getOrThrow()
+                    lastJsonImportSummary.value = VaultJsonImportSummary(
+                        importedCount = summary.insertedCount + summary.replacedCount + summary.mergedCount,
+                        skippedCount = pending.skippedCount + summary.skippedCount,
+                        nonSensitiveDetails = pending.nonSensitiveErrors,
+                        emptyPasswordCount = pending.emptyPasswordCount
+                    )
+                }
+            }
+            onResult(res)
+        }
+    }
+
+    fun parseEncryptedVaultFromUri(
+        uri: Uri,
+        passphrase: String,
+        onResult: (Result<Unit>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val raw = getApplication<Application>().contentResolver.openInputStream(uri)?.use { stream ->
+                        stream.readBytes().toString(Charsets.UTF_8)
+                    } ?: throw IllegalStateException("امکان خواندن فایل رمزنگاری‌شده وجود ندارد.")
+                    val parsed = WorkspaceCsvJsonExchange.decryptVaultEncryptedExport(raw, passphrase).getOrThrow()
+                    pendingJsonImport.value = parsed
+                }
+            }
+            onResult(res)
+        }
+    }
+
+    fun exportVaultPlainCsvToUri(uri: Uri, onResult: (Result<String>) -> Unit) {
+        viewModelScope.launch {
+            val entries = uiState.value.entries
+            if (entries.isEmpty()) {
+                onResult(Result.failure(IllegalStateException("خزانه خالی است و حسابی برای خروجی وجود ندارد.")))
+                return@launch
+            }
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val csv = WorkspaceCsvJsonExchange.buildVaultPlainCsv(entries) { entry ->
+                        repository.decryptEntryCredentialPairs(entry)
+                    }.getOrThrow()
+                    getApplication<Application>().contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(csv.toByteArray(Charsets.UTF_8))
+                        out.flush()
+                    } ?: throw IllegalStateException("امکان ذخیره فایل در مسیر انتخاب‌شده وجود ندارد.")
+                    "خروجی CSV خزانه (${entries.size} حساب) با موفقیت ذخیره شد."
+                }
+            }
+            onResult(res)
+        }
+    }
+
+    fun exportVaultPlainJsonToUri(uri: Uri, onResult: (Result<String>) -> Unit) {
+        viewModelScope.launch {
+            val entries = uiState.value.entries
+            if (entries.isEmpty()) {
+                onResult(Result.failure(IllegalStateException("خزانه خالی است و حسابی برای خروجی وجود ندارد.")))
+                return@launch
+            }
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val json = WorkspaceCsvJsonExchange.buildVaultPlainJson(entries) { entry ->
+                        repository.decryptEntryCredentialPairs(entry)
+                    }.getOrThrow()
+                    getApplication<Application>().contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(json.toByteArray(Charsets.UTF_8))
+                        out.flush()
+                    } ?: throw IllegalStateException("امکان ذخیره فایل در مسیر انتخاب‌شده وجود ندارد.")
+                    "خروجی JSON خزانه (${entries.size} حساب) با موفقیت ذخیره شد."
+                }
+            }
+            onResult(res)
+        }
+    }
+
+    fun exportVaultEncryptedToUri(uri: Uri, passphrase: String, onResult: (Result<String>) -> Unit) {
+        viewModelScope.launch {
+            val entries = uiState.value.entries
+            if (entries.isEmpty()) {
+                onResult(Result.failure(IllegalStateException("خزانه خالی است و حسابی برای خروجی وجود ندارد.")))
+                return@launch
+            }
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val encJson = WorkspaceCsvJsonExchange.buildVaultEncryptedExport(
+                        entries = entries,
+                        decryptPairs = { entry -> repository.decryptEntryCredentialPairs(entry) },
+                        passphrase = passphrase
+                    ).getOrThrow()
+                    getApplication<Application>().contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(encJson.toByteArray(Charsets.UTF_8))
+                        out.flush()
+                    } ?: throw IllegalStateException("امکان ذخیره فایل در مسیر انتخاب‌شده وجود ندارد.")
+                    "خروجی رمزنگاری‌شده خزانه (${entries.size} حساب) با موفقیت ذخیره شد."
                 }
             }
             onResult(res)

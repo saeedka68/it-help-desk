@@ -87,7 +87,8 @@ data class BackupNoteDto(
     val isReminderActive: Boolean = false,
     val repeatInterval: String = NoteRepeatInterval.NONE,
     val isCompleted: Boolean = false,
-    val completedAtMillis: Long? = null
+    val completedAtMillis: Long? = null,
+    val followUpsJson: String = "[]"
 )
 
 @JsonClass(generateAdapter = true)
@@ -248,7 +249,9 @@ data class BackupAppSettingsDto(
     val selectiveSyncGitHubFilePath: String = DEFAULT_SELECTIVE_SYNC_GITHUB_FILE_PATH,
     val vaultGitHubFilePath: String = DEFAULT_VAULT_GITHUB_FILE_PATH,
     val weeklyBackupReminderEnabled: Boolean = false,
-    val appBiometricLockEnabled: Boolean = false
+    val appBiometricLockEnabled: Boolean = false,
+    val navigationDisplayMode: String = NavigationDisplayMode.HOME_GRID.name,
+    val compactCardDensity: Boolean = false
 )
 
 @JsonClass(generateAdapter = true)
@@ -775,7 +778,8 @@ object FullBackupManager {
                             isReminderActive = it.isReminderActive,
                             repeatInterval = NoteRepeatInterval.normalize(it.repeatInterval),
                             isCompleted = it.isCompleted,
-                            completedAtMillis = if (it.isCompleted) it.completedAtMillis else null
+                            completedAtMillis = if (it.isCompleted) it.completedAtMillis else null,
+                            followUpsJson = NoteFollowUpCodec.encode(NoteFollowUpCodec.decode(it.followUpsJson))
                         )
                     },
                     vaultEntries = mappedVaultEntries,
@@ -856,7 +860,9 @@ object FullBackupManager {
                         selectiveSyncFilePath = restoredSettings.selectiveSyncGitHubFilePath,
                         vaultGitHubFilePath = restoredSettings.vaultGitHubFilePath,
                         weeklyBackupReminderEnabled = restoredSettings.weeklyBackupReminderEnabled,
-                        appBiometricLockEnabled = restoredSettings.appBiometricLockEnabled
+                        appBiometricLockEnabled = restoredSettings.appBiometricLockEnabled,
+                        navigationDisplayMode = NavigationDisplayMode.fromStoredName(restoredSettings.navigationDisplayMode),
+                        compactCardDensity = restoredSettings.compactCardDensity
                     )
                     if (restoredSettings.weeklyBackupReminderEnabled) {
                         BackupReminderScheduler.scheduleWeekly(context)
@@ -963,7 +969,9 @@ object FullBackupManager {
                 selectiveSyncGitHubFilePath = s.selectiveSyncGitHubFilePath,
                 vaultGitHubFilePath = s.vaultGitHubFilePath,
                 weeklyBackupReminderEnabled = s.weeklyBackupReminderEnabled,
-                appBiometricLockEnabled = s.appBiometricLockEnabled
+                appBiometricLockEnabled = s.appBiometricLockEnabled,
+                navigationDisplayMode = s.navigationDisplayMode.name,
+                compactCardDensity = s.compactCardDensity
             )
         }
 
@@ -1005,7 +1013,8 @@ object FullBackupManager {
                     isReminderActive = it.isReminderActive,
                     repeatInterval = it.repeatInterval,
                     isCompleted = it.isCompleted,
-                    completedAtMillis = it.completedAtMillis
+                    completedAtMillis = it.completedAtMillis,
+                    followUpsJson = it.followUpsJson
                 )
             },
             vaultEntries = dao.getAllVaultEntriesOnce().map { entry ->
@@ -1209,7 +1218,9 @@ object FullBackupManager {
                     selectiveSyncFilePath = prev.selectiveSyncGitHubFilePath,
                     vaultGitHubFilePath = prev.vaultGitHubFilePath,
                     weeklyBackupReminderEnabled = prev.weeklyBackupReminderEnabled,
-                    appBiometricLockEnabled = prev.appBiometricLockEnabled
+                    appBiometricLockEnabled = prev.appBiometricLockEnabled,
+                    navigationDisplayMode = prev.navigationDisplayMode,
+                    compactCardDensity = prev.compactCardDensity
                 )
             }
         }

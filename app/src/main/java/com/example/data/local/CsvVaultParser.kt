@@ -15,7 +15,8 @@ data class ParsedCsvTable(
     val headers: List<String>,
     val rows: List<List<String>>,
     val detectedDelimiter: Char,
-    val suggestedMapping: VaultCsvColumnMapping
+    val suggestedMapping: VaultCsvColumnMapping,
+    val detectedPresetLabelFa: String? = null
 )
 
 data class MappedCsvVaultRow(
@@ -27,8 +28,29 @@ data class MappedCsvVaultRow(
     val notes: String
 )
 
+/**
+ * RFC 4180 CSV parser & writer for Credential Vault imports/exports.
+ *
+ * Supported external password manager column mappings (unknown columns are safely ignored):
+ * - **Bitwarden CSV**:
+ *   `name` -> title, `folder` -> category, `login_uri` -> host/URL,
+ *   `login_username` -> username, `login_password` -> password, `notes` -> notes
+ *   (ignores `favorite`, `type`, `fields`, `reprompt`, `login_totp`).
+ * - **1Password CSV**:
+ *   `Title` -> title, `Vault`/`Tags`/`Type` -> category, `Website`/`URL` -> host,
+ *   `Username` -> username, `Password` -> password, `Notes` -> notes
+ *   (ignores `OTPAuth`).
+ * - **Chrome Passwords CSV**:
+ *   `name` -> title, `url` -> host, `username` -> username,
+ *   `password` -> password, `note` -> notes.
+ * - **KeePass CSV**:
+ *   `Title` -> title, `Group` -> category, `URL` -> host,
+ *   `Username` -> username, `Password` -> password, `Notes` -> notes.
+ * - **IT Toolkit / Persian custom CSV**:
+ *   Matches Persian & English synonyms (e.g., عنوان/نام, دسته‌بندی/گروه, آدرس/هاست/IP, نام کاربری, رمز عبور, توضیحات).
+ */
 object CsvVaultParser {
-    private const val UTF8_BOM = "\uFEFF"
+    const val UTF8_BOM = "\uFEFF"
 
     fun parseStream(inputStream: InputStream): Result<ParsedCsvTable> {
         return runCatching {
@@ -75,9 +97,38 @@ object CsvVaultParser {
                 headers = headers,
                 rows = dataRows,
                 detectedDelimiter = delimiter,
-                suggestedMapping = suggestColumnMapping(headers)
+                suggestedMapping = suggestColumnMapping(headers),
+                detectedPresetLabelFa = detectSourcePresetFa(headers)
             )
         )
+    }
+
+    fun formatCsvDocument(headers: List<String>, rows: List<List<String>>): String {
+        val sb = StringBuilder()
+        sb.append(UTF8_BOM)
+        sb.append(headers.joinToString(",") { escapeCsvField(it) })
+        rows.forEach { row ->
+            sb.append("\r\n")
+            sb.append((0 until headers.size).joinToString(",") { colIdx ->
+                escapeCsvField(row.getOrNull(colIdx).orEmpty())
+            })
+        }
+        return sb.toString()
+    }
+
+    fun escapeCsvField(value: String): String {
+        val needsQuotes = value.contains(',') ||
+            value.contains('"') ||
+            value.contains('\n') ||
+            value.contains('\r')
+        if (!needsQuotes) return value
+        return buildString(value.length + 4) {
+            append('"')
+            for (ch in value) {
+                if (ch == '"') append("\"\"") else append(ch)
+            }
+            append('"')
+        }
     }
 
     fun applyMapping(
@@ -109,6 +160,17 @@ object CsvVaultParser {
                 password = password,
                 notes = notes
             )
+        }
+    }
+
+    fun detectSourcePresetFa(headers: List<String>): String? {
+        val lower = headers.map { it.trim().lowercase() }.toSet()
+        return when {
+            "login_username" in lower && "login_password" in lower -> "Bitwarden"
+            "otpauth" in lower && ("website" in lower || "vault" in lower || "title" in lower) -> "1Password"
+            "group" in lower && "title" in lower && "username" in lower && "password" in lower -> "KeePass"
+            setOf("name", "url", "username", "password").all { it in lower } -> "Chrome Passwords"
+            else -> null
         }
     }
 
@@ -193,35 +255,57 @@ object CsvVaultParser {
 
     fun suggestColumnMapping(headers: List<String>): VaultCsvColumnMapping {
         val used = mutableSetOf<Int>()
+        val ignoredNonCredentialTokens = listOf("totp", "otpauth", "reprompt", "favorite")
 
-        fun findMatch(keywords: List<String>): Int? {
-            headers.forEachIndexed { idx, h ->
-                if (idx !in used) {
-                    val norm = h.trim().lowercase()
-                    if (keywords.any { kw -> norm == kw }) {
-                        used.add(idx)
-                        return idx
+        fun isIgnoredAuxHeader(norm: String): Boolean =
+            ignoredNonCredentialTokens.any { token -> norm.contains(token) }
+
+        fun findMatch(exactKeywords: List<String>, partialKeywords: List<String> = exactKeywords): Int? {
+            for (kw in exactKeywords) {
+                headers.forEachIndexed { idx, h ->
+                    if (idx !in used) {
+                        val norm = h.trim().lowercase()
+                        if (norm == kw) {
+                            used.add(idx)
+                            return idx
+                        }
                     }
                 }
             }
-            headers.forEachIndexed { idx, h ->
-                if (idx !in used) {
-                    val norm = h.trim().lowercase()
-                    if (keywords.any { kw -> norm.contains(kw) }) {
-                        used.add(idx)
-                        return idx
+            for (kw in partialKeywords) {
+                headers.forEachIndexed { idx, h ->
+                    if (idx !in used) {
+                        val norm = h.trim().lowercase()
+                        if (!isIgnoredAuxHeader(norm) && norm.contains(kw)) {
+                            used.add(idx)
+                            return idx
+                        }
                     }
                 }
             }
             return null
         }
 
-        val titleCol = findMatch(listOf("عنوان", "نام", "سرویس", "title", "name", "service", "system", "account", "app"))
-        val usernameCol = findMatch(listOf("نام کاربری", "کاربر", "یوزرنیم", "یوزر", "username", "user", "login", "email", "userid"))
-        val passwordCol = findMatch(listOf("رمز عبور", "کلمه عبور", "گذرواژه", "پسورد", "رمز", "password", "pass", "pwd", "secret"))
-        val hostCol = findMatch(listOf("آدرس", "هاست", "سرور", "آی‌پی", "ای پی", "ip", "host", "server", "url", "address", "domain", "endpoint"))
-        val categoryCol = findMatch(listOf("دسته‌بندی", "دسته بندی", "دسته", "گروه", "بخش", "category", "group", "folder", "type"))
-        val notesCol = findMatch(listOf("توضیحات", "یادداشت", "شرح", "ملاحظات", "notes", "note", "comment", "description", "remarks"))
+        val titleCol = findMatch(
+            exactKeywords = listOf("title", "name", "عنوان", "نام", "سرویس", "service", "system", "account", "app")
+        )
+        val usernameCol = findMatch(
+            exactKeywords = listOf("login_username", "username", "نام کاربری", "user", "login", "email", "userid", "کاربر", "یوزرنیم", "یوزر"),
+            partialKeywords = listOf("login_username", "username", "نام کاربری", "یوزرنیم", "یوزر", "userid", "user", "email")
+        )
+        val passwordCol = findMatch(
+            exactKeywords = listOf("login_password", "password", "رمز عبور", "کلمه عبور", "گذرواژه", "پسورد", "رمز", "pass", "pwd", "secret"),
+            partialKeywords = listOf("login_password", "password", "رمز عبور", "گذرواژه", "پسورد", "pwd", "pass", "secret")
+        )
+        val hostCol = findMatch(
+            exactKeywords = listOf("login_uri", "website", "url", "host", "ip", "ips", "server", "address", "domain", "endpoint", "آدرس", "هاست", "سرور", "آی‌پی", "ای پی")
+        )
+        val categoryCol = findMatch(
+            exactKeywords = listOf("folder", "group", "category", "vault", "tags", "type", "دسته‌بندی", "دسته بندی", "دسته", "گروه", "بخش")
+        )
+        val notesCol = findMatch(
+            exactKeywords = listOf("notes", "note", "توضیحات", "یادداشت", "شرح", "ملاحظات", "comment", "description", "remarks")
+        )
 
         return VaultCsvColumnMapping(
             titleCol = titleCol,

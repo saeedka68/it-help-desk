@@ -28,8 +28,10 @@ import com.example.data.local.CommandDraftDto
 import com.example.data.local.CommandItemEntity
 import com.example.data.local.DraftStorage
 import com.example.data.local.FullBackupManager
+import com.example.data.local.NavigationDisplayMode
 import com.example.data.local.NoteDraftDto
 import com.example.data.local.NoteEntity
+import com.example.data.local.NoteFollowUpCodec
 import com.example.data.local.NoteRepeatInterval
 import com.example.data.local.ParameterProfileEntity
 import com.example.data.local.PersianCalendarUtils
@@ -171,12 +173,15 @@ data class MainUiState(
                         ?: note.linkedCategoryTitleSnapshot
                     val linkedCmdTitle = note.linkedCommandId?.let { commandById[it]?.titleFa }
                         ?: note.linkedCommandTitleSnapshot
+                    val followUpsSearchText = NoteFollowUpCodec.decode(note.followUpsJson)
+                        .joinToString(" ") { "${it.status} ${it.summary} ${it.dateLabelFa}" }
                     val searchable = buildString {
                         append(note.title).append(' ')
                         append(note.content).append(' ')
                         append(note.tag).append(' ')
                         append(linkedCatTitle).append(' ')
-                        append(linkedCmdTitle)
+                        append(linkedCmdTitle).append(' ')
+                        append(followUpsSearchText)
                     }
                     tokens.all { token -> searchable.contains(token, ignoreCase = true) }
                 }
@@ -569,6 +574,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         repeatInterval: String = NoteRepeatInterval.NONE,
         isCompleted: Boolean = false,
         completedAtMillis: Long? = null,
+        followUpsJson: String = "[]",
         onDone: () -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -586,7 +592,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isReminderActive = isReminderActive,
                 repeatInterval = repeatInterval,
                 isCompleted = isCompleted,
-                completedAtMillis = completedAtMillis
+                completedAtMillis = completedAtMillis,
+                followUpsJson = followUpsJson
             )
             repository.getNoteById(savedId)?.let { savedNote ->
                 NoteReminderScheduler.syncForNote(getApplication(), savedNote)
@@ -779,6 +786,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch {
             repository.setThemeMode(mode)
+        }
+    }
+
+    fun setNavigationDisplayMode(mode: NavigationDisplayMode) {
+        viewModelScope.launch {
+            repository.setNavigationDisplayMode(mode)
+        }
+    }
+
+    fun setCompactCardDensity(compact: Boolean) {
+        viewModelScope.launch {
+            repository.setCompactCardDensity(compact)
         }
     }
 
@@ -2025,7 +2044,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     isReminderActive = form.isReminderActive,
                     repeatInterval = form.repeatInterval,
                     isCompleted = form.isCompleted,
-                    completedAtMillis = form.completedAtMillis
+                    completedAtMillis = form.completedAtMillis,
+                    followUpsJson = form.followUpsJson
                 )
                 repository.getNoteById(savedId)?.let { savedNote ->
                     NoteReminderScheduler.syncForNote(getApplication(), savedNote)

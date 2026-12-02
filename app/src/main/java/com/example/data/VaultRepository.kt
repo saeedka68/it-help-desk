@@ -5,6 +5,7 @@ import com.example.data.local.AppPreferences
 import com.example.data.local.AppSettings
 import com.example.data.local.CommandDao
 import com.example.data.local.DEFAULT_VAULT_GITHUB_FILE_PATH
+import com.example.data.local.ImportConflictResolution
 import com.example.data.local.JsonVaultParseResult
 import com.example.data.local.MappedCsvVaultRow
 import com.example.data.local.TokenCrypto
@@ -12,8 +13,10 @@ import com.example.data.local.VaultCredentialPair
 import com.example.data.local.VaultCrypto
 import com.example.data.local.VaultEntryCodec
 import com.example.data.local.VaultEntryEntity
+import com.example.data.local.VaultImportPreparedRow
 import com.example.data.local.VaultJsonImportSummary
 import com.example.data.local.VaultSnapshotStorage
+import com.example.data.local.WorkspaceImportApplySummary
 import com.example.data.remote.GitHubPutContentRequestDto
 import com.example.data.remote.GitHubSyncApi
 import com.example.data.remote.UpdateApi
@@ -223,6 +226,136 @@ class VaultRepository(
                     skippedCount = parseResult.skippedCount,
                     nonSensitiveDetails = parseResult.nonSensitiveErrors,
                     emptyPasswordCount = parseResult.emptyPasswordCount
+                )
+            )
+        }
+    }
+
+    suspend fun applyPreparedVaultImport(rows: List<VaultImportPreparedRow>): Result<WorkspaceImportApplySummary> {
+        if (rows.isEmpty()) {
+            return Result.failure(IllegalArgumentException("هیچ حساب معتبری برای ورود یافت نشد."))
+        }
+        return withContext(Dispatchers.IO) {
+            val workingExisting = dao.getAllVaultEntriesOnce().associateBy { it.id }.toMutableMap()
+            val toWriteById = LinkedHashMap<String, VaultEntryEntity>()
+            val now = System.currentTimeMillis()
+            var inserted = 0
+            var replaced = 0
+            var merged = 0
+            var skipped = 0
+
+            for ((idx, row) in rows.withIndex()) {
+                val incomingIps = VaultEntryCodec.normalizeIps(
+                    row.host.split('|', '\n').map { it.trim() }.filter { it.isNotEmpty() }
+                )
+                val cleanUser = row.username.trim()
+                val incomingPairs = if (cleanUser.isNotEmpty() || row.password.isNotEmpty()) {
+                    listOf(VaultCredentialPair(username = cleanUser, password = row.password))
+                } else {
+                    emptyList()
+                }
+                val existing = row.matchedExistingId?.let { workingExisting[it] }
+
+                if (existing == null) {
+                    val (primaryEnc, multiEnc) = VaultEntryCodec.encryptCredentialPairs(incomingPairs).getOrElse {
+                        return@withContext Result.failure(
+                            IllegalStateException("خطا در رمزنگاری رمز عبور ردیف ${idx + 1} با Keystore.")
+                        )
+                    }
+                    val entity = VaultEntryEntity(
+                        id = "vault_${UUID.randomUUID()}",
+                        title = row.title.trim().ifBlank { incomingIps.firstOrNull() ?: cleanUser.ifBlank { "حساب بدون عنوان" } },
+                        category = row.category.trim(),
+                        host = incomingIps.firstOrNull().orEmpty(),
+                        username = incomingPairs.firstOrNull()?.username.orEmpty(),
+                        encryptedPassword = primaryEnc,
+                        notes = row.notes.trim(),
+                        createdAt = now + idx,
+                        updatedAt = now + idx,
+                        ipsJson = VaultEntryCodec.encodeIps(incomingIps),
+                        credentialsMetaJson = VaultEntryCodec.encodeCredentialsMeta(incomingPairs),
+                        encryptedCredentialsJson = multiEnc
+                    )
+                    toWriteById[entity.id] = entity
+                    workingExisting[entity.id] = entity
+                    inserted++
+                } else {
+                    when (row.resolution) {
+                        ImportConflictResolution.SKIP -> skipped++
+                        ImportConflictResolution.REPLACE -> {
+                            val (primaryEnc, multiEnc) = VaultEntryCodec.encryptCredentialPairs(incomingPairs).getOrElse {
+                                return@withContext Result.failure(
+                                    IllegalStateException("خطا در رمزنگاری رمز عبور جایگزین ردیف ${idx + 1} با Keystore.")
+                                )
+                            }
+                            val entity = VaultEntryEntity(
+                                id = existing.id,
+                                title = row.title.trim().ifBlank { existing.title },
+                                category = row.category.trim(),
+                                host = incomingIps.firstOrNull().orEmpty(),
+                                username = incomingPairs.firstOrNull()?.username.orEmpty(),
+                                encryptedPassword = primaryEnc,
+                                notes = row.notes.trim(),
+                                createdAt = existing.createdAt,
+                                updatedAt = now + idx,
+                                ipsJson = VaultEntryCodec.encodeIps(incomingIps),
+                                credentialsMetaJson = VaultEntryCodec.encodeCredentialsMeta(incomingPairs),
+                                encryptedCredentialsJson = multiEnc
+                            )
+                            toWriteById[entity.id] = entity
+                            workingExisting[entity.id] = entity
+                            replaced++
+                        }
+                        ImportConflictResolution.MERGE -> {
+                            val existingPairs = VaultEntryCodec.decryptCredentialPairs(existing).getOrElse {
+                                return@withContext Result.failure(
+                                    IllegalStateException("خطا در رمزگشایی حساب «${existing.title}» هنگام ادغام.")
+                                )
+                            }
+                            val mergedIps = VaultEntryCodec.normalizeIps(
+                                VaultEntryCodec.extractIps(existing) + incomingIps
+                            )
+                            val mergedPairs = VaultEntryCodec.normalizeCredentialPairs(
+                                existingPairs + incomingPairs
+                            )
+                            val mergedNotes = VaultEntryCodec.mergeNotes(listOf(existing.notes, row.notes))
+                            val (primaryEnc, multiEnc) = VaultEntryCodec.encryptCredentialPairs(mergedPairs).getOrElse {
+                                return@withContext Result.failure(
+                                    IllegalStateException("خطا در رمزنگاری حساب ادغام‌شده «${existing.title}» با Keystore.")
+                                )
+                            }
+                            val entity = VaultEntryEntity(
+                                id = existing.id,
+                                title = existing.title.ifBlank { row.title.trim() },
+                                category = existing.category.ifBlank { row.category.trim() },
+                                host = mergedIps.firstOrNull().orEmpty(),
+                                username = mergedPairs.firstOrNull()?.username.orEmpty(),
+                                encryptedPassword = primaryEnc,
+                                notes = mergedNotes,
+                                createdAt = existing.createdAt,
+                                updatedAt = now + idx,
+                                ipsJson = VaultEntryCodec.encodeIps(mergedIps),
+                                credentialsMetaJson = VaultEntryCodec.encodeCredentialsMeta(mergedPairs),
+                                encryptedCredentialsJson = multiEnc
+                            )
+                            toWriteById[entity.id] = entity
+                            workingExisting[entity.id] = entity
+                            merged++
+                        }
+                    }
+                }
+            }
+
+            if (toWriteById.isNotEmpty()) {
+                dao.upsertVaultEntries(toWriteById.values.toList())
+                preferences.markVaultChangesPending(true)
+            }
+            Result.success(
+                WorkspaceImportApplySummary(
+                    insertedCount = inserted,
+                    replacedCount = replaced,
+                    mergedCount = merged,
+                    skippedCount = skipped
                 )
             )
         }

@@ -53,7 +53,9 @@ object VaultBiometricHelper {
     fun authenticate(
         activity: FragmentActivity,
         onSuccess: () -> Unit,
-        onError: (String, Boolean) -> Unit
+        onError: (String, Boolean) -> Unit,
+        promptTitle: String = "ورود به خزانه حساب‌ها",
+        promptSubtitle: String = "برای دسترسی به رمزهای عبور رمزنگاری‌شده احراز هویت کنید"
     ) {
         val executor = ContextCompat.getMainExecutor(activity)
         val callback = object : BiometricPrompt.AuthenticationCallback() {
@@ -84,8 +86,8 @@ object VaultBiometricHelper {
 
         val prompt = BiometricPrompt(activity, executor, callback)
         val builder = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("ورود به خزانه حساب‌ها")
-            .setSubtitle("برای دسترسی به رمزهای عبور رمزنگاری‌شده احراز هویت کنید")
+            .setTitle(promptTitle)
+            .setSubtitle(promptSubtitle)
             .setConfirmationRequired(false)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

@@ -1078,6 +1078,14 @@ fun NoteEditorScreen(
                         }
                     }
 
+                    // Multi-entry Follow-Ups ("سوابق پیگیری")
+                    NoteFollowUpsSection(
+                        followUpsJson = form.followUpsJson,
+                        onUpdateFollowUpsJson = { encodedJson ->
+                            onUpdateForm { it.copy(followUpsJson = encodedJson) }
+                        }
+                    )
+
                     // Task Completion ("انجام شده") + Editable Jalali Date
                     val completedAccent = if (cloudTokens.isDark) Color(0xFF34D399) else Color(0xFF047857)
                     val toggleCompletedFromEditor: (Boolean) -> Unit = { checked ->

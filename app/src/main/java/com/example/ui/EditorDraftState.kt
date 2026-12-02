@@ -7,6 +7,7 @@ import com.example.data.local.DraftAttachmentDto
 import com.example.data.local.DraftStorage
 import com.example.data.local.NoteDraftDto
 import com.example.data.local.NoteEntity
+import com.example.data.local.NoteFollowUpCodec
 import com.example.data.local.NoteRepeatInterval
 import com.example.data.local.SavedAttachmentFile
 import java.io.File
@@ -44,6 +45,7 @@ data class NoteEditorFormState(
     val initialRepeatInterval: String = NoteRepeatInterval.NONE,
     val initialCompleted: Boolean = false,
     val initialCompletedAtMillis: Long? = null,
+    val initialFollowUpsJson: String = "[]",
     val title: String = "",
     val content: String = "",
     val selectedTagPreset: String = "",
@@ -56,6 +58,7 @@ data class NoteEditorFormState(
     val repeatInterval: String = NoteRepeatInterval.NONE,
     val isCompleted: Boolean = false,
     val completedAtMillis: Long? = null,
+    val followUpsJson: String = "[]",
     val availableRecoveryDraft: NoteDraftDto? = null
 ) {
     val targetKey: String
@@ -79,7 +82,8 @@ data class NoteEditorFormState(
                 isReminderActive != initialReminderActive ||
                 NoteRepeatInterval.normalize(repeatInterval) != NoteRepeatInterval.normalize(initialRepeatInterval) ||
                 isCompleted != initialCompleted ||
-                completedAtMillis != initialCompletedAtMillis
+                completedAtMillis != initialCompletedAtMillis ||
+                !NoteFollowUpCodec.areEquivalent(followUpsJson, initialFollowUpsJson)
         } else {
             title != initialTitle ||
                 content != initialContent ||
@@ -91,7 +95,8 @@ data class NoteEditorFormState(
                 isReminderActive != initialReminderActive ||
                 NoteRepeatInterval.normalize(repeatInterval) != NoteRepeatInterval.normalize(initialRepeatInterval) ||
                 isCompleted != initialCompleted ||
-                completedAtMillis != initialCompletedAtMillis
+                completedAtMillis != initialCompletedAtMillis ||
+                !NoteFollowUpCodec.areEquivalent(followUpsJson, initialFollowUpsJson)
         }
 
     fun toDraftDto(now: Long = System.currentTimeMillis()): NoteDraftDto = NoteDraftDto(
@@ -109,7 +114,8 @@ data class NoteEditorFormState(
         isReminderActive = isReminderActive,
         repeatInterval = NoteRepeatInterval.normalize(repeatInterval),
         isCompleted = isCompleted,
-        completedAtMillis = completedAtMillis
+        completedAtMillis = completedAtMillis,
+        followUpsJson = followUpsJson
     )
 
     fun withRestoredDraft(draft: NoteDraftDto): NoteEditorFormState = copy(
@@ -125,6 +131,7 @@ data class NoteEditorFormState(
         repeatInterval = NoteRepeatInterval.normalize(draft.repeatInterval),
         isCompleted = draft.isCompleted,
         completedAtMillis = if (draft.isCompleted) draft.completedAtMillis else null,
+        followUpsJson = NoteFollowUpCodec.encode(NoteFollowUpCodec.decode(draft.followUpsJson)),
         availableRecoveryDraft = null
     )
 
@@ -153,6 +160,9 @@ data class NoteEditorFormState(
             val initRepeat = NoteRepeatInterval.normalize(editingNote?.repeatInterval)
             val initCompleted = editingNote?.isCompleted ?: false
             val initCompletedAt = if (initCompleted) editingNote?.completedAtMillis else null
+            val initFollowUpsJson = NoteFollowUpCodec.encode(
+                NoteFollowUpCodec.decode(editingNote?.followUpsJson)
+            )
 
             return NoteEditorFormState(
                 editingNoteId = editingNote?.id,
@@ -169,6 +179,7 @@ data class NoteEditorFormState(
                 initialRepeatInterval = initRepeat,
                 initialCompleted = initCompleted,
                 initialCompletedAtMillis = initCompletedAt,
+                initialFollowUpsJson = initFollowUpsJson,
                 title = initTitle,
                 content = initContent,
                 selectedTagPreset = initTagPreset,
@@ -181,6 +192,7 @@ data class NoteEditorFormState(
                 repeatInterval = initRepeat,
                 isCompleted = initCompleted,
                 completedAtMillis = initCompletedAt,
+                followUpsJson = initFollowUpsJson,
                 availableRecoveryDraft = recoveryDraft?.takeIf { hasDraftContent(it, editingNote) }
             )
         }
@@ -194,7 +206,8 @@ data class NoteEditorFormState(
                     draft.isPinned ||
                     draft.reminderAtMillis != null ||
                     draft.isReminderActive ||
-                    draft.isCompleted
+                    draft.isCompleted ||
+                    NoteFollowUpCodec.count(draft.followUpsJson) > 0
             }
             val resolvedTag = if (draft.selectedTagPreset == "__CUSTOM__") {
                 draft.customTagInput.trim()
@@ -211,7 +224,8 @@ data class NoteEditorFormState(
                 draft.isReminderActive != editingNote.isReminderActive ||
                 NoteRepeatInterval.normalize(draft.repeatInterval) != NoteRepeatInterval.normalize(editingNote.repeatInterval) ||
                 draft.isCompleted != editingNote.isCompleted ||
-                draft.completedAtMillis != editingNote.completedAtMillis
+                draft.completedAtMillis != editingNote.completedAtMillis ||
+                !NoteFollowUpCodec.areEquivalent(draft.followUpsJson, editingNote.followUpsJson)
         }
     }
 }

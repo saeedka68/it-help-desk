@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SettingsRemote
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StickyNote2
@@ -104,7 +106,9 @@ fun HubDashboardScreen(
     onCycleThemeMode: () -> Unit,
     modifier: Modifier = Modifier,
     todayDateInfo: TodayDateBadgeInfo = PersianCalendarUtils.getTodayDateBadgeInfo(),
-    onOpenChangelog: () -> Unit = {}
+    onOpenChangelog: () -> Unit = {},
+    compactCardDensity: Boolean = false,
+    onOpenGlobalSearch: (() -> Unit)? = null
 ) {
     val cloudTokens = LocalCloudTokens.current
     var showAboutDialog by remember { mutableStateOf(false) }
@@ -405,9 +409,14 @@ fun HubDashboardScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("hub_dashboard_grid"),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = if (compactCardDensity) 8.dp else 12.dp,
+                bottom = 28.dp
+            ),
+            horizontalArrangement = Arrangement.spacedBy(if (compactCardDensity) 9.dp else 12.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compactCardDensity) 9.dp else 12.dp)
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 CloudSurfaceCard(
@@ -550,6 +559,43 @@ fun HubDashboardScreen(
                                 }
                             }
                         }
+                        if (onOpenGlobalSearch != null) {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                                border = BorderStroke(
+                                    0.9.dp,
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .clickable(onClick = onOpenGlobalSearch)
+                                    .testTag("hub_global_search_trigger")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Search,
+                                        contentDescription = "جستجوی سراسری",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = "جستجوی سراسری در دستورات، یادداشت‌ها، مخاطبین و خزانه...",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -576,6 +622,7 @@ fun HubDashboardScreen(
                         style = tile.style,
                         badgeText = tile.badgeFa,
                         testTag = tile.testTag,
+                        isCompact = compactCardDensity,
                         onClick = { onNavigateToSection(tile.route) }
                     )
                 }

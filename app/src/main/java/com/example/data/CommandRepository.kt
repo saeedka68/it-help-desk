@@ -12,6 +12,7 @@ import com.example.data.local.CommandCategoryEntity
 import com.example.data.local.CommandDao
 import com.example.data.local.CommandItemEntity
 import com.example.data.local.NoteEntity
+import com.example.data.local.NoteFollowUpCodec
 import com.example.data.local.NoteRepeatInterval
 import com.example.data.local.ParameterProfileEntity
 import com.example.data.local.SavedAttachmentFile
@@ -322,7 +323,8 @@ class CommandRepository(
         isReminderActive: Boolean = false,
         repeatInterval: String = NoteRepeatInterval.NONE,
         isCompleted: Boolean = false,
-        completedAtMillis: Long? = null
+        completedAtMillis: Long? = null,
+        followUpsJson: String = "[]"
     ): String {
         return withContext(Dispatchers.IO) {
             val cleanCatId = linkedCategoryId?.trim()?.takeIf { it.isNotEmpty() }
@@ -342,6 +344,9 @@ class CommandRepository(
             } else {
                 null
             }
+            val normalizedFollowUpsJson = NoteFollowUpCodec.encode(
+                NoteFollowUpCodec.decode(followUpsJson)
+            )
             val entity = NoteEntity(
                 id = existing?.id ?: "note_${UUID.randomUUID().toString().take(8)}",
                 title = title.trim(),
@@ -357,7 +362,8 @@ class CommandRepository(
                 isReminderActive = cleanActive,
                 repeatInterval = cleanRepeat,
                 isCompleted = isCompleted,
-                completedAtMillis = cleanCompletedAt
+                completedAtMillis = cleanCompletedAt,
+                followUpsJson = normalizedFollowUpsJson
             )
             dao.upsertNote(entity)
             preferences.markSelectiveSyncChangesPending(true)
@@ -480,6 +486,14 @@ class CommandRepository(
 
     suspend fun setThemeMode(mode: ThemeMode) {
         preferences.setThemeMode(mode)
+    }
+
+    suspend fun setNavigationDisplayMode(mode: com.example.data.local.NavigationDisplayMode) {
+        preferences.setNavigationDisplayMode(mode)
+    }
+
+    suspend fun setCompactCardDensity(compact: Boolean) {
+        preferences.setCompactCardDensity(compact)
     }
 
     suspend fun saveManifestUrl(url: String) {

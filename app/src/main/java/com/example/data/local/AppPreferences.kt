@@ -26,6 +26,37 @@ const val DEFAULT_GITHUB_FILE_PATH = "update.json"
 const val DEFAULT_VAULT_GITHUB_FILE_PATH = "data/vault_sync.enc.json"
 const val DEFAULT_SELECTIVE_SYNC_GITHUB_FILE_PATH = "data/workspace_sync.enc.json"
 
+enum class NavigationDisplayMode(
+    val labelFa: String,
+    val descriptionFa: String
+) {
+    HOME_GRID(
+        labelFa = "کارت‌های صفحه اصلی",
+        descriptionFa = "نمایش تمام بخش‌ها به شکل کارت‌های منظم در صفحه اصلی"
+    ),
+    TELEGRAM_TABS(
+        labelFa = "تب‌های کنار هم (شبیه تلگرام)",
+        descriptionFa = "تب‌های افقی قابل جابه‌جایی در بالا برای دسترسی فوری بین بخش‌ها"
+    ),
+    COMPACT_BOTTOM_BAR(
+        labelFa = "نوار پایینی متمرکز",
+        descriptionFa = "نوار ناوبری پایین برای بخش‌های کلیدی به همراه منوی «همه منوها»"
+    ),
+    TOP_FILTER_CHIPS(
+        labelFa = "چیپ‌های دسترسی سریع بالا",
+        descriptionFa = "نوار چیپ‌های افقی بالای صفحه برای پرش سریع به بخش‌های پرکاربرد"
+    ),
+    QUICK_DRAWER_SHEET(
+        labelFa = "منوی کشویی / دسترسی سریع",
+        descriptionFa = "صفحه جمع‌وجور به همراه دکمه باز کردن منوی کامل بخش‌ها"
+    );
+
+    companion object {
+        fun fromStoredName(raw: String?): NavigationDisplayMode =
+            entries.firstOrNull { it.name.equals(raw?.trim(), ignoreCase = true) } ?: HOME_GRID
+    }
+}
+
 data class AppSettings(
     val catalogVersion: String = SeedCatalog.BUNDLED_VERSION,
     val remoteManifestUrl: String = DEFAULT_MANIFEST_URL,
@@ -65,7 +96,10 @@ data class AppSettings(
     // Weekly Backup Reminder & App Biometric Lock
     val weeklyBackupReminderEnabled: Boolean = false,
     val lastLocalBackupAt: Long = 0L,
-    val appBiometricLockEnabled: Boolean = false
+    val appBiometricLockEnabled: Boolean = false,
+    // Navigation appearance & card density
+    val navigationDisplayMode: NavigationDisplayMode = NavigationDisplayMode.HOME_GRID,
+    val compactCardDensity: Boolean = false
 )
 
 class AppPreferences(private val context: Context) {
@@ -109,6 +143,8 @@ class AppPreferences(private val context: Context) {
         val WEEKLY_BACKUP_REMINDER_ENABLED = booleanPreferencesKey("weekly_backup_reminder_enabled")
         val LAST_LOCAL_BACKUP_AT = longPreferencesKey("last_local_backup_at")
         val APP_BIOMETRIC_LOCK_ENABLED = booleanPreferencesKey("app_biometric_lock_enabled")
+        val NAVIGATION_DISPLAY_MODE = stringPreferencesKey("navigation_display_mode")
+        val COMPACT_CARD_DENSITY = booleanPreferencesKey("compact_card_density")
     }
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -153,7 +189,9 @@ class AppPreferences(private val context: Context) {
             lastSelectiveSyncSnapshotAt = prefs[Keys.LAST_SELECTIVE_SNAPSHOT_AT] ?: 0L,
             weeklyBackupReminderEnabled = prefs[Keys.WEEKLY_BACKUP_REMINDER_ENABLED] ?: false,
             lastLocalBackupAt = prefs[Keys.LAST_LOCAL_BACKUP_AT] ?: 0L,
-            appBiometricLockEnabled = prefs[Keys.APP_BIOMETRIC_LOCK_ENABLED] ?: false
+            appBiometricLockEnabled = prefs[Keys.APP_BIOMETRIC_LOCK_ENABLED] ?: false,
+            navigationDisplayMode = NavigationDisplayMode.fromStoredName(prefs[Keys.NAVIGATION_DISPLAY_MODE]),
+            compactCardDensity = prefs[Keys.COMPACT_CARD_DENSITY] ?: false
         )
     }
 
@@ -504,6 +542,18 @@ class AppPreferences(private val context: Context) {
         }
     }
 
+    suspend fun setNavigationDisplayMode(mode: NavigationDisplayMode) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.NAVIGATION_DISPLAY_MODE] = mode.name
+        }
+    }
+
+    suspend fun setCompactCardDensity(compact: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.COMPACT_CARD_DENSITY] = compact
+        }
+    }
+
     suspend fun applyRestoredSafeSettings(
         themeMode: ThemeMode,
         catalogVersion: String,
@@ -514,7 +564,9 @@ class AppPreferences(private val context: Context) {
         selectiveSyncFilePath: String,
         vaultGitHubFilePath: String,
         weeklyBackupReminderEnabled: Boolean,
-        appBiometricLockEnabled: Boolean
+        appBiometricLockEnabled: Boolean,
+        navigationDisplayMode: NavigationDisplayMode = NavigationDisplayMode.HOME_GRID,
+        compactCardDensity: Boolean = false
     ) {
         context.dataStore.edit { prefs ->
             prefs[Keys.THEME_MODE] = themeMode.name
@@ -527,6 +579,8 @@ class AppPreferences(private val context: Context) {
             if (vaultGitHubFilePath.isNotBlank()) prefs[Keys.VAULT_GITHUB_FILE_PATH] = vaultGitHubFilePath
             prefs[Keys.WEEKLY_BACKUP_REMINDER_ENABLED] = weeklyBackupReminderEnabled
             prefs[Keys.APP_BIOMETRIC_LOCK_ENABLED] = appBiometricLockEnabled
+            prefs[Keys.NAVIGATION_DISPLAY_MODE] = navigationDisplayMode.name
+            prefs[Keys.COMPACT_CARD_DENSITY] = compactCardDensity
         }
     }
 }

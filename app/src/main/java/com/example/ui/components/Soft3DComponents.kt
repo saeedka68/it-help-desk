@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -144,7 +145,8 @@ fun HubSectionCard(
     badgeText: String? = null,
     testTag: String,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isCompact: Boolean = false
 ) {
     val cloudTokens = LocalCloudTokens.current
     val interactionSource = remember { MutableInteractionSource() }
@@ -156,12 +158,12 @@ fun HubSectionCard(
         label = "hub_card_scale"
     )
     val cardElevation by animateDpAsState(
-        targetValue = if (isPressed) 4.dp else 11.dp,
+        targetValue = if (isPressed) 4.dp else if (isCompact) 8.dp else 11.dp,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "hub_card_elev"
     )
 
-    val cardShape = RoundedCornerShape(Soft3DDefaults.CardCornerRadius)
+    val cardShape = RoundedCornerShape(if (isCompact) 20.dp else Soft3DDefaults.CardCornerRadius)
 
     Box(
         modifier = modifier
@@ -203,11 +205,11 @@ fun HubSectionCard(
                 onClick = onClick
             )
             .testTag(testTag)
-            .padding(16.dp)
+            .padding(if (isCompact) 11.dp else 16.dp)
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(if (isCompact) 8.dp else 12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -218,8 +220,9 @@ fun HubSectionCard(
                     icon = icon,
                     contentDescription = titleFa,
                     style = style,
-                    size = 56.dp,
-                    iconSize = 28.dp,
+                    size = if (isCompact) 44.dp else 56.dp,
+                    iconSize = if (isCompact) 22.dp else 28.dp,
+                    cornerRadius = if (isCompact) 14.dp else Soft3DDefaults.IconCornerRadius,
                     isPressed = isPressed
                 )
 
@@ -236,16 +239,19 @@ fun HubSectionCard(
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            modifier = Modifier.padding(
+                                horizontal = if (isCompact) 7.dp else 9.dp,
+                                vertical = if (isCompact) 3.dp else 4.dp
+                            )
                         )
                     }
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(if (isCompact) 2.dp else 4.dp)) {
                 Text(
                     text = titleFa,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = if (isCompact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -255,7 +261,7 @@ fun HubSectionCard(
                     text = subtitleFa,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = if (isCompact) 1 else 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -273,7 +279,8 @@ fun HubReturnBar(
     icon: ImageVector,
     style: Soft3DSectionStyle,
     onBackToHub: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenGlobalSearch: (() -> Unit)? = null
 ) {
     val cloudTokens = LocalCloudTokens.current
     Surface(
@@ -337,19 +344,38 @@ fun HubReturnBar(
                 )
             }
 
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .clickable(onClick = onBackToHub)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Text(
-                    text = "صفحه مرکزی",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                )
+                if (onOpenGlobalSearch != null) {
+                    IconButton(
+                        onClick = onOpenGlobalSearch,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("return_bar_global_search_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = "جستجوی سراسری",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onBackToHub)
+                ) {
+                    Text(
+                        text = "صفحه مرکزی",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
             }
         }
     }
