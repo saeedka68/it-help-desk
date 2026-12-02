@@ -14,4 +14,5 @@
     <string name="cd_about">درباره نرم افزار</string>
     <string name="cd_app_logo">لوگوی برنامه IT Toolkit</string>
     <string name="action_save_to_commands">ذخیره در دستورات</string>
+    <string name="vault_header_title">Password Manager</string>
 </resources>

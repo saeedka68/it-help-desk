@@ -11,29 +11,41 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.CallMerge
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CallMerge
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -72,21 +84,27 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.local.VaultEntryCodec
 import com.example.data.local.VaultEntryEntity
@@ -94,10 +112,13 @@ import com.example.ui.VaultUiState
 import com.example.ui.components.CloudPillButton
 import com.example.ui.components.CloudSurfaceCard
 import com.example.ui.theme.LocalCloudTokens
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun VaultScreen(
     uiState: VaultUiState,
@@ -134,10 +155,15 @@ fun VaultScreen(
         }
     },
     onOpenExportDialog: (() -> Unit)? = null,
+    onSearchFocusChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val cloudTokens = LocalCloudTokens.current
     val accent = cloudTokens.navVaultAccent
+    val focusManager = LocalFocusManager.current
+    val coroutineScope = rememberCoroutineScope()
+    val searchBringIntoViewRequester = remember { BringIntoViewRequester() }
+    val listState = rememberLazyListState()
 
     LaunchedEffect(uiState.isUnlocked) {
         if (!uiState.isUnlocked && uiState.authErrorMessage == null) {
@@ -283,67 +309,182 @@ fun VaultScreen(
         )
     }
 
+    val isImeVisible = WindowInsets.isImeVisible
+    var isSearchFocused by remember { mutableStateOf(false) }
+    var wasImeVisible by remember { mutableStateOf(false) }
+    val isSearchActive = isSearchFocused || isImeVisible
+
+    LaunchedEffect(isSearchFocused) {
+        onSearchFocusChanged(isSearchFocused)
+    }
+
+    LaunchedEffect(isImeVisible) {
+        if (wasImeVisible && !isImeVisible && isSearchFocused) {
+            focusManager.clearFocus()
+        }
+        wasImeVisible = isImeVisible
+    }
+
+    LaunchedEffect(isSearchFocused, isImeVisible) {
+        if (isSearchFocused || isImeVisible) {
+            delay(100)
+            runCatching { searchBringIntoViewRequester.bringIntoView() }
+        }
+    }
+
+    LaunchedEffect(uiState.searchQuery, isSearchActive) {
+        if (isSearchActive && uiState.filteredEntries.isNotEmpty()) {
+            listState.scrollToItem(0)
+        }
+    }
+
+    BackHandler(enabled = !uiState.isMultiSelectMode && isSearchFocused) {
+        focusManager.clearFocus()
+    }
+
     val displayed = uiState.filteredEntries
 
-    Column(modifier = modifier.fillMaxSize()) {
-        // Vault Security Header Card
-        CloudSurfaceCard(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            cornerRadius = 26.dp,
-            elevation = 10.dp,
-            accentBorderColor = accent.copy(alpha = 0.4f)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .imePadding()
+    ) {
+        val showCompactSearchHeader = isSearchActive && maxHeight >= 250.dp
+        val showCategoryChips = uiState.availableCategories.isNotEmpty() && (!isSearchActive || maxHeight >= 280.dp)
+
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Compact Password Manager Header Bar when Search / Keyboard is active
+            AnimatedVisibility(visible = showCompactSearchHeader) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .testTag("vault_compact_search_header"),
+                    shape = RoundedCornerShape(18.dp),
+                    color = cloudTokens.cloudSurface.copy(alpha = 0.96f),
+                    shadowElevation = 4.dp,
+                    border = BorderStroke(1.dp, accent.copy(alpha = 0.35f))
                 ) {
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.weight(1f)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = cloudTokens.cloudSurfaceElevated,
-                            shadowElevation = 5.dp,
-                            border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
-                            modifier = Modifier
-                                .size(50.dp)
-                                .testTag("vault_brand_logo")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
                         ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.logo_it_toolkit_brand),
-                                contentDescription = stringResource(R.string.cd_app_logo),
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(5.dp)
-                            )
-                        }
-                        Column {
-                            Text(
-                                text = "خزانه حساب‌ها",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold
+                            Icon(
+                                imageVector = Icons.Rounded.Key,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "${uiState.entries.size} حساب • رمزنگاری امن Keystore",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = stringResource(R.string.vault_header_title),
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    textDirection = TextDirection.Ltr
+                                ),
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("vault_compact_header_title")
                             )
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = accent.copy(alpha = 0.14f)
+                            ) {
+                                Text(
+                                    text = "${displayed.size}/${uiState.entries.size}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = accent,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+
+                        TextButton(
+                            onClick = { focusManager.clearFocus() },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("vault_close_search_focus_btn")
+                        ) {
+                            Text("بستن")
                         }
                     }
+                }
+            }
+
+            // Full Vault Security Header Card (collapses cleanly when searching or keyboard is open)
+            AnimatedVisibility(visible = !isSearchActive) {
+                CloudSurfaceCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    cornerRadius = 26.dp,
+                    elevation = 10.dp,
+                    accentBorderColor = accent.copy(alpha = 0.4f)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = cloudTokens.cloudSurfaceElevated,
+                                    shadowElevation = 5.dp,
+                                    border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+                                    modifier = Modifier
+                                        .size(50.dp)
+                                        .testTag("vault_brand_logo")
+                                ) {
+                                    Image(
+                                        painter = painterResource(id = R.drawable.logo_it_toolkit_brand),
+                                        contentDescription = stringResource(R.string.cd_app_logo),
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(5.dp)
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = stringResource(R.string.vault_header_title),
+                                        style = MaterialTheme.typography.titleLarge.copy(
+                                            textDirection = TextDirection.Ltr
+                                        ),
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag("vault_header_title")
+                                    )
+                                    Text(
+                                        text = "${uiState.entries.size} حساب • رمزنگاری امن Keystore",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
 
                     Surface(
                         shape = RoundedCornerShape(14.dp),
@@ -518,9 +659,10 @@ fun VaultScreen(
                 }
             }
         }
+            }
 
-        // Duplicate Detection Suggestion Banner (hidden completely when no duplicate groups exist)
-        if (uiState.duplicateGroups.isNotEmpty()) {
+        // Duplicate Detection Suggestion Banner (hidden when no duplicates or while searching with IME)
+        if (uiState.duplicateGroups.isNotEmpty() && !isSearchActive) {
             val warningTone = cloudTokens.contractSpectrum.warning
             CloudSurfaceCard(
                 modifier = Modifier
@@ -716,43 +858,98 @@ fun VaultScreen(
             }
         }
 
-        // Instant Search Field
-        OutlinedTextField(
-            value = uiState.searchQuery,
-            onValueChange = onSearchQueryChange,
-            placeholder = {
-                Text(
-                    "جستجو در عنوان، IP/آدرس، نام کاربری یا دسته...",
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            },
-            leadingIcon = {
-                Icon(imageVector = Icons.Rounded.Search, contentDescription = null)
-            },
-            trailingIcon = {
-                if (uiState.searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { onSearchQueryChange("") }) {
-                        Icon(imageVector = Icons.Rounded.Clear, contentDescription = "پاک کردن جستجو")
-                    }
-                }
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(22.dp),
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = cloudTokens.cloudSurface,
-                unfocusedContainerColor = cloudTokens.cloudSurface.copy(alpha = 0.9f),
-                focusedBorderColor = accent,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
-            ),
+        // Instant Search Field (protected by BringIntoViewRequester & high-contrast Light/Dark styling)
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 6.dp)
-                .testTag("vault_search_input")
-        )
+                .bringIntoViewRequester(searchBringIntoViewRequester)
+        ) {
+            OutlinedTextField(
+                value = uiState.searchQuery,
+                onValueChange = onSearchQueryChange,
+                placeholder = {
+                    Text(
+                        text = "جستجو در عنوان، IP/آدرس، نام کاربری یا دسته...",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = stringResource(R.string.cd_search),
+                        tint = if (isSearchFocused) accent else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                },
+                trailingIcon = {
+                    if (uiState.searchQuery.isNotEmpty()) {
+                        IconButton(
+                            onClick = { onSearchQueryChange("") },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("vault_search_clear_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = stringResource(R.string.cd_clear_search),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                    color = MaterialTheme.colorScheme.onSurface,
+                    lineHeight = 22.sp,
+                    textDirection = TextDirection.Content
+                ),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(
+                    onSearch = { focusManager.clearFocus() },
+                    onDone = { focusManager.clearFocus() }
+                ),
+                shape = RoundedCornerShape(22.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                    cursorColor = accent,
+                    focusedContainerColor = cloudTokens.cloudSurface,
+                    unfocusedContainerColor = cloudTokens.cloudSurface,
+                    focusedBorderColor = accent,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+                    focusedLeadingIconColor = accent,
+                    unfocusedLeadingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    focusedTrailingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    unfocusedTrailingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                    unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 56.dp)
+                    .shadow(
+                        elevation = if (isSearchFocused) 8.dp else 4.dp,
+                        shape = RoundedCornerShape(22.dp),
+                        ambientColor = if (isSearchFocused) accent.copy(alpha = 0.25f) else cloudTokens.cloudShadow,
+                        spotColor = if (isSearchFocused) accent.copy(alpha = 0.30f) else cloudTokens.cloudShadow
+                    )
+                    .onFocusChanged { focusState ->
+                        isSearchFocused = focusState.isFocused
+                        if (focusState.isFocused) {
+                            coroutineScope.launch {
+                                searchBringIntoViewRequester.bringIntoView()
+                            }
+                        }
+                    }
+                    .testTag("vault_search_input")
+            )
+        }
 
         // Category Filter Chips
-        if (uiState.availableCategories.isNotEmpty()) {
+        if (showCategoryChips) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -781,8 +978,10 @@ fun VaultScreen(
         if (displayed.isEmpty()) {
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(24.dp),
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp, vertical = if (isSearchActive) 12.dp else 24.dp),
                 contentAlignment = Alignment.Center
             ) {
                 CloudSurfaceCard(
@@ -845,10 +1044,17 @@ fun VaultScreen(
             }
         } else {
             LazyColumn(
+                state = listState,
                 modifier = Modifier
-                    .fillMaxSize()
+                    .weight(1f)
+                    .fillMaxWidth()
                     .testTag("vault_entries_list"),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 96.dp),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 6.dp,
+                    bottom = if (isSearchActive || uiState.isMultiSelectMode) 16.dp else 96.dp
+                ),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 items(displayed, key = { it.id }) { entry ->
@@ -870,6 +1076,7 @@ fun VaultScreen(
                     )
                 }
             }
+        }
         }
     }
 }
@@ -1419,6 +1626,12 @@ private fun VaultFilterChip(
     accent: Color,
     onClick: () -> Unit
 ) {
+    val cloudTokens = LocalCloudTokens.current
+    val selectedTextColor = if (cloudTokens.isDark) {
+        MaterialTheme.colorScheme.surface
+    } else {
+        MaterialTheme.colorScheme.onPrimary
+    }
     Surface(
         shape = RoundedCornerShape(50),
         color = if (selected) accent else MaterialTheme.colorScheme.surface,
@@ -1434,7 +1647,7 @@ private fun VaultFilterChip(
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
-            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = if (selected) selectedTextColor else MaterialTheme.colorScheme.onSurfaceVariant,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
         )

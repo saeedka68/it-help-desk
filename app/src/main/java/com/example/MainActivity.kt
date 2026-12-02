@@ -17,13 +17,16 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -258,6 +261,7 @@ class MainActivity : FragmentActivity() {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ITCommandsApp(
     viewModel: MainViewModel,
@@ -631,9 +635,20 @@ fun ITCommandsApp(
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
+    val isImeVisible = WindowInsets.isImeVisible
+    var isVaultSearchFocused by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(currentRoute) {
+        if (currentRoute != ROUTE_VAULT && isVaultSearchFocused) {
+            isVaultSearchFocused = false
+        }
+    }
     val showAddCommandFab = currentRoute == ROUTE_MENU || currentRoute?.startsWith("category_detail") == true
     val showAddNoteFab = currentRoute == ROUTE_NOTES
-    val showAddVaultFab = currentRoute == ROUTE_VAULT && vaultUiState.isUnlocked && !vaultUiState.isMultiSelectMode
+    val showAddVaultFab = currentRoute == ROUTE_VAULT &&
+        vaultUiState.isUnlocked &&
+        !vaultUiState.isMultiSelectMode &&
+        !isImeVisible &&
+        !isVaultSearchFocused
     val showAddContractFab = currentRoute == ROUTE_CONTRACTS
     val showAddTopologyFab = currentRoute == ROUTE_TOPOLOGY
     val showAddChecklistFab = currentRoute == ROUTE_CHECKLISTS
@@ -815,13 +830,15 @@ fun ITCommandsApp(
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             bottomBar = {
-                ConfigurableBottomNavigationBar(
-                    navigationMode = uiState.settings.navigationDisplayMode,
-                    currentRoute = currentRoute,
-                    onSelectRoute = ::navigateToSection,
-                    onBackToHub = ::navigateBackToHub,
-                    onOpenGlobalSearch = { showGlobalSearchDialog = true }
-                )
+                if (!isImeVisible) {
+                    ConfigurableBottomNavigationBar(
+                        navigationMode = uiState.settings.navigationDisplayMode,
+                        currentRoute = currentRoute,
+                        onSelectRoute = ::navigateToSection,
+                        onBackToHub = ::navigateBackToHub,
+                        onOpenGlobalSearch = { showGlobalSearchDialog = true }
+                    )
+                }
             },
             floatingActionButton = {
                 if (showAddCommandFab) {
@@ -953,6 +970,7 @@ fun ITCommandsApp(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
             ) {
                 ConfigurableTopNavigationChrome(
                     navigationMode = uiState.settings.navigationDisplayMode,
@@ -1475,7 +1493,8 @@ fun ITCommandsApp(
                                             }
                                         },
                                         onSelectDuplicateGroupForMerge = vaultViewModel::selectDuplicateGroupForMerge,
-                                        onOpenExportDialog = { showVaultExportDialog = true }
+                                        onOpenExportDialog = { showVaultExportDialog = true },
+                                        onSearchFocusChanged = { focused -> isVaultSearchFocused = focused }
                                     )
                                 }
 
