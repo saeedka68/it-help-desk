@@ -807,7 +807,9 @@ fun ITCommandsApp(
 
     fun navigateToSection(route: String) {
         viewModel.setHighlightedCommand(null)
+        if (navController.currentDestination?.route == route) return
         navController.navigate(route) {
+            popUpTo(ROUTE_HUB) { inclusive = false }
             launchSingleTop = true
         }
     }
@@ -1005,7 +1007,9 @@ fun ITCommandsApp(
                                     },
                                     onOpenChangelog = { showChangelogDialog = true },
                                     compactCardDensity = uiState.settings.compactCardDensity,
-                                    onOpenGlobalSearch = { showGlobalSearchDialog = true }
+                                    onOpenGlobalSearch = { showGlobalSearchDialog = true },
+                                    navigationDisplayMode = uiState.settings.navigationDisplayMode,
+                                    onChangeNavigationDisplayMode = viewModel::setNavigationDisplayMode
                                 )
                             }
 

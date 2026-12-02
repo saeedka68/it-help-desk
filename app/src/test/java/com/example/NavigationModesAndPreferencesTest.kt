@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -32,6 +33,7 @@ import com.example.data.local.NoteFollowUpStatus
 import com.example.ui.components.ConfigurableBottomNavigationBar
 import com.example.ui.components.ConfigurableTopNavigationChrome
 import com.example.ui.components.HubSectionCard
+import com.example.ui.screens.HubDashboardScreen
 import com.example.ui.theme.ITCommandsTheme
 import com.example.ui.theme.LocalCloudTokens
 import com.example.ui.theme.ThemeMode
@@ -164,8 +166,13 @@ class NavigationModesAndPreferencesTest {
 
         // TELEGRAM_TABS
         composeRule.onNodeWithTag("nav_telegram_tabs_bar").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_telegram_tab_hub").assertIsSelected()
+        composeRule.onNodeWithTag("nav_telegram_active_indicator_hub").assertIsDisplayed()
         composeRule.onNodeWithTag("nav_telegram_tab_notes").performClick()
         assertEquals("notes", routeState)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("nav_telegram_tab_notes").assertIsSelected()
+        composeRule.onNodeWithTag("nav_telegram_active_indicator_notes").assertIsDisplayed()
         composeRule.onNodeWithTag("nav_telegram_search_btn").performClick()
         assertEquals(1, globalSearchOpened)
 
@@ -175,6 +182,7 @@ class NavigationModesAndPreferencesTest {
         composeRule.onNodeWithTag("nav_top_filter_chips_bar")
             .assertIsDisplayed()
             .performScrollToNode(hasTestTag("nav_filter_chip_vault"))
+        composeRule.onNodeWithText("Password Manager").assertIsDisplayed()
         composeRule.onNodeWithTag("nav_filter_chip_vault").performClick()
         assertEquals("vault", routeState)
 
@@ -224,5 +232,41 @@ class NavigationModesAndPreferencesTest {
         composeRule.onNodeWithText("ابزارهای کاربردی").assertIsDisplayed()
         composeRule.onNodeWithTag("compact_hub_card_test").performClick()
         assertTrue(clicked)
+    }
+
+    @Test
+    fun `HubDashboardScreen shows Password Manager vault card and switches navigation display modes`() {
+        var modeState by mutableStateOf(NavigationDisplayMode.HOME_GRID)
+        var navigatedRoute = ""
+
+        composeRule.setContent {
+            ITCommandsTheme(themeMode = ThemeMode.LIGHT) {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    HubDashboardScreen(
+                        catalogVersion = "1.0.0",
+                        themeMode = ThemeMode.LIGHT,
+                        onNavigateToSection = { navigatedRoute = it },
+                        onCycleThemeMode = {},
+                        navigationDisplayMode = modeState,
+                        onChangeNavigationDisplayMode = { modeState = it }
+                    )
+                }
+            }
+        }
+
+        // Verify navigation mode switcher pill on Home screen switches to TELEGRAM_TABS
+        composeRule.onNodeWithTag("hub_nav_mode_btn").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("hub_nav_mode_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("hub_nav_mode_option_TELEGRAM_TABS").performClick()
+        assertEquals(NavigationDisplayMode.TELEGRAM_TABS, modeState)
+
+        // Scroll to Vault card and verify "Password Manager" title with Persian subtitle preserved
+        composeRule.onNodeWithTag("hub_dashboard_grid")
+            .performScrollToNode(hasTestTag("hub_card_vault"))
+        composeRule.onNodeWithText("Password Manager").assertIsDisplayed()
+        composeRule.onNodeWithText("نگهداری امن رمزها با Keystore و ورود بیومتریک").assertIsDisplayed()
+        composeRule.onNodeWithTag("hub_card_vault").performClick()
+        assertEquals("vault", navigatedRoute)
     }
 }

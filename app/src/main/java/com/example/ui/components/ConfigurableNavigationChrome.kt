@@ -1,13 +1,16 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -50,6 +53,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,10 +65,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.local.NavigationDisplayMode
 import com.example.ui.theme.CloudThemeTokens
 import com.example.ui.theme.LocalCloudTokens
@@ -80,7 +90,8 @@ data class NavSectionMeta(
 
 @Composable
 fun rememberAllAppSections(cloudTokens: CloudThemeTokens = LocalCloudTokens.current): List<NavSectionMeta> {
-    return remember(cloudTokens) {
+    val vaultTitle = stringResource(R.string.vault_header_title)
+    return remember(cloudTokens, vaultTitle) {
         listOf(
             NavSectionMeta("hub", "خانه", "صفحه مرکزی", Icons.Rounded.Home, cloudTokens.menuStyle),
             NavSectionMeta("menu", "دستورات", "کاتالوگ دستورات", Icons.Rounded.Terminal, cloudTokens.menuStyle),
@@ -93,7 +104,7 @@ fun rememberAllAppSections(cloudTokens: CloudThemeTokens = LocalCloudTokens.curr
             NavSectionMeta("contracts", "قرارداد", "قراردادها و تمدیدها", Icons.AutoMirrored.Rounded.EventNote, cloudTokens.contractsStyle),
             NavSectionMeta("checklists", "چک‌لیست", "چک‌لیست‌ها و راهنماها", Icons.Rounded.FactCheck, cloudTokens.checklistsStyle),
             NavSectionMeta("contacts", "مخاطبین", "دفترچه تماس و پشتیبانی", Icons.Rounded.ContactPhone, cloudTokens.contactsStyle),
-            NavSectionMeta("vault", "خزانه", "خزانه حساب‌ها", Icons.Rounded.Lock, cloudTokens.vaultStyle),
+            NavSectionMeta("vault", vaultTitle, vaultTitle, Icons.Rounded.Lock, cloudTokens.vaultStyle),
             NavSectionMeta("manage", "تنظیمات", "تنظیمات و همگام‌سازی", Icons.Rounded.CloudSync, cloudTokens.manageStyle)
         )
     }
@@ -141,84 +152,108 @@ fun ConfigurableTopNavigationChrome(
                 rowState.animateScrollToItem(selectedIndex)
             }
 
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
-                    .testTag("nav_telegram_tabs_bar"),
-                shape = RoundedCornerShape(20.dp),
-                color = cloudTokens.cloudSurface.copy(alpha = 0.94f),
-                shadowElevation = 6.dp,
-                border = BorderStroke(
-                    1.dp,
-                    MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
-                )
-            ) {
-                Row(
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 6.dp, horizontal = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .testTag("nav_telegram_tabs_bar"),
+                    shape = RoundedCornerShape(20.dp),
+                    color = cloudTokens.cloudSurface.copy(alpha = 0.96f),
+                    shadowElevation = 6.dp,
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
+                    )
                 ) {
-                    IconButton(
-                        onClick = onOpenGlobalSearch,
+                    Row(
                         modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("nav_telegram_search_btn")
+                            .fillMaxWidth()
+                            .padding(vertical = 5.dp, horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = "جستجوی سراسری",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    }
+                        IconButton(
+                            onClick = onOpenGlobalSearch,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("nav_telegram_search_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = "جستجوی سراسری",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
 
-                    LazyRow(
-                        state = rowState,
-                        modifier = Modifier.weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        contentPadding = PaddingValues(horizontal = 4.dp)
-                    ) {
-                        items(sections, key = { it.route }) { section ->
-                            val selected = section.route == effectiveRoute
-                            val accent = section.style.accent
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = if (selected) {
-                                    accent.copy(alpha = if (cloudTokens.isDark) 0.28f else 0.16f)
-                                } else {
-                                    Color.Transparent
-                                },
-                                border = if (selected) {
-                                    BorderStroke(1.2.dp, accent.copy(alpha = 0.65f))
-                                } else null,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .clickable {
-                                        if (section.route == "hub") onBackToHub() else onSelectRoute(section.route)
-                                    }
-                                    .testTag("nav_telegram_tab_${section.route}")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        LazyRow(
+                            state = rowState,
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            contentPadding = PaddingValues(horizontal = 4.dp)
+                        ) {
+                            items(sections, key = { it.route }) { section ->
+                                val isSelected = section.route == effectiveRoute
+                                val accent = section.style.accent
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = if (isSelected) {
+                                        accent.copy(alpha = if (cloudTokens.isDark) 0.28f else 0.16f)
+                                    } else {
+                                        Color.Transparent
+                                    },
+                                    border = if (isSelected) {
+                                        BorderStroke(
+                                            1.2.dp,
+                                            accent.copy(alpha = if (cloudTokens.isDark) 0.72f else 0.58f)
+                                        )
+                                    } else null,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .semantics { selected = isSelected }
+                                        .clickable {
+                                            if (section.route == "hub") onBackToHub() else onSelectRoute(section.route)
+                                        }
+                                        .testTag("nav_telegram_tab_${section.route}")
                                 ) {
-                                    Icon(
-                                        imageVector = section.icon,
-                                        contentDescription = null,
-                                        tint = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = section.shortTitleFa,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(
+                                                horizontal = 12.dp,
+                                                vertical = if (isSelected) 7.dp else 8.dp
+                                            ),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = section.icon,
+                                                contentDescription = null,
+                                                tint = if (isSelected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = section.shortTitleFa,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (isSelected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (isSelected) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(28.dp)
+                                                    .height(3.dp)
+                                                    .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
+                                                    .background(accent)
+                                                    .testTag("nav_telegram_active_indicator_${section.route}")
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -457,8 +492,8 @@ fun ConfigurableBottomNavigationBar(
         NavigationBarItem(
             selected = effectiveRoute == "vault",
             onClick = { onSelectRoute("vault") },
-            icon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
-            label = { Text("خزانه", maxLines = 1) },
+            icon = { Icon(Icons.Rounded.Lock, contentDescription = stringResource(R.string.vault_header_title)) },
+            label = { Text("Passwords", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             modifier = Modifier.testTag("nav_bottom_vault")
         )
         NavigationBarItem(
