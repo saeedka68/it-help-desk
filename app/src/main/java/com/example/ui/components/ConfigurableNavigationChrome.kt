@@ -103,7 +103,7 @@ fun rememberAllAppSections(cloudTokens: CloudThemeTokens = LocalCloudTokens.curr
             NavSectionMeta("topology", "توپولوژی", "توپولوژی شبکه", Icons.Rounded.Hub, cloudTokens.topologyStyle),
             NavSectionMeta("contracts", "قرارداد", "قراردادها و تمدیدها", Icons.AutoMirrored.Rounded.EventNote, cloudTokens.contractsStyle),
             NavSectionMeta("checklists", "چک‌لیست", "چک‌لیست‌ها و راهنماها", Icons.Rounded.FactCheck, cloudTokens.checklistsStyle),
-            NavSectionMeta("contacts", "مخاطبین", "دفترچه تماس و پشتیبانی", Icons.Rounded.ContactPhone, cloudTokens.contactsStyle),
+            NavSectionMeta("contacts", "ارتباط با پشتیبان‌ها", "ارتباط با پشتیبان‌ها", Icons.Rounded.ContactPhone, cloudTokens.contactsStyle),
             NavSectionMeta("vault", vaultTitle, vaultTitle, Icons.Rounded.Lock, cloudTokens.vaultStyle),
             NavSectionMeta("manage", "تنظیمات", "تنظیمات و همگام‌سازی", Icons.Rounded.CloudSync, cloudTokens.manageStyle)
         )

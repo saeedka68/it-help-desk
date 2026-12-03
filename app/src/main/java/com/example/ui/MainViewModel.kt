@@ -21,6 +21,7 @@ import com.example.data.local.AttachmentStorage
 import com.example.data.local.BackupContainerKind
 import com.example.data.local.BackupCrypto
 import com.example.data.local.BackupPreviewSummary
+import com.example.data.local.BackupRestoreSelection
 import com.example.data.local.CatalogSnapshotStorage
 import com.example.data.local.ChangelogRepository
 import com.example.data.local.CommandCategoryEntity
@@ -38,7 +39,10 @@ import com.example.data.local.PersianCalendarUtils
 import com.example.data.local.SavedAttachmentFile
 import com.example.data.local.SelectiveSyncSnapshotStorage
 import com.example.data.reminder.NoteReminderScheduler
+import com.example.data.worker.AutoBackupAndSyncScheduler
 import com.example.data.worker.BackupReminderScheduler
+import com.example.data.worker.PeriodicGitHubSyncWorker
+import com.example.data.worker.PeriodicLocalBackupWorker
 import com.example.data.network.BlacklistCheckResult
 import com.example.data.network.DeviceIpInfo
 import com.example.data.network.DnsLookupResult
@@ -395,6 +399,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.ensureSeeded()
             _isSeeded.value = true
             NoteReminderScheduler.rescheduleAllActive(getApplication(), dao)
+            AutoBackupAndSyncScheduler.rescheduleFromPreferences(getApplication())
             runSilentLaunchUpdateCheck()
         }
     }
@@ -1738,6 +1743,72 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun clearSelectiveSyncState() {
         _selectiveSyncUiState.value = SelectiveSyncUiState.Idle
     }
+
+    fun saveAutoGitHubSyncConfig(
+        enabled: Boolean?,
+        intervalHours: Long?,
+        plainPassphrase: String?,
+        onDone: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            if (plainPassphrase != null && plainPassphrase.isNotBlank()) {
+                val check = BackupCrypto.validateCreationPassphrase(plainPassphrase)
+                if (check.isFailure) {
+                    val err = check.exceptionOrNull()?.localizedMessage
+                        ?: "رمز عبور همگام‌سازی باید حداقل ۶ کاراکتر شامل حروف و عدد باشد."
+                    _selectiveSyncUiState.value = SelectiveSyncUiState.Error(err)
+                    onDone(err)
+                    return@launch
+                }
+            }
+            preferences.setAutoGitHubSyncConfig(
+                enabled = enabled,
+                intervalHours = intervalHours,
+                plainPassphrase = plainPassphrase
+            )
+            val updated = preferences.settingsFlow.first()
+            if (updated.autoGitHubSyncEnabled && updated.hasAutoGitHubSyncPassphrase && updated.hasGitHubToken) {
+                AutoBackupAndSyncScheduler.scheduleGitHubSync(getApplication(), updated.autoGitHubSyncIntervalHours)
+                onDone("همگام‌سازی خودکار GitHub (${AppPreferences.formatAutoIntervalFa(updated.autoGitHubSyncIntervalHours)}) فعال شد.")
+            } else {
+                AutoBackupAndSyncScheduler.cancelGitHubSync(getApplication())
+                onDone(
+                    if (updated.autoGitHubSyncEnabled && !updated.hasAutoGitHubSyncPassphrase) {
+                        "برای اجرای پس‌زمینه، رمز عبور همگام‌سازی پس‌زمینه را وارد و ذخیره کنید."
+                    } else if (updated.autoGitHubSyncEnabled && !updated.hasGitHubToken) {
+                        "ابتدا توکن دسترسی GitHub (PAT) را ذخیره کنید."
+                    } else {
+                        "تنظیمات همگام‌سازی خودکار GitHub ذخیره شد."
+                    }
+                )
+            }
+        }
+    }
+
+    fun clearAutoGitHubSyncPassphrase(onDone: (String) -> Unit = {}) {
+        viewModelScope.launch {
+            preferences.clearAutoGitHubSyncPassphrase()
+            AutoBackupAndSyncScheduler.cancelGitHubSync(getApplication())
+            onDone("رمز پس‌زمینه همگام‌سازی پاک شد و همگام‌سازی خودکار غیرفعال گردید.")
+        }
+    }
+
+    fun runAutoGitHubSyncNow() {
+        viewModelScope.launch {
+            _selectiveSyncUiState.value = SelectiveSyncUiState.Syncing
+            val res = PeriodicGitHubSyncWorker.runSyncNow(
+                context = getApplication(),
+                forceWhenDisabled = true
+            )
+            res.onSuccess { msg ->
+                _selectiveSyncUiState.value = SelectiveSyncUiState.Success(msg)
+            }.onFailure { err ->
+                _selectiveSyncUiState.value = SelectiveSyncUiState.Error(
+                    err.localizedMessage ?: "خطا در اجرای همگام‌سازی خودکار GitHub"
+                )
+            }
+        }
+    }
     // endregion
 
     // region Security, Biometric App Lock & Weekly Backup Reminder
@@ -1755,6 +1826,88 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setAppBiometricLockEnabled(enabled: Boolean) {
         viewModelScope.launch {
             preferences.setAppBiometricLockEnabled(enabled)
+        }
+    }
+
+    fun saveAutoLocalBackupConfig(
+        enabled: Boolean?,
+        intervalHours: Long?,
+        plainPassphrase: String?,
+        onDone: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            if (plainPassphrase != null && plainPassphrase.isNotBlank()) {
+                val check = BackupCrypto.validateCreationPassphrase(plainPassphrase)
+                if (check.isFailure) {
+                    val err = check.exceptionOrNull()?.localizedMessage
+                        ?: "رمز عبور بکاپ باید حداقل ۶ کاراکتر شامل حروف و عدد باشد."
+                    _fullBackupUiState.value = FullBackupUiState.Error(err)
+                    onDone(err)
+                    return@launch
+                }
+            }
+            preferences.setAutoLocalBackupConfig(
+                enabled = enabled,
+                intervalHours = intervalHours,
+                plainPassphrase = plainPassphrase
+            )
+            val updated = preferences.settingsFlow.first()
+            if (updated.autoLocalBackupEnabled && updated.hasAutoLocalBackupPassphrase) {
+                AutoBackupAndSyncScheduler.scheduleLocalBackup(getApplication(), updated.autoLocalBackupIntervalHours)
+                onDone("بکاپ خودکار محلی (${AppPreferences.formatAutoIntervalFa(updated.autoLocalBackupIntervalHours)}) فعال شد.")
+            } else {
+                AutoBackupAndSyncScheduler.cancelLocalBackup(getApplication())
+                onDone(
+                    if (updated.autoLocalBackupEnabled && !updated.hasAutoLocalBackupPassphrase) {
+                        "برای بکاپ خودکار پس‌زمینه، رمز عبور بکاپ خودکار را ذخیره کنید."
+                    } else {
+                        "تنظیمات بکاپ خودکار محلی ذخیره شد."
+                    }
+                )
+            }
+        }
+    }
+
+    fun setAutoLocalBackupTargetFolder(uri: Uri?, displayLabel: String) {
+        viewModelScope.launch {
+            preferences.setAutoLocalBackupConfig(
+                targetUri = uri?.toString().orEmpty(),
+                targetLabel = displayLabel
+            )
+        }
+    }
+
+    fun clearAutoLocalBackupTargetFolder() {
+        viewModelScope.launch {
+            preferences.setAutoLocalBackupConfig(
+                targetUri = "",
+                targetLabel = ""
+            )
+        }
+    }
+
+    fun clearAutoLocalBackupPassphrase(onDone: (String) -> Unit = {}) {
+        viewModelScope.launch {
+            preferences.clearAutoLocalBackupPassphrase()
+            AutoBackupAndSyncScheduler.cancelLocalBackup(getApplication())
+            onDone("رمز پس‌زمینه بکاپ پاک شد و بکاپ خودکار محلی غیرفعال گردید.")
+        }
+    }
+
+    fun runAutoLocalBackupNow() {
+        viewModelScope.launch {
+            _fullBackupUiState.value = FullBackupUiState.Working("در حال اجرای بکاپ خودکار رمزنگاری‌شده...")
+            val res = PeriodicLocalBackupWorker.runBackupNow(
+                context = getApplication(),
+                forceWhenDisabled = true
+            )
+            res.onSuccess { msg ->
+                _fullBackupUiState.value = FullBackupUiState.Success(msg)
+            }.onFailure { err ->
+                _fullBackupUiState.value = FullBackupUiState.Error(
+                    err.localizedMessage ?: "خطا در اجرای بکاپ خودکار محلی"
+                )
+            }
         }
     }
     // endregion
@@ -1881,28 +2034,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun confirmRestoreFullBackup() {
+    fun confirmRestoreFullBackup(
+        selection: BackupRestoreSelection = BackupRestoreSelection()
+    ) {
         val current = _fullBackupUiState.value as? FullBackupUiState.PreviewReady ?: return
         val sourceUri = current.summary.sourceUri
         val passphrase = current.passphraseUsed
         viewModelScope.launch {
-            _fullBackupUiState.value = FullBackupUiState.Working("در حال بازیابی امن دیتابیس، تنظیمات و فایل‌های داخلی...")
+            _fullBackupUiState.value = FullBackupUiState.Working("در حال بازیابی امن بخش‌های انتخاب‌شده...")
             val res = FullBackupManager.restoreBackupFromUri(
                 context = getApplication(),
                 dao = dao,
                 inputUri = sourceUri,
                 preferences = preferences,
-                passphrase = passphrase
+                passphrase = passphrase,
+                selection = selection
             )
             res.onSuccess { summary ->
-                val missingTopo = if (summary.missingTopologyFilesCount > 0) {
+                val missingTopo = if (selection.topologies && summary.missingTopologyFilesCount > 0) {
                     " (${summary.missingTopologyFilesCount} فایل نقشه در آرشیو یافت نشد)"
                 } else ""
-                val missingChkAtt = if (summary.missingChecklistAttachmentFilesCount > 0) {
+                val missingChkAtt = if (selection.checklists && summary.missingChecklistAttachmentFilesCount > 0) {
                     " (${summary.missingChecklistAttachmentFilesCount} ضمیمه چک‌لیست یافت نشد)"
                 } else ""
+                val modeLabel = if (selection.allSelected) "بازیابی کامل" else "بازیابی انتخابی"
                 _fullBackupUiState.value = FullBackupUiState.Success(
-                    "بازیابی کامل با موفقیت انجام شد: ${summary.totalRecords} رکورد، ${summary.restoredTopologyFiles} فایل توپولوژی و ${summary.restoredChecklistAttachmentFiles} ضمیمه چک‌لیست بازگردانی شدند.$missingTopo$missingChkAtt"
+                    "$modeLabel با موفقیت انجام شد: ${summary.totalRecords} رکورد، ${summary.restoredTopologyFiles} فایل توپولوژی و ${summary.restoredChecklistAttachmentFiles} ضمیمه چک‌لیست بازگردانی شدند.$missingTopo$missingChkAtt"
                 )
             }.onFailure { err ->
                 _fullBackupUiState.value = FullBackupUiState.Error(

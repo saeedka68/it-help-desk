@@ -11,7 +11,7 @@ import java.util.UUID
 enum class ExchangeDomain(val labelFa: String) {
     COMMANDS("دستورات و دسته‌بندی‌ها"),
     NOTES("یادداشت‌ها و پیگیری‌ها"),
-    CONTACTS("دفترچه مخاطبین"),
+    CONTACTS("ارتباط با پشتیبان‌ها"),
     CHECKLISTS("چک‌لیست‌ها و راهنماها")
 }
 
@@ -671,7 +671,7 @@ object WorkspaceCsvJsonExchange {
                 val table = CsvVaultParser.parseText(rawText).getOrThrow()
                 val headerIndex = indexHeaders(table.headers)
                 table.rows.forEach { row ->
-                    val name = cell(row, headerIndex, listOf("name", "نام", "نام مخاطب")).trim()
+                    val name = cell(row, headerIndex, listOf("name", "نام", "نام پشتیبان", "نام مخاطب")).trim()
                     if (name.isEmpty()) return@forEach
                     parsed += DirectoryContactEntity(
                         id = cell(row, headerIndex, listOf("id")).trim().ifBlank { "contact_${UUID.randomUUID().toString().take(8)}" },
@@ -689,7 +689,7 @@ object WorkspaceCsvJsonExchange {
             }
 
             if (parsed.isEmpty()) {
-                throw IllegalArgumentException("هیچ مخاطب معتبری در فایل یافت نشد.")
+                throw IllegalArgumentException("هیچ پشتیبان معتبری در فایل یافت نشد.")
             }
 
             val existingById = existingContacts.associateBy { it.id }

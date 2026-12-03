@@ -92,7 +92,7 @@ fun ContactEditorDialog(
                 )
             },
             title = { Text("تغییرات ذخیره نشده است") },
-            text = { Text("اطلاعات مخاطب هنوز ذخیره نشده‌اند. آیا بدون ذخیره خارج می‌شوید؟") },
+            text = { Text("اطلاعات پشتیبان هنوز ذخیره نشده‌اند. آیا بدون ذخیره خارج می‌شوید؟") },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -144,7 +144,7 @@ fun ContactEditorDialog(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = if (form.isEditing) "ویرایش مخاطب پشتیبانی" else "مخاطب پشتیبانی جدید",
+                            text = if (form.isEditing) "ویرایش اطلاعات پشتیبان" else "ثبت پشتیبان جدید",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -173,7 +173,7 @@ fun ContactEditorDialog(
                                 } else {
                                     Icon(
                                         imageVector = Icons.Rounded.Check,
-                                        contentDescription = if (form.isEditing) "ذخیره تغییرات" else "ذخیره مخاطب",
+                                        contentDescription = if (form.isEditing) "ذخیره تغییرات" else "ذخیره پشتیبان",
                                         tint = greenTone.contentColor,
                                         modifier = Modifier.size(22.dp)
                                     )
@@ -233,7 +233,7 @@ fun ContactEditorDialog(
                         OutlinedTextField(
                             value = form.name,
                             onValueChange = { v -> onUpdateForm { it.copy(name = v) } },
-                            label = { Text("نام مخاطب یا واحد پشتیبانی *") },
+                            label = { Text("نام پشتیبان یا واحد پشتیبانی *") },
                             placeholder = { Text("مثلاً: پشتیبانی NOC آسیاتک / علی احمدی") },
                             singleLine = true,
                             shape = RoundedCornerShape(16.dp),
@@ -377,7 +377,7 @@ fun ContactEditorDialog(
                         ) {
                             Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text(if (form.isEditing) "ذخیره تغییرات" else "ذخیره مخاطب")
+                            Text(if (form.isEditing) "ذخیره تغییرات" else "ذخیره پشتیبان")
                         }
                     }
                 }

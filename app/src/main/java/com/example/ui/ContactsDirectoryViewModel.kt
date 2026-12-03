@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ContactsDirectoryRepository
 import com.example.data.local.AppDatabase
+import com.example.data.local.AppPreferences
 import com.example.data.local.DirectoryContactEntity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -114,7 +115,7 @@ data class ContactsDirectoryUiState(
 
 class ContactsDirectoryViewModel(application: Application) : AndroidViewModel(application) {
     private val dao = AppDatabase.getInstance(application).commandDao()
-    private val repository = ContactsDirectoryRepository(dao)
+    private val repository = ContactsDirectoryRepository(dao, AppPreferences(application))
 
     private val _searchQuery = MutableStateFlow("")
     private val _selectedTag = MutableStateFlow("همه")
@@ -175,7 +176,7 @@ class ContactsDirectoryViewModel(application: Application) : AndroidViewModel(ap
 
         when {
             cleanName.isEmpty() -> {
-                _editorForm.value = form.copy(validationError = "نام مخاطب، تیم یا شرکت پشتیبانی نمی‌تواند خالی باشد.")
+                _editorForm.value = form.copy(validationError = "نام پشتیبان، تیم یا شرکت پشتیبانی نمی‌تواند خالی باشد.")
                 return
             }
             cleanPhone.isEmpty() && cleanExtOrEmail.isEmpty() -> {
@@ -205,7 +206,7 @@ class ContactsDirectoryViewModel(application: Application) : AndroidViewModel(ap
                 onResult(Result.success(isNew))
             }.onFailure { err ->
                 _editorForm.value = form.copy(
-                    validationError = err.localizedMessage ?: "خطا در ذخیره مخاطب"
+                    validationError = err.localizedMessage ?: "خطا در ذخیره اطلاعات پشتیبان"
                 )
                 onResult(Result.failure(err))
             }

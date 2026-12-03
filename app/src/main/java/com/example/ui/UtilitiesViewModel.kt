@@ -20,6 +20,7 @@ import com.example.data.ReferenceItemUi
 import com.example.data.TextDiffEngine
 import com.example.data.UtilitiesRepository
 import com.example.data.local.AppDatabase
+import com.example.data.local.AppPreferences
 import com.example.data.local.CustomReferenceEntryEntity
 import com.example.data.local.CustomReferenceKind
 import com.example.data.local.JalaliDate
@@ -265,7 +266,7 @@ data class UtilitiesUiState(
 
 class UtilitiesViewModel(application: Application) : AndroidViewModel(application) {
     private val dao = AppDatabase.getInstance(application).commandDao()
-    private val repository = UtilitiesRepository(dao)
+    private val repository = UtilitiesRepository(dao, AppPreferences(application))
 
     private val _selectedTab = MutableStateFlow(UtilityTab.CALCULATOR)
     private val _calculator = MutableStateFlow(CalculatorUiState())

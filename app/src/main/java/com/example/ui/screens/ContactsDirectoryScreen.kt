@@ -113,8 +113,8 @@ fun ContactsDirectoryScreen(
     deleteTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
-            title = { Text("حذف مخاطب پشتیبانی") },
-            text = { Text("آیا می‌خواهید «${target.name}» از دفترچه تماس و ارجاع حذف شود؟") },
+            title = { Text("حذف پشتیبان") },
+            text = { Text("آیا می‌خواهید «${target.name}» از لیست ارتباط با پشتیبان‌ها حذف شود؟") },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -170,13 +170,13 @@ fun ContactsDirectoryScreen(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "دفترچه تماس و ارجاع پشتیبانی",
+                                text = "ارتباط با پشتیبان‌ها",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "$totalCount مخاطب ثبت‌شده • $pinnedCount پین‌شده",
+                                text = "$totalCount پشتیبان ثبت‌شده • $pinnedCount پین‌شده",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -264,9 +264,9 @@ fun ContactsDirectoryScreen(
                         )
                         Text(
                             text = if (uiState.allContacts.isEmpty()) {
-                                "دفترچه تماس پشتیبانی خالی است"
+                                "لیست ارتباط با پشتیبان‌ها خالی است"
                             } else {
-                                "مخاطبی با این فیلتر یافت نشد"
+                                "پشتیبانی با این فیلتر یافت نشد"
                             },
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
@@ -278,7 +278,7 @@ fun ContactsDirectoryScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         CloudPillButton(
-                            text = "افزودن مخاطب جدید",
+                            text = "افزودن پشتیبان جدید",
                             icon = Icons.Rounded.Add,
                             containerColor = accent,
                             contentColor = Color.White,
@@ -382,7 +382,7 @@ fun ContactsDirectoryScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.PushPin,
-                                        contentDescription = if (contact.isPinned) "برداشتن پین" else "پین کردن مخاطب",
+                                        contentDescription = if (contact.isPinned) "برداشتن پین" else "پین کردن پشتیبان",
                                         tint = if (contact.isPinned) cloudTokens.notePinText else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
@@ -394,7 +394,7 @@ fun ContactsDirectoryScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Edit,
-                                        contentDescription = "ویرایش مخاطب",
+                                        contentDescription = "ویرایش اطلاعات پشتیبان",
                                         tint = accent
                                     )
                                 }
@@ -406,7 +406,7 @@ fun ContactsDirectoryScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.DeleteOutline,
-                                        contentDescription = "حذف مخاطب",
+                                        contentDescription = "حذف پشتیبان",
                                         tint = MaterialTheme.colorScheme.error
                                     )
                                 }

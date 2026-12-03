@@ -1,6 +1,7 @@
 package com.example.data.local
 
 import android.content.Context
+import com.example.data.remote.SelectiveSyncAppSettingsDto
 import com.example.data.remote.UpdateApi
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Moshi
@@ -8,7 +9,7 @@ import java.io.File
 
 @JsonClass(generateAdapter = true)
 data class SelectiveSyncSnapshotDto(
-    val formatVersion: Int = 1,
+    val formatVersion: Int = 2,
     val createdAt: Long,
     val reasonFa: String,
     val lastFileSha: String,
@@ -19,7 +20,10 @@ data class SelectiveSyncSnapshotDto(
     val checklistSteps: List<BackupChecklistStepDto> = emptyList(),
     val notes: List<BackupNoteDto> = emptyList(),
     val contracts: List<BackupContractDto> = emptyList(),
-    val parameterProfiles: List<BackupParameterProfileDto> = emptyList()
+    val parameterProfiles: List<BackupParameterProfileDto> = emptyList(),
+    val directoryContacts: List<BackupDirectoryContactDto> = emptyList(),
+    val customReferenceEntries: List<BackupCustomReferenceEntryDto> = emptyList(),
+    val settingsSnapshot: SelectiveSyncAppSettingsDto? = null
 )
 
 data class RestoredSelectiveSnapshotData(
@@ -33,7 +37,10 @@ data class RestoredSelectiveSnapshotData(
     val checklistSteps: List<ChecklistStepEntity>,
     val notes: List<NoteEntity>,
     val contracts: List<ContractEntity>,
-    val parameterProfiles: List<ParameterProfileEntity>
+    val parameterProfiles: List<ParameterProfileEntity>,
+    val directoryContacts: List<DirectoryContactEntity> = emptyList(),
+    val customReferenceEntries: List<CustomReferenceEntryEntity> = emptyList(),
+    val settingsSnapshot: SelectiveSyncAppSettingsDto? = null
 )
 
 class SelectiveSyncSnapshotStorage(
@@ -53,7 +60,10 @@ class SelectiveSyncSnapshotStorage(
         parameterProfiles: List<ParameterProfileEntity>,
         lastFileSha: String,
         hasPendingChanges: Boolean,
-        reasonFa: String
+        reasonFa: String,
+        directoryContacts: List<DirectoryContactEntity> = emptyList(),
+        customReferenceEntries: List<CustomReferenceEntryEntity> = emptyList(),
+        settingsSnapshot: SelectiveSyncAppSettingsDto? = null
     ): Long {
         val now = System.currentTimeMillis()
         val dto = SelectiveSyncSnapshotDto(
@@ -81,7 +91,25 @@ class SelectiveSyncSnapshotStorage(
             },
             parameterProfiles = parameterProfiles.map {
                 BackupParameterProfileDto(it.id, it.name, it.commandId, it.valuesJson, it.notes, it.createdAt, it.updatedAt)
-            }
+            },
+            directoryContacts = directoryContacts.map {
+                BackupDirectoryContactDto(it.id, it.name, it.roleOrCompany, it.phone, it.extensionOrEmail, it.notes, it.tag, it.isPinned, it.createdAt, it.updatedAt)
+            },
+            customReferenceEntries = customReferenceEntries.map {
+                BackupCustomReferenceEntryDto(
+                    id = it.id,
+                    kind = it.kind,
+                    codeOrPort = it.codeOrPort,
+                    protocolOrSource = it.protocolOrSource,
+                    titleFa = it.titleFa,
+                    descriptionFa = it.descriptionFa,
+                    noteFa = it.noteFa,
+                    isCustom = it.isCustom,
+                    createdAt = it.createdAt,
+                    updatedAt = it.updatedAt
+                )
+            },
+            settingsSnapshot = settingsSnapshot
         )
         val json = moshi.adapter(SelectiveSyncSnapshotDto::class.java).toJson(dto)
         snapshotFile.parentFile?.mkdirs()
@@ -126,7 +154,25 @@ class SelectiveSyncSnapshotStorage(
                 },
                 parameterProfiles = dto.parameterProfiles.map {
                     ParameterProfileEntity(it.id, it.name, it.commandId, it.valuesJson, it.notes, it.createdAt, it.updatedAt)
-                }
+                },
+                directoryContacts = dto.directoryContacts.map {
+                    DirectoryContactEntity(it.id, it.name, it.roleOrCompany, it.phone, it.extensionOrEmail, it.notes, it.tag, it.isPinned, it.createdAt, it.updatedAt)
+                },
+                customReferenceEntries = dto.customReferenceEntries.map {
+                    CustomReferenceEntryEntity(
+                        id = it.id,
+                        kind = CustomReferenceKind.normalize(it.kind),
+                        codeOrPort = it.codeOrPort,
+                        protocolOrSource = it.protocolOrSource,
+                        titleFa = it.titleFa,
+                        descriptionFa = it.descriptionFa,
+                        noteFa = it.noteFa,
+                        isCustom = true,
+                        createdAt = it.createdAt,
+                        updatedAt = it.updatedAt
+                    )
+                },
+                settingsSnapshot = dto.settingsSnapshot
             )
         }.getOrNull()
     }

@@ -204,14 +204,53 @@ data class SelectiveSyncParameterProfileDto(
     val updatedAt: Long = 0L
 )
 
+@JsonClass(generateAdapter = true)
+data class SelectiveSyncDirectoryContactDto(
+    val id: String,
+    val name: String,
+    val roleOrCompany: String = "",
+    val phone: String = "",
+    val extensionOrEmail: String = "",
+    val notes: String = "",
+    val tag: String = "",
+    val isPinned: Boolean = false,
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L
+)
+
+@JsonClass(generateAdapter = true)
+data class SelectiveSyncCustomReferenceEntryDto(
+    val id: String,
+    val kind: String = "PORT",
+    val codeOrPort: String,
+    val protocolOrSource: String = "",
+    val titleFa: String,
+    val descriptionFa: String = "",
+    val noteFa: String = "",
+    val isCustom: Boolean = true,
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L
+)
+
+@JsonClass(generateAdapter = true)
+data class SelectiveSyncAppSettingsDto(
+    val themeMode: String = "SYSTEM",
+    val weeklyBackupReminderEnabled: Boolean = false,
+    val appBiometricLockEnabled: Boolean = false,
+    val navigationDisplayMode: String = "HOME_GRID",
+    val compactCardDensity: Boolean = false
+)
+
 /**
  * Selective workspace payload for GitHub sync.
- * Deliberately excludes Credential Vault passwords, remote SSH/RDP secrets, and Topology maps/images.
+ * Syncs commands, categories, favorites, checklists, notes/follow-ups, contracts, parameter profiles,
+ * support communications (directoryContacts), custom references, and non-secret app settings.
+ * Deliberately excludes Password Manager credentials, remote SSH/RDP secrets, and Topology maps/images.
  */
 @JsonClass(generateAdapter = true)
 data class SelectiveWorkspaceBundleDto(
     val formatTag: String = "IT_TOOLKIT_SELECTIVE_WORKSPACE_SYNC",
-    val schemaVersion: Int = 1,
+    val schemaVersion: Int = 2,
     val updatedAt: Long = System.currentTimeMillis(),
     val categories: List<SelectiveSyncCategoryDto> = emptyList(),
     val commands: List<SelectiveSyncCommandDto> = emptyList(),
@@ -220,7 +259,10 @@ data class SelectiveWorkspaceBundleDto(
     val checklistSteps: List<SelectiveSyncChecklistStepDto> = emptyList(),
     val notes: List<SelectiveSyncNoteDto> = emptyList(),
     val contracts: List<SelectiveSyncContractDto> = emptyList(),
-    val parameterProfiles: List<SelectiveSyncParameterProfileDto> = emptyList()
+    val parameterProfiles: List<SelectiveSyncParameterProfileDto> = emptyList(),
+    val directoryContacts: List<SelectiveSyncDirectoryContactDto> = emptyList(),
+    val customReferenceEntries: List<SelectiveSyncCustomReferenceEntryDto> = emptyList(),
+    val appSettings: SelectiveSyncAppSettingsDto? = null
 )
 
 

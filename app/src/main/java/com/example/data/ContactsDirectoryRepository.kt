@@ -1,11 +1,15 @@
 package com.example.data
 
+import com.example.data.local.AppPreferences
 import com.example.data.local.CommandDao
 import com.example.data.local.DirectoryContactEntity
 import kotlinx.coroutines.flow.Flow
 import java.util.UUID
 
-class ContactsDirectoryRepository(private val dao: CommandDao) {
+class ContactsDirectoryRepository(
+    private val dao: CommandDao,
+    private val preferences: AppPreferences? = null
+) {
     val allContactsFlow: Flow<List<DirectoryContactEntity>> = dao.observeAllDirectoryContacts()
 
     suspend fun saveContact(
@@ -33,14 +37,17 @@ class ContactsDirectoryRepository(private val dao: CommandDao) {
             updatedAt = now
         )
         dao.upsertDirectoryContact(entity)
+        preferences?.markSelectiveSyncChangesPending(true)
         return entity
     }
 
     suspend fun setPinned(id: String, pinned: Boolean) {
         dao.setDirectoryContactPinned(id, pinned, System.currentTimeMillis())
+        preferences?.markSelectiveSyncChangesPending(true)
     }
 
     suspend fun deleteContact(id: String) {
         dao.deleteDirectoryContactById(id)
+        preferences?.markSelectiveSyncChangesPending(true)
     }
 }

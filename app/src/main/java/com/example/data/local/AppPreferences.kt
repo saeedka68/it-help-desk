@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "it_commands_prefs")
@@ -99,7 +100,21 @@ data class AppSettings(
     val appBiometricLockEnabled: Boolean = false,
     // Navigation appearance & card density
     val navigationDisplayMode: NavigationDisplayMode = NavigationDisplayMode.HOME_GRID,
-    val compactCardDensity: Boolean = false
+    val compactCardDensity: Boolean = false,
+    // Periodic Automatic Local Encrypted Backup
+    val autoLocalBackupEnabled: Boolean = false,
+    val autoLocalBackupIntervalHours: Long = 24L,
+    val autoLocalBackupTargetUri: String = "",
+    val autoLocalBackupTargetLabel: String = "",
+    val hasAutoLocalBackupPassphrase: Boolean = false,
+    val lastAutoLocalBackupAt: Long = 0L,
+    val lastAutoLocalBackupStatus: String = "",
+    // Periodic Automatic Encrypted GitHub Sync
+    val autoGitHubSyncEnabled: Boolean = false,
+    val autoGitHubSyncIntervalHours: Long = 24L,
+    val hasAutoGitHubSyncPassphrase: Boolean = false,
+    val lastAutoGitHubSyncAt: Long = 0L,
+    val lastAutoGitHubSyncStatus: String = ""
 )
 
 class AppPreferences(private val context: Context) {
@@ -145,6 +160,20 @@ class AppPreferences(private val context: Context) {
         val APP_BIOMETRIC_LOCK_ENABLED = booleanPreferencesKey("app_biometric_lock_enabled")
         val NAVIGATION_DISPLAY_MODE = stringPreferencesKey("navigation_display_mode")
         val COMPACT_CARD_DENSITY = booleanPreferencesKey("compact_card_density")
+        // Periodic Automatic Local Backup
+        val AUTO_LOCAL_BACKUP_ENABLED = booleanPreferencesKey("auto_local_backup_enabled")
+        val AUTO_LOCAL_BACKUP_INTERVAL_HOURS = longPreferencesKey("auto_local_backup_interval_hours")
+        val AUTO_LOCAL_BACKUP_TARGET_URI = stringPreferencesKey("auto_local_backup_target_uri")
+        val AUTO_LOCAL_BACKUP_TARGET_LABEL = stringPreferencesKey("auto_local_backup_target_label")
+        val AUTO_LOCAL_BACKUP_PASSPHRASE_ENC = stringPreferencesKey("auto_local_backup_passphrase_enc")
+        val LAST_AUTO_LOCAL_BACKUP_AT = longPreferencesKey("last_auto_local_backup_at")
+        val LAST_AUTO_LOCAL_BACKUP_STATUS = stringPreferencesKey("last_auto_local_backup_status")
+        // Periodic Automatic GitHub Sync
+        val AUTO_GITHUB_SYNC_ENABLED = booleanPreferencesKey("auto_github_sync_enabled")
+        val AUTO_GITHUB_SYNC_INTERVAL_HOURS = longPreferencesKey("auto_github_sync_interval_hours")
+        val AUTO_GITHUB_SYNC_PASSPHRASE_ENC = stringPreferencesKey("auto_github_sync_passphrase_enc")
+        val LAST_AUTO_GITHUB_SYNC_AT = longPreferencesKey("last_auto_github_sync_at")
+        val LAST_AUTO_GITHUB_SYNC_STATUS = stringPreferencesKey("last_auto_github_sync_status")
     }
 
     val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
@@ -191,7 +220,19 @@ class AppPreferences(private val context: Context) {
             lastLocalBackupAt = prefs[Keys.LAST_LOCAL_BACKUP_AT] ?: 0L,
             appBiometricLockEnabled = prefs[Keys.APP_BIOMETRIC_LOCK_ENABLED] ?: false,
             navigationDisplayMode = NavigationDisplayMode.fromStoredName(prefs[Keys.NAVIGATION_DISPLAY_MODE]),
-            compactCardDensity = prefs[Keys.COMPACT_CARD_DENSITY] ?: false
+            compactCardDensity = prefs[Keys.COMPACT_CARD_DENSITY] ?: false,
+            autoLocalBackupEnabled = prefs[Keys.AUTO_LOCAL_BACKUP_ENABLED] ?: false,
+            autoLocalBackupIntervalHours = normalizeAutoIntervalHours(prefs[Keys.AUTO_LOCAL_BACKUP_INTERVAL_HOURS]),
+            autoLocalBackupTargetUri = prefs[Keys.AUTO_LOCAL_BACKUP_TARGET_URI] ?: "",
+            autoLocalBackupTargetLabel = prefs[Keys.AUTO_LOCAL_BACKUP_TARGET_LABEL] ?: "",
+            hasAutoLocalBackupPassphrase = !prefs[Keys.AUTO_LOCAL_BACKUP_PASSPHRASE_ENC].isNullOrBlank(),
+            lastAutoLocalBackupAt = prefs[Keys.LAST_AUTO_LOCAL_BACKUP_AT] ?: 0L,
+            lastAutoLocalBackupStatus = prefs[Keys.LAST_AUTO_LOCAL_BACKUP_STATUS] ?: "",
+            autoGitHubSyncEnabled = prefs[Keys.AUTO_GITHUB_SYNC_ENABLED] ?: false,
+            autoGitHubSyncIntervalHours = normalizeAutoIntervalHours(prefs[Keys.AUTO_GITHUB_SYNC_INTERVAL_HOURS]),
+            hasAutoGitHubSyncPassphrase = !prefs[Keys.AUTO_GITHUB_SYNC_PASSPHRASE_ENC].isNullOrBlank(),
+            lastAutoGitHubSyncAt = prefs[Keys.LAST_AUTO_GITHUB_SYNC_AT] ?: 0L,
+            lastAutoGitHubSyncStatus = prefs[Keys.LAST_AUTO_GITHUB_SYNC_STATUS] ?: ""
         )
     }
 
@@ -256,7 +297,10 @@ class AppPreferences(private val context: Context) {
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {
-        context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
+        context.dataStore.edit { prefs ->
+            prefs[Keys.THEME_MODE] = mode.name
+            prefs[Keys.HAS_PENDING_SELECTIVE_CHANGES] = true
+        }
     }
 
     suspend fun setRemoteManifestUrl(url: String) {
@@ -527,6 +571,7 @@ class AppPreferences(private val context: Context) {
     suspend fun setWeeklyBackupReminderEnabled(enabled: Boolean) {
         context.dataStore.edit { prefs ->
             prefs[Keys.WEEKLY_BACKUP_REMINDER_ENABLED] = enabled
+            prefs[Keys.HAS_PENDING_SELECTIVE_CHANGES] = true
         }
     }
 
@@ -539,18 +584,134 @@ class AppPreferences(private val context: Context) {
     suspend fun setAppBiometricLockEnabled(enabled: Boolean) {
         context.dataStore.edit { prefs ->
             prefs[Keys.APP_BIOMETRIC_LOCK_ENABLED] = enabled
+            prefs[Keys.HAS_PENDING_SELECTIVE_CHANGES] = true
         }
     }
 
     suspend fun setNavigationDisplayMode(mode: NavigationDisplayMode) {
         context.dataStore.edit { prefs ->
             prefs[Keys.NAVIGATION_DISPLAY_MODE] = mode.name
+            prefs[Keys.HAS_PENDING_SELECTIVE_CHANGES] = true
         }
     }
 
     suspend fun setCompactCardDensity(compact: Boolean) {
         context.dataStore.edit { prefs ->
             prefs[Keys.COMPACT_CARD_DENSITY] = compact
+            prefs[Keys.HAS_PENDING_SELECTIVE_CHANGES] = true
+        }
+    }
+
+    suspend fun setAutoLocalBackupConfig(
+        enabled: Boolean? = null,
+        intervalHours: Long? = null,
+        targetUri: String? = null,
+        targetLabel: String? = null,
+        plainPassphrase: String? = null
+    ) {
+        context.dataStore.edit { prefs ->
+            if (enabled != null) prefs[Keys.AUTO_LOCAL_BACKUP_ENABLED] = enabled
+            if (intervalHours != null) prefs[Keys.AUTO_LOCAL_BACKUP_INTERVAL_HOURS] = normalizeAutoIntervalHours(intervalHours)
+            if (targetUri != null) prefs[Keys.AUTO_LOCAL_BACKUP_TARGET_URI] = targetUri.trim()
+            if (targetLabel != null) prefs[Keys.AUTO_LOCAL_BACKUP_TARGET_LABEL] = targetLabel.trim()
+            if (plainPassphrase != null) {
+                val trimmed = plainPassphrase.trim()
+                if (trimmed.isEmpty()) {
+                    prefs.remove(Keys.AUTO_LOCAL_BACKUP_PASSPHRASE_ENC)
+                } else {
+                    val enc = TokenCrypto.encrypt(trimmed)
+                    if (enc.isNotBlank()) prefs[Keys.AUTO_LOCAL_BACKUP_PASSPHRASE_ENC] = enc
+                }
+            }
+        }
+    }
+
+    suspend fun clearAutoLocalBackupPassphrase() {
+        context.dataStore.edit { prefs ->
+            prefs.remove(Keys.AUTO_LOCAL_BACKUP_PASSPHRASE_ENC)
+            prefs[Keys.AUTO_LOCAL_BACKUP_ENABLED] = false
+        }
+    }
+
+    suspend fun readAutoLocalBackupPassphrase(): String {
+        val enc = context.dataStore.data.first()[Keys.AUTO_LOCAL_BACKUP_PASSPHRASE_ENC].orEmpty()
+        return if (enc.isBlank()) "" else TokenCrypto.decrypt(enc)
+    }
+
+    suspend fun recordAutoLocalBackupResult(
+        statusFa: String,
+        succeededAt: Long? = null
+    ) {
+        context.dataStore.edit { prefs ->
+            if (succeededAt != null) {
+                prefs[Keys.LAST_AUTO_LOCAL_BACKUP_AT] = succeededAt
+                prefs[Keys.LAST_LOCAL_BACKUP_AT] = succeededAt
+            }
+            prefs[Keys.LAST_AUTO_LOCAL_BACKUP_STATUS] = statusFa
+        }
+    }
+
+    suspend fun setAutoGitHubSyncConfig(
+        enabled: Boolean? = null,
+        intervalHours: Long? = null,
+        plainPassphrase: String? = null
+    ) {
+        context.dataStore.edit { prefs ->
+            if (enabled != null) prefs[Keys.AUTO_GITHUB_SYNC_ENABLED] = enabled
+            if (intervalHours != null) prefs[Keys.AUTO_GITHUB_SYNC_INTERVAL_HOURS] = normalizeAutoIntervalHours(intervalHours)
+            if (plainPassphrase != null) {
+                val trimmed = plainPassphrase.trim()
+                if (trimmed.isEmpty()) {
+                    prefs.remove(Keys.AUTO_GITHUB_SYNC_PASSPHRASE_ENC)
+                } else {
+                    val enc = TokenCrypto.encrypt(trimmed)
+                    if (enc.isNotBlank()) prefs[Keys.AUTO_GITHUB_SYNC_PASSPHRASE_ENC] = enc
+                }
+            }
+        }
+    }
+
+    suspend fun clearAutoGitHubSyncPassphrase() {
+        context.dataStore.edit { prefs ->
+            prefs.remove(Keys.AUTO_GITHUB_SYNC_PASSPHRASE_ENC)
+            prefs[Keys.AUTO_GITHUB_SYNC_ENABLED] = false
+        }
+    }
+
+    suspend fun readAutoGitHubSyncPassphrase(): String {
+        val enc = context.dataStore.data.first()[Keys.AUTO_GITHUB_SYNC_PASSPHRASE_ENC].orEmpty()
+        return if (enc.isBlank()) "" else TokenCrypto.decrypt(enc)
+    }
+
+    suspend fun recordAutoGitHubSyncResult(
+        statusFa: String,
+        succeededAt: Long? = null
+    ) {
+        context.dataStore.edit { prefs ->
+            if (succeededAt != null) {
+                prefs[Keys.LAST_AUTO_GITHUB_SYNC_AT] = succeededAt
+            }
+            prefs[Keys.LAST_AUTO_GITHUB_SYNC_STATUS] = statusFa
+        }
+    }
+
+    /**
+     * Applies non-secret appearance & UX preferences synced via GitHub without touching
+     * active repository config, file paths, or PAT credentials.
+     */
+    suspend fun applySyncedNonSecretAppSettings(
+        themeMode: ThemeMode,
+        weeklyBackupReminderEnabled: Boolean,
+        appBiometricLockEnabled: Boolean,
+        navigationDisplayMode: NavigationDisplayMode,
+        compactCardDensity: Boolean
+    ) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.THEME_MODE] = themeMode.name
+            prefs[Keys.WEEKLY_BACKUP_REMINDER_ENABLED] = weeklyBackupReminderEnabled
+            prefs[Keys.APP_BIOMETRIC_LOCK_ENABLED] = appBiometricLockEnabled
+            prefs[Keys.NAVIGATION_DISPLAY_MODE] = navigationDisplayMode.name
+            prefs[Keys.COMPACT_CARD_DENSITY] = compactCardDensity
         }
     }
 
@@ -581,6 +742,24 @@ class AppPreferences(private val context: Context) {
             prefs[Keys.APP_BIOMETRIC_LOCK_ENABLED] = appBiometricLockEnabled
             prefs[Keys.NAVIGATION_DISPLAY_MODE] = navigationDisplayMode.name
             prefs[Keys.COMPACT_CARD_DENSITY] = compactCardDensity
+        }
+    }
+
+    companion object {
+        val SUPPORTED_AUTO_INTERVAL_HOURS = listOf(12L, 24L, 72L, 168L)
+
+        fun normalizeAutoIntervalHours(raw: Long?): Long =
+            when (raw) {
+                12L, 24L, 72L, 168L -> raw
+                else -> 24L
+            }
+
+        fun formatAutoIntervalFa(hours: Long): String = when (normalizeAutoIntervalHours(hours)) {
+            12L -> "هر ۱۲ ساعت"
+            24L -> "روزانه (هر ۲۴ ساعت)"
+            72L -> "هر ۳ روز"
+            168L -> "هفتگی (هر ۷ روز)"
+            else -> "روزانه (هر ۲۴ ساعت)"
         }
     }
 }

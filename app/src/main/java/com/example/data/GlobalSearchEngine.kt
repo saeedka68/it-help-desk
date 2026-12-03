@@ -12,8 +12,8 @@ import java.util.Locale
 enum class GlobalSearchGroupType(val labelFa: String) {
     COMMAND("دستورات"),
     NOTE("یادداشت‌ها"),
-    CONTACT("مخاطبین"),
-    VAULT("خزانه رمزها")
+    CONTACT("ارتباط با پشتیبان‌ها"),
+    VAULT("Password Manager")
 }
 
 data class GlobalSearchCommandHit(

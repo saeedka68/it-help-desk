@@ -8,6 +8,7 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -15,23 +16,31 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.EnhancedEncryption
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Password
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.UploadFile
@@ -40,7 +49,9 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,6 +62,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -70,7 +82,9 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import com.example.data.local.AppPreferences
 import com.example.data.local.BackupCrypto
+import com.example.data.local.BackupRestoreSelection
 import com.example.ui.AppLockHelper
 import com.example.ui.FullBackupUiState
 import com.example.ui.MainUiState
@@ -91,7 +105,7 @@ private tailrec fun Context.findHostFragmentActivity(): FragmentActivity? = when
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SelectiveEncryptedWorkspaceSyncCard(
+fun ConsolidatedWorkspaceSyncPanel(
     uiState: MainUiState,
     selectiveSyncState: SelectiveSyncUiState,
     onTwoWaySelectiveSync: (passphrase: String, filePath: String) -> Unit,
@@ -99,6 +113,9 @@ fun SelectiveEncryptedWorkspaceSyncCard(
     onPushSelectiveSync: (passphrase: String, filePath: String) -> Unit,
     onRestoreLastSelectiveSnapshot: () -> Unit,
     onClearSelectiveSyncState: () -> Unit,
+    onSaveAutoGitHubSyncConfig: (enabled: Boolean?, intervalHours: Long?, plainPassphrase: String?) -> Unit,
+    onClearAutoGitHubSyncPassphrase: () -> Unit,
+    onRunAutoGitHubSyncNow: () -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -109,6 +126,7 @@ fun SelectiveEncryptedWorkspaceSyncCard(
     var showPassphrase by remember { mutableStateOf(false) }
     var inlinePassphraseError by remember { mutableStateOf<String?>(null) }
     var showRestoreSnapshotConfirm by remember { mutableStateOf(false) }
+    var showAutoPassphraseDialog by remember { mutableStateOf(false) }
 
     if (showRestoreSnapshotConfirm) {
         AlertDialog(
@@ -120,10 +138,10 @@ fun SelectiveEncryptedWorkspaceSyncCard(
                     tint = MaterialTheme.colorScheme.primary
                 )
             },
-            title = { Text("بازیابی اسنپ‌شات همگام‌سازی انتخابی") },
+            title = { Text("بازیابی اسنپ‌شات پیش از همگام‌سازی") },
             text = {
                 Text(
-                    "دستورات، دسته‌بندی‌ها، علاقه‌مندی‌ها، چک‌لیست‌ها، یادداشت‌ها، قراردادها و پروفایل‌های پارامتر به آخرین وضعیت پیش از همگام‌سازی انتخابی بازگردانده می‌شوند. رمزهای خزانه و نقشه‌های توپولوژی کاملاً دست‌نخورده باقی می‌مانند."
+                    "دستورات، یادداشت‌ها و پیگیری‌ها، قراردادها، چک‌لیست‌ها، ارتباط با پشتیبان‌ها و تنظیمات به آخرین وضعیت سالم پیش از همگام‌سازی بازگردانده می‌شوند. Password Manager و توپولوژی شبکه کاملاً دست‌نخورده می‌مانند."
                 )
             },
             confirmButton = {
@@ -145,366 +163,495 @@ fun SelectiveEncryptedWorkspaceSyncCard(
         )
     }
 
-    CloudSurfaceCard(
-        cornerRadius = 28.dp,
-        elevation = 8.dp,
-        modifier = modifier.testTag("selective_sync_section_card")
+    if (showAutoPassphraseDialog) {
+        AutoTaskPassphraseDialog(
+            titleFa = "رمز عبور همگام‌سازی خودکار GitHub",
+            descriptionFa = "این رمز با Android Keystore فقط روی همین دستگاه ذخیره می‌شود تا همگام‌سازی رمزنگاری‌شده پس‌زمینه بدون نیاز به تایپ مجدد اجرا گردد.",
+            confirmLabelFa = "ذخیره رمز همگام‌سازی",
+            onDismiss = { showAutoPassphraseDialog = false },
+            onConfirmPassphrase = { chosen ->
+                showAutoPassphraseDialog = false
+                onSaveAutoGitHubSyncConfig(null, null, chosen)
+            }
+        )
+    }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Column(
+        // Included & Excluded scope pills
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+            ) {
+                Text(
+                    text = "شامل: دستورات • یادداشت‌ها و پیگیری‌ها • قراردادها • چک‌لیست‌ها • ارتباط با پشتیبان‌ها • تنظیمات",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
+            ) {
+                Text(
+                    text = "مستثنی (فقط محلی): Password Manager (پسوردها) و توپولوژی شبکه",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+        }
+
+        // SHA & Workspace pending status pill
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                val shaShort = uiState.settings.lastSelectiveSyncGitHubFileSha
+                    .take(10)
+                    .ifBlank { "ثبت‌نشده" }
+                Text(
+                    text = "SHA همگام‌سازی کل بخش‌ها: $shaShort",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = if (uiState.settings.hasPendingSelectiveSyncChanges) {
+                        "وضعیت محلی: دارای تغییرات جدید آماده ارسال به GitHub"
+                    } else {
+                        "وضعیت محلی: همگام با آخرین فایل رمزنگاری‌شده"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (uiState.settings.hasPendingSelectiveSyncChanges) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+                if (uiState.settings.lastSelectiveSyncAt > 0L) {
+                    val formatter = remember {
+                        SimpleDateFormat("yyyy/MM/dd - HH:mm", Locale.getDefault())
+                    }
+                    Text(
+                        text = "آخرین نتیجه: ${formatter.format(Date(uiState.settings.lastSelectiveSyncAt))} • ${uiState.settings.lastSelectiveSyncMessage}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+            }
+        }
+
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = filePathInput,
+                    onValueChange = { filePathInput = it },
+                    label = { Text("Workspace Sync File Path in Repo") },
+                    placeholder = { Text("data/workspace_sync.enc.json") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("selective_sync_path_input")
+                )
+
+                OutlinedTextField(
+                    value = passphraseInput,
+                    onValueChange = {
+                        passphraseInput = it
+                        inlinePassphraseError = null
+                        if (selectiveSyncState !is SelectiveSyncUiState.Idle) {
+                            onClearSelectiveSyncState()
+                        }
+                    },
+                    label = { Text("Sync Encryption Passphrase (In-Memory)") },
+                    placeholder = { Text("حداقل ۶ کاراکتر شامل حروف و عدد") },
+                    leadingIcon = {
+                        Icon(imageVector = Icons.Rounded.Password, contentDescription = null)
+                    },
+                    trailingIcon = {
+                        IconButton(onClick = { showPassphrase = !showPassphrase }) {
+                            Icon(
+                                imageVector = if (showPassphrase) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                contentDescription = if (showPassphrase) "مخفی کردن رمز" else "نمایش رمز"
+                            )
+                        }
+                    },
+                    isError = inlinePassphraseError != null,
+                    supportingText = inlinePassphraseError?.let { err -> { Text(err) } },
+                    visualTransformation = if (showPassphrase) VisualTransformation.None else PasswordVisualTransformation(),
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("selective_sync_passphrase_input")
+                )
+            }
+        }
+
+        val isSyncing = selectiveSyncState is SelectiveSyncUiState.Syncing
+
+        fun validateAndRun(requireCreationStrength: Boolean, action: () -> Unit) {
+            val pwd = passphraseInput
+            if (pwd.isBlank()) {
+                inlinePassphraseError = "لطفاً رمز عبور همگام‌سازی را وارد کنید."
+                onShowMessage("لطفاً رمز عبور همگام‌سازی ابری را وارد کنید.")
+                return
+            }
+            if (requireCreationStrength) {
+                BackupCrypto.validateCreationPassphrase(pwd).onFailure { err ->
+                    val msg = err.localizedMessage ?: "رمز عبور باید حداقل ۶ کاراکتر شامل حروف و عدد باشد."
+                    inlinePassphraseError = msg
+                    onShowMessage(msg)
+                    return
+                }
+            }
+            action()
+        }
+
+        CloudPillButton(
+            text = if (isSyncing) "در حال همگام‌سازی رمزنگاری‌شده..." else "همگام‌سازی دوطرفه با GitHub (AES-256-GCM)",
+            icon = Icons.Rounded.Sync,
+            enabled = !isSyncing,
+            onClick = {
+                validateAndRun(requireCreationStrength = true) {
+                    onTwoWaySelectiveSync(passphraseInput, filePathInput)
+                }
+            },
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .testTag("selective_sync_twoway_btn")
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            CloudPillButton(
+                text = "دریافت (Pull)",
+                icon = Icons.Rounded.CloudDownload,
+                isCompact = true,
+                enabled = !isSyncing,
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                shadowTint = MaterialTheme.colorScheme.secondary,
+                onClick = {
+                    validateAndRun(requireCreationStrength = false) {
+                        onPullSelectiveSync(passphraseInput, filePathInput)
+                    }
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("selective_sync_pull_btn")
+            )
+
+            CloudPillButton(
+                text = "ارسال (Push)",
+                icon = Icons.Rounded.CloudUpload,
+                isCompact = true,
+                enabled = !isSyncing,
+                containerColor = MaterialTheme.colorScheme.tertiary,
+                onClick = {
+                    validateAndRun(requireCreationStrength = true) {
+                        onPushSelectiveSync(passphraseInput, filePathInput)
+                    }
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("selective_sync_push_btn")
+            )
+        }
+
+        if (isSyncing) {
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.EnhancedEncryption,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(28.dp)
+                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.5.dp)
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = "در حال رمزنگاری AES-256-GCM و همگام‌سازی با GitHub...",
+                    style = MaterialTheme.typography.bodySmall
                 )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "همگام‌سازی انتخابی رمزنگاری‌شده با GitHub",
-                        style = MaterialTheme.typography.titleLarge
-                    )
-                    Text(
-                        text = "همگام‌سازی کل فضای کاری با AES-256-GCM و بررسی تداخل SHA، بدون ارسال رمزهای خزانه و نقشه‌های توپولوژی.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
             }
+        }
 
-            // Included & Excluded scope badges
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
-                ) {
-                    Text(
-                        text = "شامل: دستورات • دسته‌ها • علاقه‌مندی‌ها • چک‌لیست‌ها • یادداشت‌ها • قراردادها • پارامترها",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
-                }
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f)
-                ) {
-                    Text(
-                        text = "مستثنی (فقط محلی): رمزهای خزانه، ریموت و نقشه‌های توپولوژی",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
-                }
-            }
+        if (selectiveSyncState is SelectiveSyncUiState.Success) {
+            SecurityStatusBanner(
+                icon = Icons.Rounded.CheckCircle,
+                tint = Color(0xFF2E7D32),
+                title = "همگام‌سازی با GitHub انجام شد",
+                body = selectiveSyncState.messageFa
+            )
+        }
 
-            // Status & SHA info pill
+        if (selectiveSyncState is SelectiveSyncUiState.Conflict) {
+            val conflictColor = Color(0xFFEF6C00)
             Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+                shape = RoundedCornerShape(18.dp),
+                color = conflictColor.copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, conflictColor.copy(alpha = 0.45f))
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    val shaShort = uiState.settings.lastSelectiveSyncGitHubFileSha
-                        .take(10)
-                        .ifBlank { "ثبت‌نشده" }
-                    Text(
-                        text = "SHA همگام‌سازی انتخابی: $shaShort",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = if (uiState.settings.hasPendingSelectiveSyncChanges) {
-                            "وضعیت محلی: دارای تغییرات جدید آماده ارسال به GitHub"
-                        } else {
-                            "وضعیت محلی: همگام با آخرین فایل رمزنگاری‌شده"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (uiState.settings.hasPendingSelectiveSyncChanges) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                    )
-                    if (uiState.settings.lastSelectiveSyncAt > 0L) {
-                        val formatter = remember {
-                            SimpleDateFormat("yyyy/MM/dd - HH:mm", Locale.getDefault())
-                        }
-                        Text(
-                            text = "آخرین نتیجه: ${formatter.format(Date(uiState.settings.lastSelectiveSyncAt))} • ${uiState.settings.lastSelectiveSyncMessage}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.secondary
+                    Row(
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = null,
+                            tint = conflictColor,
+                            modifier = Modifier.size(22.dp)
                         )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "تداخل نسخه در همگام‌سازی GitHub",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = conflictColor
+                            )
+                            Text(
+                                text = selectiveSyncState.messageFa,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                     }
-                }
-            }
-
-            if (!uiState.settings.hasGitHubToken) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
-                ) {
-                    Text(
-                        text = "راهنما: برای ارسال یا همگام‌سازی دوطرفه، ابتدا مخزن و توکن GitHub (PAT) را در کارت «همگام‌سازی دوطرفه با GitHub» در بالا ذخیره کنید.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.padding(12.dp)
-                    )
-                }
-            }
-
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = filePathInput,
-                        onValueChange = { filePathInput = it },
-                        label = { Text("Selective Sync File Path in Repo") },
-                        placeholder = { Text("data/workspace_sync.enc.json") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("selective_sync_path_input")
-                    )
-
-                    OutlinedTextField(
-                        value = passphraseInput,
-                        onValueChange = {
-                            passphraseInput = it
-                            inlinePassphraseError = null
-                            if (selectiveSyncState !is SelectiveSyncUiState.Idle) {
-                                onClearSelectiveSyncState()
+                    CloudPillButton(
+                        text = "حل تداخل با همگام‌سازی دوطرفه",
+                        icon = Icons.Rounded.Sync,
+                        isCompact = true,
+                        containerColor = conflictColor,
+                        onClick = {
+                            validateAndRun(requireCreationStrength = true) {
+                                onTwoWaySelectiveSync(passphraseInput, filePathInput)
                             }
                         },
-                        label = { Text("Encryption Passphrase (In-Memory Only)") },
-                        placeholder = { Text("حداقل ۶ کاراکتر شامل حروف و عدد") },
-                        leadingIcon = {
-                            Icon(imageVector = Icons.Rounded.Password, contentDescription = null)
-                        },
-                        trailingIcon = {
-                            IconButton(onClick = { showPassphrase = !showPassphrase }) {
-                                Icon(
-                                    imageVector = if (showPassphrase) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                    contentDescription = if (showPassphrase) "مخفی کردن رمز" else "نمایش رمز"
-                                )
-                            }
-                        },
-                        isError = inlinePassphraseError != null,
-                        supportingText = inlinePassphraseError?.let { err -> { Text(err) } },
-                        visualTransformation = if (showPassphrase) VisualTransformation.None else PasswordVisualTransformation(),
-                        singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("selective_sync_passphrase_input")
+                            .testTag("selective_sync_resolve_conflict_btn")
                     )
                 }
             }
+        }
 
-            Text(
-                text = "نکته امنیتی: رمز عبور همگام‌سازی ابری فقط در حافظه موقت این نشست نگه‌داری می‌شود و هرگز در دیتابیس یا فایل ذخیره نمی‌گردد.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+        if (selectiveSyncState is SelectiveSyncUiState.Error) {
+            val extra = if (selectiveSyncState.rolledBack) {
+                "\nداده‌ها به‌صورت خودکار به وضعیت پیش از همگام‌سازی بازگردانده شدند."
+            } else ""
+            SecurityStatusBanner(
+                icon = Icons.Rounded.ErrorOutline,
+                tint = MaterialTheme.colorScheme.error,
+                title = "خطا در همگام‌سازی با GitHub",
+                body = selectiveSyncState.messageFa + extra
             )
+        }
 
-            val isSyncing = selectiveSyncState is SelectiveSyncUiState.Syncing
-
-            fun validateAndRun(requireCreationStrength: Boolean, action: () -> Unit) {
-                val pwd = passphraseInput
-                if (pwd.isBlank()) {
-                    inlinePassphraseError = "لطفاً رمز عبور همگام‌سازی را وارد کنید."
-                    onShowMessage("لطفاً رمز عبور همگام‌سازی ابری را وارد کنید.")
-                    return
-                }
-                if (requireCreationStrength) {
-                    BackupCrypto.validateCreationPassphrase(pwd).onFailure { err ->
-                        val msg = err.localizedMessage ?: "رمز عبور باید حداقل ۶ کاراکتر شامل حروف و عدد باشد."
-                        inlinePassphraseError = msg
-                        onShowMessage(msg)
-                        return
-                    }
-                }
-                action()
-            }
-
-            CloudPillButton(
-                text = if (isSyncing) "در حال همگام‌سازی انتخابی..." else "همگام‌سازی دوطرفه انتخابی (Two-Way)",
-                icon = Icons.Rounded.Sync,
+        if (uiState.hasSelectiveSyncSnapshot) {
+            OutlinedButton(
+                onClick = { showRestoreSnapshotConfirm = true },
                 enabled = !isSyncing,
-                onClick = {
-                    validateAndRun(requireCreationStrength = true) {
-                        onTwoWaySelectiveSync(passphraseInput, filePathInput)
-                    }
-                },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("selective_sync_twoway_btn")
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .minimumInteractiveComponentSize()
+                    .testTag("selective_sync_restore_snapshot_btn")
             ) {
-                CloudPillButton(
-                    text = "دریافت (Pull)",
-                    icon = Icons.Rounded.CloudDownload,
-                    isCompact = true,
-                    enabled = !isSyncing,
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    shadowTint = MaterialTheme.colorScheme.secondary,
-                    onClick = {
-                        validateAndRun(requireCreationStrength = false) {
-                            onPullSelectiveSync(passphraseInput, filePathInput)
-                        }
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("selective_sync_pull_btn")
+                Icon(
+                    imageVector = Icons.Rounded.History,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
                 )
-
-                CloudPillButton(
-                    text = "ارسال (Push)",
-                    icon = Icons.Rounded.CloudUpload,
-                    isCompact = true,
-                    enabled = !isSyncing,
-                    containerColor = MaterialTheme.colorScheme.tertiary,
-                    onClick = {
-                        validateAndRun(requireCreationStrength = true) {
-                            onPushSelectiveSync(passphraseInput, filePathInput)
-                        }
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("selective_sync_push_btn")
-                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("بازگردانی آخرین اسنپ‌شات پیش از همگام‌سازی")
             }
+        }
 
-            if (isSyncing) {
+        // Periodic Automatic GitHub Sync Subsection
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("auto_github_sync_panel")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.5.dp)
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = "در حال رمزنگاری AES-256-GCM و همگام‌سازی با GitHub...",
-                        style = MaterialTheme.typography.bodySmall
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Schedule,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column {
+                            Text(
+                                text = "همگام‌سازی خودکار دوره‌ای GitHub",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (uiState.settings.autoGitHubSyncEnabled) {
+                                    "فعال • ${AppPreferences.formatAutoIntervalFa(uiState.settings.autoGitHubSyncIntervalHours)} در صورت اتصال اینترنت"
+                                } else {
+                                    "غیرفعال • زمان‌بندی خودکار در پس‌زمینه"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = uiState.settings.autoGitHubSyncEnabled,
+                        onCheckedChange = { wantEnable ->
+                            if (wantEnable && !uiState.settings.hasGitHubToken) {
+                                onShowMessage("ابتدا توکن GitHub (PAT) را در بالا ذخیره کنید.")
+                            } else if (wantEnable && !uiState.settings.hasAutoGitHubSyncPassphrase) {
+                                onSaveAutoGitHubSyncConfig(true, null, null)
+                                showAutoPassphraseDialog = true
+                            } else {
+                                onSaveAutoGitHubSyncConfig(wantEnable, null, null)
+                            }
+                        },
+                        modifier = Modifier.testTag("auto_github_sync_switch")
                     )
                 }
-            }
 
-            if (selectiveSyncState is SelectiveSyncUiState.Success) {
-                SecurityStatusBanner(
-                    icon = Icons.Rounded.CheckCircle,
-                    tint = Color(0xFF2E7D32),
-                    title = "همگام‌سازی انتخابی انجام شد",
-                    body = selectiveSyncState.messageFa
-                )
-            }
-
-            if (selectiveSyncState is SelectiveSyncUiState.Conflict) {
-                val conflictColor = Color(0xFFEF6C00)
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = conflictColor.copy(alpha = 0.12f),
-                    border = BorderStroke(1.dp, conflictColor.copy(alpha = 0.45f))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.Top,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.WarningAmber,
-                                contentDescription = null,
-                                tint = conflictColor,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    AppPreferences.SUPPORTED_AUTO_INTERVAL_HOURS.forEach { hours ->
+                        val selected = uiState.settings.autoGitHubSyncIntervalHours == hours
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onSaveAutoGitHubSyncConfig(null, hours, null) },
+                            label = {
                                 Text(
-                                    text = "تداخل نسخه در همگام‌سازی انتخابی",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = conflictColor
+                                    text = AppPreferences.formatAutoIntervalFa(hours),
+                                    style = MaterialTheme.typography.labelSmall
                                 )
-                                Text(
-                                    text = selectiveSyncState.messageFa,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-                        CloudPillButton(
-                            text = "حل تداخل با همگام‌سازی دوطرفه",
-                            icon = Icons.Rounded.Sync,
-                            isCompact = true,
-                            containerColor = conflictColor,
-                            onClick = {
-                                validateAndRun(requireCreationStrength = true) {
-                                    onTwoWaySelectiveSync(passphraseInput, filePathInput)
-                                }
                             },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("selective_sync_resolve_conflict_btn")
+                            modifier = Modifier.testTag("auto_github_interval_$hours")
                         )
                     }
                 }
-            }
 
-            if (selectiveSyncState is SelectiveSyncUiState.Error) {
-                val extra = if (selectiveSyncState.rolledBack) {
-                    "\nداده‌ها به‌صورت خودکار به وضعیت پیش از همگام‌سازی بازگردانده شدند."
-                } else ""
-                SecurityStatusBanner(
-                    icon = Icons.Rounded.ErrorOutline,
-                    tint = MaterialTheme.colorScheme.error,
-                    title = "خطا در همگام‌سازی انتخابی",
-                    body = selectiveSyncState.messageFa + extra
-                )
-            }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(
+                        onClick = { showAutoPassphraseDialog = true },
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("auto_github_passphrase_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Password,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (uiState.settings.hasAutoGitHubSyncPassphrase) {
+                                "رمز پس‌زمینه ثبت شد (تغییر)"
+                            } else {
+                                "تنظیم رمز پس‌زمینه (Keystore)"
+                            },
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                    if (uiState.settings.hasAutoGitHubSyncPassphrase) {
+                        IconButton(
+                            onClick = onClearAutoGitHubSyncPassphrase,
+                            modifier = Modifier.testTag("auto_github_clear_passphrase_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "حذف رمز پس‌زمینه همگام‌سازی",
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
 
-            if (uiState.hasSelectiveSyncSnapshot) {
                 OutlinedButton(
-                    onClick = { showRestoreSnapshotConfirm = true },
+                    onClick = onRunAutoGitHubSyncNow,
                     enabled = !isSyncing,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("selective_sync_restore_snapshot_btn")
+                        .minimumInteractiveComponentSize()
+                        .testTag("auto_github_run_now_btn")
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.History,
+                        imageVector = Icons.Rounded.PlayArrow,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp)
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("بازگردانی آخرین اسنپ‌شات پیش از همگام‌سازی انتخابی")
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("اجرای فوری همگام‌سازی خودکار")
                 }
+
+                val lastAutoText = remember(
+                    uiState.settings.lastAutoGitHubSyncAt,
+                    uiState.settings.lastAutoGitHubSyncStatus
+                ) {
+                    val fmt = SimpleDateFormat("yyyy/MM/dd - HH:mm", Locale.getDefault())
+                    when {
+                        uiState.settings.lastAutoGitHubSyncAt > 0L && uiState.settings.lastAutoGitHubSyncStatus.isNotBlank() ->
+                            "آخرین اجرای خودکار: ${fmt.format(Date(uiState.settings.lastAutoGitHubSyncAt))} • ${uiState.settings.lastAutoGitHubSyncStatus}"
+                        uiState.settings.lastAutoGitHubSyncStatus.isNotBlank() ->
+                            "وضعیت: ${uiState.settings.lastAutoGitHubSyncStatus}"
+                        else -> "هنوز همگام‌سازی خودکار پس‌زمینه اجرا نشده است."
+                    }
+                }
+                Text(
+                    text = lastAutoText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EncryptedFullBackupCard(
     uiState: MainUiState,
@@ -512,12 +659,18 @@ fun EncryptedFullBackupCard(
     onRequestCreateEncryptedBackup: (passphrase: String) -> Unit,
     onRequestOpenBackupFile: () -> Unit,
     onUnlockAndInspectEncryptedBackup: (sourceUri: android.net.Uri, passphrase: String) -> Unit,
-    onConfirmRestoreFullBackup: () -> Unit,
+    onConfirmRestoreFullBackup: (BackupRestoreSelection) -> Unit,
     onDismissBackupPreview: () -> Unit,
     onClearFullBackupState: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSaveAutoLocalBackupConfig: (enabled: Boolean?, intervalHours: Long?, plainPassphrase: String?) -> Unit = { _, _, _ -> },
+    onPickAutoLocalBackupFolder: () -> Unit = {},
+    onClearAutoLocalBackupTargetFolder: () -> Unit = {},
+    onClearAutoLocalBackupPassphrase: () -> Unit = {},
+    onRunAutoLocalBackupNow: () -> Unit = {}
 ) {
     var showCreatePassphraseDialog by remember { mutableStateOf(false) }
+    var showAutoLocalPassphraseDialog by remember { mutableStateOf(false) }
     var restorePassphraseInput by remember(fullBackupState) { mutableStateOf("") }
     var showRestorePassphrasePlain by remember { mutableStateOf(false) }
 
@@ -527,6 +680,19 @@ fun EncryptedFullBackupCard(
             onConfirmPassphrase = { chosenPassphrase ->
                 showCreatePassphraseDialog = false
                 onRequestCreateEncryptedBackup(chosenPassphrase)
+            }
+        )
+    }
+
+    if (showAutoLocalPassphraseDialog) {
+        AutoTaskPassphraseDialog(
+            titleFa = "رمز عبور بکاپ خودکار محلی",
+            descriptionFa = "این رمز با Android Keystore روی همین دستگاه ذخیره می‌شود تا بکاپ خودکار دوره‌ای فایل‌های .itbak را رمزنگاری کند.",
+            confirmLabelFa = "ذخیره رمز بکاپ خودکار",
+            onDismiss = { showAutoLocalPassphraseDialog = false },
+            onConfirmPassphrase = { chosen ->
+                showAutoLocalPassphraseDialog = false
+                onSaveAutoLocalBackupConfig(null, null, chosen)
             }
         )
     }
@@ -611,6 +777,14 @@ fun EncryptedFullBackupCard(
         val dateText = remember(summary.exportedAt) {
             SimpleDateFormat("yyyy/MM/dd - HH:mm", Locale.getDefault()).format(Date(summary.exportedAt))
         }
+        var selection by remember(summary.sourceUri, summary.exportedAt) {
+            mutableStateOf(
+                BackupRestoreSelection(
+                    appSettings = summary.includesAppSettings
+                )
+            )
+        }
+
         AlertDialog(
             onDismissRequest = onDismissBackupPreview,
             icon = {
@@ -620,9 +794,15 @@ fun EncryptedFullBackupCard(
                     tint = MaterialTheme.colorScheme.primary
                 )
             },
-            title = { Text("تایید بازیابی بکاپ کامل") },
+            title = { Text("انتخاب بخش‌ها برای بازیابی بکاپ") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 390.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
@@ -643,19 +823,110 @@ fun EncryptedFullBackupCard(
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.SemiBold
                     )
-                    Text(
-                        text = "• ${summary.categoryCount} دسته‌بندی و ${summary.commandCount} دستور\n" +
-                            "• ${summary.noteCount} یادداشت • ${summary.contractCount} قرارداد\n" +
-                            "• ${summary.topologyCount} نقشه توپولوژی (${summary.topologyFileCount} فایل داخلی)\n" +
-                            "• ${summary.checklistCount} چک‌لیست (${summary.checklistAttachmentFileCount} فایل ضمیمه) • ${summary.contactCount} مخاطب\n" +
-                            "• ${summary.vaultCount} حساب خزانه • ${summary.remoteProfileCount} پروفایل ریموت\n" +
-                            "• ${summary.parameterProfileCount} پروفایل پارامتر • ${summary.customReferenceCount} مرجع پورت/خطای سفارشی" +
-                            if (summary.includesAppSettings) " • شامل تنظیمات برنامه" else "",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                val nextAll = !selection.allSelected
+                                selection = BackupRestoreSelection.all(nextAll).copy(
+                                    appSettings = nextAll && summary.includesAppSettings
+                                )
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = selection.allSelected,
+                                onCheckedChange = { checked ->
+                                    selection = BackupRestoreSelection.all(checked).copy(
+                                        appSettings = checked && summary.includesAppSettings
+                                    )
+                                },
+                                modifier = Modifier.testTag("backup_restore_select_all_cb")
+                            )
+                            Text(
+                                text = "انتخاب همه بخش‌ها",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    RestoreCheckboxRow(
+                        label = "دستورات، دسته‌ها و پروفایل پارامتر (${summary.categoryCount} دسته، ${summary.commandCount} دستور)",
+                        checked = selection.commandsAndCatalog,
+                        onCheckedChange = { selection = selection.copy(commandsAndCatalog = it) },
+                        testTag = "backup_restore_cb_commands"
                     )
+                    RestoreCheckboxRow(
+                        label = "یادداشت‌ها و پیگیری‌ها (${summary.noteCount} مورد)",
+                        checked = selection.notesAndFollowUps,
+                        onCheckedChange = { selection = selection.copy(notesAndFollowUps = it) },
+                        testTag = "backup_restore_cb_notes"
+                    )
+                    RestoreCheckboxRow(
+                        label = "قراردادها (${summary.contractCount} مورد)",
+                        checked = selection.contracts,
+                        onCheckedChange = { selection = selection.copy(contracts = it) },
+                        testTag = "backup_restore_cb_contracts"
+                    )
+                    RestoreCheckboxRow(
+                        label = "چک‌لیست‌ها (${summary.checklistCount} چک‌لیست، ${summary.checklistAttachmentFileCount} ضمیمه)",
+                        checked = selection.checklists,
+                        onCheckedChange = { selection = selection.copy(checklists = it) },
+                        testTag = "backup_restore_cb_checklists"
+                    )
+                    RestoreCheckboxRow(
+                        label = "ارتباط با پشتیبان‌ها (${summary.contactCount} مورد)",
+                        checked = selection.contacts,
+                        onCheckedChange = { selection = selection.copy(contacts = it) },
+                        testTag = "backup_restore_cb_contacts"
+                    )
+                    RestoreCheckboxRow(
+                        label = "Password Manager (پسوردها) (${summary.vaultCount} حساب)",
+                        checked = selection.passwordManager,
+                        onCheckedChange = { selection = selection.copy(passwordManager = it) },
+                        testTag = "backup_restore_cb_vault"
+                    )
+                    RestoreCheckboxRow(
+                        label = "توپولوژی شبکه (${summary.topologyCount} نقشه، ${summary.topologyFileCount} فایل)",
+                        checked = selection.topologies,
+                        onCheckedChange = { selection = selection.copy(topologies = it) },
+                        testTag = "backup_restore_cb_topologies"
+                    )
+                    RestoreCheckboxRow(
+                        label = "اتصالات ریموت SSH/RDP (${summary.remoteProfileCount} پروفایل)",
+                        checked = selection.remoteProfiles,
+                        onCheckedChange = { selection = selection.copy(remoteProfiles = it) },
+                        testTag = "backup_restore_cb_remote"
+                    )
+                    RestoreCheckboxRow(
+                        label = "مراجع پورت و خطای سفارشی (${summary.customReferenceCount} مورد)",
+                        checked = selection.customReferences,
+                        onCheckedChange = { selection = selection.copy(customReferences = it) },
+                        testTag = "backup_restore_cb_references"
+                    )
+                    RestoreCheckboxRow(
+                        label = "تنظیمات برنامه (${if (summary.includesAppSettings) "موجود در بکاپ" else "موجود نیست"})",
+                        checked = selection.appSettings && summary.includesAppSettings,
+                        enabled = summary.includesAppSettings,
+                        onCheckedChange = { selection = selection.copy(appSettings = it) },
+                        testTag = "backup_restore_cb_settings"
+                    )
+
                     Text(
-                        text = "بازیابی این بکاپ جایگزین داده‌های فعلی خواهد شد؛ در صورت بروز هرگونه خطا، وضعیت قبلی به‌صورت خودکار بازگردانده می‌شود.",
+                        text = if (selection.allSelected) {
+                            "بازیابی کامل جایگزین داده‌های فعلی خواهد شد؛ در صورت بروز خطا، وضعیت قبلی خودکار بازگردانده می‌شود."
+                        } else {
+                            "فقط بخش‌های تیک‌خورده جایگزین می‌شوند و سایر بخش‌های فعلی دستگاه دست‌نخورده باقی می‌مانند."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                         fontWeight = FontWeight.Medium
@@ -664,10 +935,11 @@ fun EncryptedFullBackupCard(
             },
             confirmButton = {
                 Button(
-                    onClick = onConfirmRestoreFullBackup,
+                    enabled = selection.hasAnySelected,
+                    onClick = { onConfirmRestoreFullBackup(selection) },
                     modifier = Modifier.testTag("full_backup_confirm_restore_btn")
                 ) {
-                    Text("تایید و بازیابی")
+                    Text(if (selection.allSelected) "بازیابی کامل" else "بازیابی بخش‌های انتخاب‌شده")
                 }
             },
             dismissButton = {
@@ -708,7 +980,7 @@ fun EncryptedFullBackupCard(
                         style = MaterialTheme.typography.titleLarge
                     )
                     Text(
-                        text = "پشتیبان‌گیری رمزنگاری‌شده (AES-256-GCM + PBKDF2) از کل جداول برنامه، پروفایل‌های پارامتر، خزانه، تنظیمات و فایل‌های توپولوژی.",
+                        text = "شامل همه بخش‌های برنامه: Password Manager (پسوردها)، توپولوژی شبکه، دستورات، یادداشت‌ها و پیگیری‌ها، قراردادها، چک‌لیست‌ها، ارتباط با پشتیبان‌ها و تنظیمات؛ با امکان بازیابی انتخابی با تیک",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -766,6 +1038,210 @@ fun EncryptedFullBackupCard(
                 )
             }
 
+            // Periodic Automatic Local Backup Subsection
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("auto_local_backup_panel")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Schedule,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column {
+                                Text(
+                                    text = "بکاپ خودکار دوره‌ای محلی",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = if (uiState.settings.autoLocalBackupEnabled) {
+                                        "فعال • ${AppPreferences.formatAutoIntervalFa(uiState.settings.autoLocalBackupIntervalHours)}"
+                                    } else {
+                                        "غیرفعال • ذخیره خودکار فایل .itbak در پس‌زمینه"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = uiState.settings.autoLocalBackupEnabled,
+                            onCheckedChange = { wantEnable ->
+                                if (wantEnable && !uiState.settings.hasAutoLocalBackupPassphrase) {
+                                    onSaveAutoLocalBackupConfig(true, null, null)
+                                    showAutoLocalPassphraseDialog = true
+                                } else {
+                                    onSaveAutoLocalBackupConfig(wantEnable, null, null)
+                                }
+                            },
+                            modifier = Modifier.testTag("auto_local_backup_switch")
+                        )
+                    }
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        AppPreferences.SUPPORTED_AUTO_INTERVAL_HOURS.forEach { hours ->
+                            val selected = uiState.settings.autoLocalBackupIntervalHours == hours
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onSaveAutoLocalBackupConfig(null, hours, null) },
+                                label = {
+                                    Text(
+                                        text = AppPreferences.formatAutoIntervalFa(hours),
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                },
+                                modifier = Modifier.testTag("auto_local_interval_$hours")
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = { showAutoLocalPassphraseDialog = true },
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("auto_local_passphrase_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Password,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (uiState.settings.hasAutoLocalBackupPassphrase) {
+                                    "رمز پس‌زمینه ثبت شد (تغییر)"
+                                } else {
+                                    "تنظیم رمز بکاپ خودکار"
+                                },
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                        if (uiState.settings.hasAutoLocalBackupPassphrase) {
+                            IconButton(
+                                onClick = onClearAutoLocalBackupPassphrase,
+                                modifier = Modifier.testTag("auto_local_clear_passphrase_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = "حذف رمز بکاپ خودکار",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = onPickAutoLocalBackupFolder,
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("auto_local_pick_folder_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FolderOpen,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (uiState.settings.autoLocalBackupTargetUri.isNotBlank()) {
+                                    "مسیر: ${uiState.settings.autoLocalBackupTargetLabel.ifBlank { "پوشه انتخاب‌شده" }}"
+                                } else {
+                                    "انتخاب پوشه ذخیره (پیش‌فرض: داخلی)"
+                                },
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                        if (uiState.settings.autoLocalBackupTargetUri.isNotBlank()) {
+                            IconButton(
+                                onClick = onClearAutoLocalBackupTargetFolder,
+                                modifier = Modifier.testTag("auto_local_clear_folder_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "بازگشت به پوشه امن داخلی",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = onRunAutoLocalBackupNow,
+                        enabled = !isBusy,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .testTag("auto_local_run_now_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("اجرای فوری بکاپ خودکار")
+                    }
+
+                    val lastAutoLocalText = remember(
+                        uiState.settings.lastAutoLocalBackupAt,
+                        uiState.settings.lastAutoLocalBackupStatus
+                    ) {
+                        val fmt = SimpleDateFormat("yyyy/MM/dd - HH:mm", Locale.getDefault())
+                        when {
+                            uiState.settings.lastAutoLocalBackupAt > 0L && uiState.settings.lastAutoLocalBackupStatus.isNotBlank() ->
+                                "آخرین بکاپ خودکار: ${fmt.format(Date(uiState.settings.lastAutoLocalBackupAt))} • ${uiState.settings.lastAutoLocalBackupStatus}"
+                            uiState.settings.lastAutoLocalBackupStatus.isNotBlank() ->
+                                "وضعیت: ${uiState.settings.lastAutoLocalBackupStatus}"
+                            else -> "بکاپ‌های خودکار داخلی به‌صورت گردشی (حداکثر ۵ نسخه اخیر) نگه‌داری می‌شوند."
+                        }
+                    }
+                    Text(
+                        text = lastAutoLocalText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
             when (fullBackupState) {
                 is FullBackupUiState.Working -> {
                     Row(
@@ -798,6 +1274,148 @@ fun EncryptedFullBackupCard(
             }
         }
     }
+}
+
+@Composable
+private fun RestoreCheckboxRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String,
+    enabled: Boolean = true
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled) { onCheckedChange(!checked) }
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Checkbox(
+            checked = checked,
+            enabled = enabled,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.testTag(testTag)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun AutoTaskPassphraseDialog(
+    titleFa: String,
+    descriptionFa: String,
+    confirmLabelFa: String,
+    onDismiss: () -> Unit,
+    onConfirmPassphrase: (String) -> Unit
+) {
+    var passphrase by remember { mutableStateOf("") }
+    var confirmPassphrase by remember { mutableStateOf("") }
+    var showPassphrase by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.EnhancedEncryption,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
+        title = { Text(titleFa) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = descriptionFa,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = passphrase,
+                            onValueChange = {
+                                passphrase = it
+                                errorMessage = null
+                            },
+                            label = { Text("Passphrase") },
+                            placeholder = { Text("حداقل ۶ کاراکتر شامل حروف و عدد") },
+                            singleLine = true,
+                            visualTransformation = if (showPassphrase) {
+                                VisualTransformation.None
+                            } else {
+                                PasswordVisualTransformation()
+                            },
+                            trailingIcon = {
+                                IconButton(onClick = { showPassphrase = !showPassphrase }) {
+                                    Icon(
+                                        imageVector = if (showPassphrase) {
+                                            Icons.Rounded.VisibilityOff
+                                        } else {
+                                            Icons.Rounded.Visibility
+                                        },
+                                        contentDescription = "نمایش یا مخفی کردن رمز"
+                                    )
+                                }
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("auto_passphrase_input")
+                        )
+                        OutlinedTextField(
+                            value = confirmPassphrase,
+                            onValueChange = {
+                                confirmPassphrase = it
+                                errorMessage = null
+                            },
+                            label = { Text("Confirm Passphrase") },
+                            singleLine = true,
+                            visualTransformation = if (showPassphrase) {
+                                VisualTransformation.None
+                            } else {
+                                PasswordVisualTransformation()
+                            },
+                            isError = errorMessage != null,
+                            supportingText = errorMessage?.let { err -> { Text(err) } },
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("auto_passphrase_confirm_input")
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val check = BackupCrypto.validateCreationPassphrase(passphrase)
+                    if (check.isFailure) {
+                        errorMessage = check.exceptionOrNull()?.localizedMessage
+                            ?: "رمز عبور نامعتبر است."
+                    } else if (passphrase != confirmPassphrase) {
+                        errorMessage = "تکرار رمز عبور با رمز اصلی یکسان نیست."
+                    } else {
+                        onConfirmPassphrase(passphrase)
+                    }
+                },
+                modifier = Modifier.testTag("auto_passphrase_confirm_btn")
+            ) {
+                Text(confirmLabelFa)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("انصراف")
+            }
+        }
+    )
 }
 
 @Composable

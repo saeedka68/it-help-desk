@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.example.data.local.AppDatabase
+import com.example.data.worker.AutoBackupAndSyncScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -21,6 +22,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
             try {
                 val dao = AppDatabase.getInstance(appContext).commandDao()
                 NoteReminderScheduler.rescheduleAllActive(appContext, dao)
+                AutoBackupAndSyncScheduler.rescheduleFromPreferences(appContext)
             } finally {
                 pendingResult.finish()
             }

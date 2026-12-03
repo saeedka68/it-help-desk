@@ -168,7 +168,7 @@ fun GlobalSearchDialog(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("جستجو در دستورات، یادداشت‌ها، مخاطبین و خزانه...") },
+                    placeholder = { Text("جستجو در دستورات، یادداشت‌ها، ارتباط با پشتیبان‌ها و Password Manager...") },
                     singleLine = true,
                     leadingIcon = {
                         Icon(
@@ -236,7 +236,7 @@ fun GlobalSearchDialog(
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
-                                    text = "خزانه رمزها قفل است؛ برای جستجو در حساب‌ها ابتدا قفل خزانه را باز کنید.",
+                                    text = "Password Manager قفل است؛ برای جستجو در حساب‌ها ابتدا قفل آن را باز کنید.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
@@ -254,7 +254,7 @@ fun GlobalSearchDialog(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("باز کردن خزانه")
+                                Text("باز کردن قفل")
                             }
                         }
                     }
@@ -276,7 +276,7 @@ fun GlobalSearchDialog(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = "عبارتی را به فارسی یا انگلیسی بنویسید تا هم‌زمان در دستورات، یادداشت‌ها (و پیگیری‌ها)، مخاطبین و موارد خزانه (در صورت باز بودن قفل) جستجو شود.",
+                                    text = "عبارتی را به فارسی یا انگلیسی بنویسید تا هم‌زمان در دستورات، یادداشت‌ها (و پیگیری‌ها)، ارتباط با پشتیبان‌ها و Password Manager (در صورت باز بودن قفل) جستجو شود.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(14.dp)
@@ -360,7 +360,7 @@ fun GlobalSearchDialog(
                             items(results.contacts, key = { "cnt_${it.contact.id}" }) { hit ->
                                 GlobalSearchResultCard(
                                     title = hit.contact.name,
-                                    badgeText = hit.contact.tag.ifBlank { "مخاطب" },
+                                    badgeText = hit.contact.tag.ifBlank { "پشتیبان" },
                                     subtitle = hit.matchSnippet,
                                     isLtrSubtitle = false,
                                     accent = cloudTokens.navContactsAccent,
@@ -386,7 +386,7 @@ fun GlobalSearchDialog(
                                     .joinToString("  •  ")
                                 GlobalSearchResultCard(
                                     title = hit.entry.title,
-                                    badgeText = hit.entry.category.ifBlank { "خزانه" },
+                                    badgeText = hit.entry.category.ifBlank { "Password Manager" },
                                     subtitle = metaLine,
                                     isLtrSubtitle = true,
                                     accent = cloudTokens.navVaultAccent,

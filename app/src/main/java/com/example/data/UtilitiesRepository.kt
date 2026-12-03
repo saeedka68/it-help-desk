@@ -1,12 +1,16 @@
 package com.example.data
 
+import com.example.data.local.AppPreferences
 import com.example.data.local.CommandDao
 import com.example.data.local.CustomReferenceEntryEntity
 import com.example.data.local.CustomReferenceKind
 import kotlinx.coroutines.flow.Flow
 import java.util.UUID
 
-class UtilitiesRepository(private val dao: CommandDao) {
+class UtilitiesRepository(
+    private val dao: CommandDao,
+    private val preferences: AppPreferences? = null
+) {
     val customReferenceEntriesFlow: Flow<List<CustomReferenceEntryEntity>> =
         dao.observeAllCustomReferenceEntries()
 
@@ -39,10 +43,12 @@ class UtilitiesRepository(private val dao: CommandDao) {
             updatedAt = now
         )
         dao.upsertCustomReferenceEntry(entity)
+        preferences?.markSelectiveSyncChangesPending(true)
         return entity
     }
 
     suspend fun deleteCustomEntry(id: String) {
         dao.deleteCustomReferenceEntryById(id)
+        preferences?.markSelectiveSyncChangesPending(true)
     }
 }

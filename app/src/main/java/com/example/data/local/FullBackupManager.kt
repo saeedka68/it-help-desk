@@ -322,6 +322,58 @@ data class BackupRestoreSummary(
     val isEncrypted: Boolean = false
 )
 
+data class BackupRestoreSelection(
+    val commandsAndCatalog: Boolean = true,
+    val notesAndFollowUps: Boolean = true,
+    val contracts: Boolean = true,
+    val checklists: Boolean = true,
+    val contacts: Boolean = true,
+    val passwordManager: Boolean = true,
+    val topologies: Boolean = true,
+    val remoteProfiles: Boolean = true,
+    val customReferences: Boolean = true,
+    val appSettings: Boolean = true
+) {
+    val allSelected: Boolean
+        get() = commandsAndCatalog &&
+            notesAndFollowUps &&
+            contracts &&
+            checklists &&
+            contacts &&
+            passwordManager &&
+            topologies &&
+            remoteProfiles &&
+            customReferences &&
+            appSettings
+
+    val hasAnySelected: Boolean
+        get() = commandsAndCatalog ||
+            notesAndFollowUps ||
+            contracts ||
+            checklists ||
+            contacts ||
+            passwordManager ||
+            topologies ||
+            remoteProfiles ||
+            customReferences ||
+            appSettings
+
+    companion object {
+        fun all(selected: Boolean = true): BackupRestoreSelection = BackupRestoreSelection(
+            commandsAndCatalog = selected,
+            notesAndFollowUps = selected,
+            contracts = selected,
+            checklists = selected,
+            contacts = selected,
+            passwordManager = selected,
+            topologies = selected,
+            remoteProfiles = selected,
+            customReferences = selected,
+            appSettings = selected
+        )
+    }
+}
+
 private data class LiveDatabaseSnapshot(
     val categories: List<CommandCategoryEntity>,
     val commands: List<CommandItemEntity>,
@@ -561,7 +613,8 @@ object FullBackupManager {
         dao: CommandDao,
         inputUri: Uri,
         passphrase: String? = null,
-        preferences: AppPreferences? = null
+        preferences: AppPreferences? = null,
+        selection: BackupRestoreSelection = BackupRestoreSelection()
     ): Result<BackupRestoreSummary> = withContext(Dispatchers.IO) {
         val workId = UUID.randomUUID().toString().take(10)
         val stagingRoot = File(context.cacheDir, "backup_restore_$workId")
@@ -577,6 +630,10 @@ object FullBackupManager {
 
         try {
             runCatching {
+                if (!selection.hasAnySelected) {
+                    error("لطفاً حداقل یک بخش را برای بازیابی انتخاب کنید.")
+                }
+
                 val rawBytes = readUriBytesBounded(context, inputUri)
                 val containerKind = BackupCrypto.peekContainerKind(ByteArrayInputStream(rawBytes))
 
@@ -589,9 +646,9 @@ object FullBackupManager {
                         val parsed = ByteArrayInputStream(decrypted.zipBytes).use { zipStream ->
                             readAndValidateArchive(
                                 stream = zipStream,
-                                topologiesStagingDir = stagingTopologiesDir,
-                                attachmentsStagingDir = stagingAttachmentsDir,
-                                checklistAttachmentsStagingDir = stagingChecklistAttachmentsDir
+                                topologiesStagingDir = if (selection.topologies) stagingTopologiesDir else null,
+                                attachmentsStagingDir = if (selection.commandsAndCatalog) stagingAttachmentsDir else null,
+                                checklistAttachmentsStagingDir = if (selection.checklists) stagingChecklistAttachmentsDir else null
                             )
                         }
                         parsed to true
@@ -600,9 +657,9 @@ object FullBackupManager {
                         val parsed = ByteArrayInputStream(rawBytes).use { zipStream ->
                             readAndValidateArchive(
                                 stream = zipStream,
-                                topologiesStagingDir = stagingTopologiesDir,
-                                attachmentsStagingDir = stagingAttachmentsDir,
-                                checklistAttachmentsStagingDir = stagingChecklistAttachmentsDir
+                                topologiesStagingDir = if (selection.topologies) stagingTopologiesDir else null,
+                                attachmentsStagingDir = if (selection.commandsAndCatalog) stagingAttachmentsDir else null,
+                                checklistAttachmentsStagingDir = if (selection.checklists) stagingChecklistAttachmentsDir else null
                             )
                         }
                         parsed to false
@@ -615,154 +672,196 @@ object FullBackupManager {
                 val payload = extracted.payload
 
                 // 1. Capture pre-restore rollback snapshot AFTER decryption + full validation succeeded
-                liveSnapshot = captureLiveSnapshot(dao, preferences)
+                val snapshot = captureLiveSnapshot(dao, preferences)
+                liveSnapshot = snapshot
                 val targetTopologiesDir = TopologyStorage.getTopologiesDir(context)
                 val targetAttachmentsDir = getAttachmentsDir(context)
                 val targetChecklistAttachmentsDir = ChecklistAttachmentStorage.getChecklistAttachmentsDir(context)
-                copyDirectoryFiles(targetTopologiesDir, rollbackTopologiesDir)
-                copyDirectoryFiles(targetAttachmentsDir, rollbackAttachmentsDir)
-                copyDirectoryFiles(targetChecklistAttachmentsDir, rollbackChecklistAttachmentsDir)
+                if (selection.topologies) copyDirectoryFiles(targetTopologiesDir, rollbackTopologiesDir)
+                if (selection.commandsAndCatalog) copyDirectoryFiles(targetAttachmentsDir, rollbackAttachmentsDir)
+                if (selection.checklists) copyDirectoryFiles(targetChecklistAttachmentsDir, rollbackChecklistAttachmentsDir)
 
                 liveMutated = true
 
-                // 2. Replace topology & attachment internal files atomically from validated staging
-                val restoredTopoPaths = replaceDirectoryFiles(
-                    stagingDir = stagingTopologiesDir,
-                    fileNames = extracted.topologyFileNames,
-                    targetDir = targetTopologiesDir
-                )
-                val restoredAttachmentPaths = replaceDirectoryFiles(
-                    stagingDir = stagingAttachmentsDir,
-                    fileNames = extracted.attachmentFileNames,
-                    targetDir = targetAttachmentsDir
-                )
-                val restoredChecklistAttachmentPaths = replaceDirectoryFiles(
-                    stagingDir = stagingChecklistAttachmentsDir,
-                    fileNames = extracted.checklistAttachmentFileNames,
-                    targetDir = targetChecklistAttachmentsDir
-                )
+                // 2. Replace topology & attachment internal files atomically ONLY for selected sections
+                val restoredTopoPaths = if (selection.topologies) {
+                    replaceDirectoryFiles(
+                        stagingDir = stagingTopologiesDir,
+                        fileNames = extracted.topologyFileNames,
+                        targetDir = targetTopologiesDir
+                    )
+                } else {
+                    emptyMap()
+                }
+                val restoredAttachmentPaths = if (selection.commandsAndCatalog) {
+                    replaceDirectoryFiles(
+                        stagingDir = stagingAttachmentsDir,
+                        fileNames = extracted.attachmentFileNames,
+                        targetDir = targetAttachmentsDir
+                    )
+                } else {
+                    emptyMap()
+                }
+                val restoredChecklistAttachmentPaths = if (selection.checklists) {
+                    replaceDirectoryFiles(
+                        stagingDir = stagingChecklistAttachmentsDir,
+                        fileNames = extracted.checklistAttachmentFileNames,
+                        targetDir = targetChecklistAttachmentsDir
+                    )
+                } else {
+                    emptyMap()
+                }
 
                 var missingTopologyFilesCount = 0
-                val mappedTopologies = payload.topologyMaps.map { dto ->
-                    val candidateName = dto.archiveFileName.ifBlank {
-                        File(dto.filePath).name
-                    }.let(::sanitizeFileName)
-                    val restoredPath = restoredTopoPaths[candidateName]
-                    if (restoredPath == null && candidateName.isNotBlank()) {
-                        missingTopologyFilesCount++
+                val mappedTopologies = if (selection.topologies) {
+                    payload.topologyMaps.map { dto ->
+                        val candidateName = dto.archiveFileName.ifBlank {
+                            File(dto.filePath).name
+                        }.let(::sanitizeFileName)
+                        val restoredPath = restoredTopoPaths[candidateName]
+                        if (restoredPath == null && candidateName.isNotBlank()) {
+                            missingTopologyFilesCount++
+                        }
+                        TopologyMapEntity(
+                            id = dto.id,
+                            title = dto.title,
+                            category = dto.category,
+                            filePath = restoredPath ?: File(targetTopologiesDir, candidateName).absolutePath,
+                            fileType = dto.fileType,
+                            description = dto.description,
+                            createdAt = dto.createdAt,
+                            updatedAt = dto.updatedAt
+                        )
                     }
-                    TopologyMapEntity(
-                        id = dto.id,
-                        title = dto.title,
-                        category = dto.category,
-                        filePath = restoredPath ?: File(targetTopologiesDir, candidateName).absolutePath,
-                        fileType = dto.fileType,
-                        description = dto.description,
-                        createdAt = dto.createdAt,
-                        updatedAt = dto.updatedAt
-                    )
+                } else {
+                    snapshot.topologyMaps
                 }
 
                 var missingAttachmentFilesCount = 0
-                val mappedAttachments = payload.attachments.map { dto ->
-                    val candidateName = dto.archiveFileName.ifBlank {
-                        File(dto.localPath).name
-                    }.let(::sanitizeFileName)
-                    val restoredPath = restoredAttachmentPaths[candidateName]
-                    if (restoredPath == null && candidateName.isNotBlank() && extracted.attachmentFileNames.isNotEmpty()) {
-                        missingAttachmentFilesCount++
+                val mappedAttachments = if (selection.commandsAndCatalog) {
+                    payload.attachments.map { dto ->
+                        val candidateName = dto.archiveFileName.ifBlank {
+                            File(dto.localPath).name
+                        }.let(::sanitizeFileName)
+                        val restoredPath = restoredAttachmentPaths[candidateName]
+                        if (restoredPath == null && candidateName.isNotBlank() && extracted.attachmentFileNames.isNotEmpty()) {
+                            missingAttachmentFilesCount++
+                        }
+                        AttachmentEntity(
+                            id = dto.id,
+                            commandId = dto.commandId,
+                            fileName = dto.fileName,
+                            mimeType = dto.mimeType,
+                            localPath = restoredPath ?: File(targetAttachmentsDir, candidateName).absolutePath,
+                            sizeBytes = dto.sizeBytes,
+                            isImage = dto.isImage,
+                            captionFa = dto.captionFa,
+                            createdAt = dto.createdAt
+                        )
                     }
-                    AttachmentEntity(
-                        id = dto.id,
-                        commandId = dto.commandId,
-                        fileName = dto.fileName,
-                        mimeType = dto.mimeType,
-                        localPath = restoredPath ?: File(targetAttachmentsDir, candidateName).absolutePath,
-                        sizeBytes = dto.sizeBytes,
-                        isImage = dto.isImage,
-                        captionFa = dto.captionFa,
-                        createdAt = dto.createdAt
-                    )
+                } else {
+                    snapshot.attachments
                 }
 
                 // 3. Re-encrypt portable vault & SSH/RDP secrets into this device's Keystore
-                val seenVaultIds = mutableSetOf<String>()
-                val mappedVaultEntries = payload.vaultEntries.map { dto ->
-                    val reEncrypted = dto.portablePlainPassword?.let { plain ->
-                        if (plain.isEmpty()) ""
-                        else VaultCrypto.encryptLocal(plain).getOrDefault(dto.encryptedPassword)
-                    } ?: dto.encryptedPassword
-                    val reEncryptedMulti = dto.portablePlainCredentialsJson?.let { plainJson ->
-                        if (plainJson.isBlank() || plainJson == "[]") ""
-                        else VaultCrypto.encryptLocal(plainJson).getOrDefault(dto.encryptedCredentialsJson)
-                    } ?: dto.encryptedCredentialsJson
-                    val safeId = if (dto.id.isBlank() || !seenVaultIds.add(dto.id)) {
-                        var candidate: String
-                        do {
-                            candidate = "vault_${java.util.UUID.randomUUID()}"
-                        } while (!seenVaultIds.add(candidate))
-                        candidate
-                    } else {
-                        dto.id
+                val mappedVaultEntries = if (selection.passwordManager) {
+                    val seenVaultIds = mutableSetOf<String>()
+                    payload.vaultEntries.map { dto ->
+                        val reEncrypted = dto.portablePlainPassword?.let { plain ->
+                            if (plain.isEmpty()) ""
+                            else VaultCrypto.encryptLocal(plain).getOrDefault(dto.encryptedPassword)
+                        } ?: dto.encryptedPassword
+                        val reEncryptedMulti = dto.portablePlainCredentialsJson?.let { plainJson ->
+                            if (plainJson.isBlank() || plainJson == "[]") ""
+                            else VaultCrypto.encryptLocal(plainJson).getOrDefault(dto.encryptedCredentialsJson)
+                        } ?: dto.encryptedCredentialsJson
+                        val safeId = if (dto.id.isBlank() || !seenVaultIds.add(dto.id)) {
+                            var candidate: String
+                            do {
+                                candidate = "vault_${UUID.randomUUID()}"
+                            } while (!seenVaultIds.add(candidate))
+                            candidate
+                        } else {
+                            dto.id
+                        }
+                        VaultEntryEntity(
+                            id = safeId,
+                            title = dto.title,
+                            category = dto.category,
+                            host = dto.host,
+                            username = dto.username,
+                            encryptedPassword = reEncrypted,
+                            notes = dto.notes,
+                            createdAt = dto.createdAt,
+                            updatedAt = dto.updatedAt,
+                            ipsJson = dto.ipsJson,
+                            credentialsMetaJson = dto.credentialsMetaJson,
+                            encryptedCredentialsJson = reEncryptedMulti
+                        )
                     }
-                    VaultEntryEntity(
-                        id = safeId,
-                        title = dto.title,
-                        category = dto.category,
-                        host = dto.host,
-                        username = dto.username,
-                        encryptedPassword = reEncrypted,
-                        notes = dto.notes,
-                        createdAt = dto.createdAt,
-                        updatedAt = dto.updatedAt,
-                        ipsJson = dto.ipsJson,
-                        credentialsMetaJson = dto.credentialsMetaJson,
-                        encryptedCredentialsJson = reEncryptedMulti
-                    )
+                } else {
+                    snapshot.vaultEntries
                 }
 
-                val mappedRemoteProfiles = payload.remoteProfiles.map { dto ->
-                    val reEncPassword = dto.portablePlainPassword?.let { plain ->
-                        if (plain.isEmpty()) "" else VaultCrypto.encryptLocal(plain).getOrDefault(dto.encryptedPassword)
-                    } ?: dto.encryptedPassword
-                    val reEncPrivateKey = dto.portablePlainPrivateKey?.let { plain ->
-                        if (plain.isEmpty()) "" else VaultCrypto.encryptLocal(plain).getOrDefault(dto.encryptedPrivateKey)
-                    } ?: dto.encryptedPrivateKey
-                    val reEncKeyPassphrase = dto.portablePlainKeyPassphrase?.let { plain ->
-                        if (plain.isEmpty()) "" else VaultCrypto.encryptLocal(plain).getOrDefault(dto.encryptedKeyPassphrase)
-                    } ?: dto.encryptedKeyPassphrase
-                    RemoteProfileEntity(
-                        id = dto.id,
-                        protocol = dto.protocol,
-                        title = dto.title,
-                        host = dto.host,
-                        port = dto.port,
-                        username = dto.username,
-                        domain = dto.domain,
-                        authType = dto.authType,
-                        saveSecret = dto.saveSecret,
-                        encryptedPassword = reEncPassword,
-                        encryptedPrivateKey = reEncPrivateKey,
-                        encryptedKeyPassphrase = reEncKeyPassphrase,
-                        rdpFullscreen = dto.rdpFullscreen,
-                        rdpWidth = dto.rdpWidth,
-                        rdpHeight = dto.rdpHeight,
-                        notes = dto.notes,
-                        lastConnectedAt = dto.lastConnectedAt,
-                        updatedAt = dto.updatedAt
-                    )
+                val mappedRemoteProfiles = if (selection.remoteProfiles) {
+                    payload.remoteProfiles.map { dto ->
+                        val reEncPassword = dto.portablePlainPassword?.let { plain ->
+                            if (plain.isEmpty()) "" else VaultCrypto.encryptLocal(plain).getOrDefault(dto.encryptedPassword)
+                        } ?: dto.encryptedPassword
+                        val reEncPrivateKey = dto.portablePlainPrivateKey?.let { plain ->
+                            if (plain.isEmpty()) "" else VaultCrypto.encryptLocal(plain).getOrDefault(dto.encryptedPrivateKey)
+                        } ?: dto.encryptedPrivateKey
+                        val reEncKeyPassphrase = dto.portablePlainKeyPassphrase?.let { plain ->
+                            if (plain.isEmpty()) "" else VaultCrypto.encryptLocal(plain).getOrDefault(dto.encryptedKeyPassphrase)
+                        } ?: dto.encryptedKeyPassphrase
+                        RemoteProfileEntity(
+                            id = dto.id,
+                            protocol = dto.protocol,
+                            title = dto.title,
+                            host = dto.host,
+                            port = dto.port,
+                            username = dto.username,
+                            domain = dto.domain,
+                            authType = dto.authType,
+                            saveSecret = dto.saveSecret,
+                            encryptedPassword = reEncPassword,
+                            encryptedPrivateKey = reEncPrivateKey,
+                            encryptedKeyPassphrase = reEncKeyPassphrase,
+                            rdpFullscreen = dto.rdpFullscreen,
+                            rdpWidth = dto.rdpWidth,
+                            rdpHeight = dto.rdpHeight,
+                            notes = dto.notes,
+                            lastConnectedAt = dto.lastConnectedAt,
+                            updatedAt = dto.updatedAt
+                        )
+                    }
+                } else {
+                    snapshot.remoteProfiles
                 }
 
-                // 4. Commit all 13 Room tables atomically inside a @Transaction
-                dao.restoreFullDatabaseBackup(
-                    categories = payload.categories.map {
+                val categoriesToCommit = if (selection.commandsAndCatalog) {
+                    payload.categories.map {
                         CommandCategoryEntity(it.id, it.titleFa, it.subtitleFa, it.iconKey, it.accentHex, it.sortOrder, it.isCustom, it.updatedAt)
-                    },
-                    commands = payload.commands.map {
+                    }
+                } else {
+                    snapshot.categories
+                }
+                val commandsToCommit = if (selection.commandsAndCatalog) {
+                    payload.commands.map {
                         CommandItemEntity(it.id, it.categoryId, it.command, it.titleFa, it.descriptionFa, it.notesFa, it.shellType, it.requiresAdmin, it.isFavorite, it.isCustom, it.lastCopiedAt, it.copyCount, it.sortOrder, it.updatedAt)
-                    },
-                    attachments = mappedAttachments,
-                    notes = payload.notes.map {
+                    }
+                } else {
+                    snapshot.commands
+                }
+                val parameterProfilesToCommit = if (selection.commandsAndCatalog) {
+                    payload.parameterProfiles.map {
+                        ParameterProfileEntity(it.id, it.name, it.commandId, it.valuesJson, it.notes, it.createdAt, it.updatedAt)
+                    }
+                } else {
+                    snapshot.parameterProfiles
+                }
+                val notesToCommit = if (selection.notesAndFollowUps) {
+                    payload.notes.map {
                         NoteEntity(
                             id = it.id,
                             title = it.title,
@@ -781,17 +880,26 @@ object FullBackupManager {
                             completedAtMillis = if (it.isCompleted) it.completedAtMillis else null,
                             followUpsJson = NoteFollowUpCodec.encode(NoteFollowUpCodec.decode(it.followUpsJson))
                         )
-                    },
-                    vaultEntries = mappedVaultEntries,
-                    remoteProfiles = mappedRemoteProfiles,
-                    sshKnownHosts = payload.sshKnownHosts.map {
+                    }
+                } else {
+                    snapshot.notes
+                }
+                val knownHostsToCommit = if (selection.remoteProfiles) {
+                    payload.sshKnownHosts.map {
                         SshKnownHostEntity(it.hostPortKey, it.host, it.port, it.keyType, it.fingerprintSha256, it.publicKeyBase64, it.firstTrustedAt, it.lastVerifiedAt)
-                    },
-                    contracts = payload.contracts.map {
+                    }
+                } else {
+                    snapshot.sshKnownHosts
+                }
+                val contractsToCommit = if (selection.contracts) {
+                    payload.contracts.map {
                         ContractEntity(it.id, it.title, it.partyOrVendor, it.category, it.contractCode, it.startDateMillis, it.endDateMillis, it.reminderDaysBefore, it.autoNotify, it.notes, it.createdAt, it.updatedAt)
-                    },
-                    topologyMaps = mappedTopologies,
-                    checklists = payload.checklists.map { chkDto ->
+                    }
+                } else {
+                    snapshot.contracts
+                }
+                val checklistsToCommit = if (selection.checklists) {
+                    payload.checklists.map { chkDto ->
                         val decodedItems = ChecklistAttachmentCodec.decode(chkDto.attachmentsJson)
                         val normalizedItems = decodedItems.map { item ->
                             val cleanLeaf = ChecklistAttachmentStorage.sanitizeLeafFileName(item.fileName)
@@ -809,17 +917,26 @@ object FullBackupManager {
                             updatedAt = chkDto.updatedAt,
                             attachmentsJson = ChecklistAttachmentCodec.encode(normalizedItems)
                         )
-                    },
-                    checklistSteps = payload.checklistSteps.map {
+                    }
+                } else {
+                    snapshot.checklists
+                }
+                val checklistStepsToCommit = if (selection.checklists) {
+                    payload.checklistSteps.map {
                         ChecklistStepEntity(it.id, it.checklistId, it.title, it.isCompleted, it.sortOrder)
-                    },
-                    directoryContacts = payload.directoryContacts.map {
+                    }
+                } else {
+                    snapshot.checklistSteps
+                }
+                val contactsToCommit = if (selection.contacts) {
+                    payload.directoryContacts.map {
                         DirectoryContactEntity(it.id, it.name, it.roleOrCompany, it.phone, it.extensionOrEmail, it.notes, it.tag, it.isPinned, it.createdAt, it.updatedAt)
-                    },
-                    parameterProfiles = payload.parameterProfiles.map {
-                        ParameterProfileEntity(it.id, it.name, it.commandId, it.valuesJson, it.notes, it.createdAt, it.updatedAt)
-                    },
-                    customReferenceEntries = payload.customReferenceEntries.map {
+                    }
+                } else {
+                    snapshot.directoryContacts
+                }
+                val customReferencesToCommit = if (selection.customReferences) {
+                    payload.customReferenceEntries.map {
                         CustomReferenceEntryEntity(
                             id = it.id,
                             kind = CustomReferenceKind.normalize(it.kind),
@@ -833,21 +950,43 @@ object FullBackupManager {
                             updatedAt = it.updatedAt
                         )
                     }
+                } else {
+                    snapshot.customReferenceEntries
+                }
+
+                // 4. Commit all Room tables atomically inside a @Transaction
+                dao.restoreFullDatabaseBackup(
+                    categories = categoriesToCommit,
+                    commands = commandsToCommit,
+                    attachments = mappedAttachments,
+                    notes = notesToCommit,
+                    vaultEntries = mappedVaultEntries,
+                    remoteProfiles = mappedRemoteProfiles,
+                    sshKnownHosts = knownHostsToCommit,
+                    contracts = contractsToCommit,
+                    topologyMaps = mappedTopologies,
+                    checklists = checklistsToCommit,
+                    checklistSteps = checklistStepsToCommit,
+                    directoryContacts = contactsToCommit,
+                    parameterProfiles = parameterProfilesToCommit,
+                    customReferenceEntries = customReferencesToCommit
                 )
 
                 var missingChecklistAttachmentFilesCount = 0
-                payload.checklists.forEach { chkDto ->
-                    ChecklistAttachmentCodec.decode(chkDto.attachmentsJson).forEach { item ->
-                        val cleanLeaf = ChecklistAttachmentStorage.sanitizeLeafFileName(item.fileName)
-                        if (cleanLeaf.isBlank() || restoredChecklistAttachmentPaths[cleanLeaf] == null) {
-                            missingChecklistAttachmentFilesCount++
+                if (selection.checklists) {
+                    payload.checklists.forEach { chkDto ->
+                        ChecklistAttachmentCodec.decode(chkDto.attachmentsJson).forEach { item ->
+                            val cleanLeaf = ChecklistAttachmentStorage.sanitizeLeafFileName(item.fileName)
+                            if (cleanLeaf.isBlank() || restoredChecklistAttachmentPaths[cleanLeaf] == null) {
+                                missingChecklistAttachmentFilesCount++
+                            }
                         }
                     }
                 }
 
-                // 5. Restore safe settings (never overwriting GitHub PAT token)
+                // 5. Restore safe settings ONLY if selected (never overwriting GitHub PAT token)
                 val restoredSettings = payload.appSettings
-                if (preferences != null && restoredSettings != null) {
+                if (selection.appSettings && preferences != null && restoredSettings != null) {
                     val themeMode = runCatching { ThemeMode.valueOf(restoredSettings.themeMode) }
                         .getOrDefault(ThemeMode.SYSTEM)
                     preferences.applyRestoredSafeSettings(
@@ -871,13 +1010,24 @@ object FullBackupManager {
                     }
                 }
 
-                if (payload.contracts.isNotEmpty()) {
+                if (selection.contracts && payload.contracts.isNotEmpty()) {
                     ContractNotificationScheduler.ensurePeriodicScheduled(context)
                     ContractNotificationScheduler.triggerImmediateCheck(context)
                 }
 
+                val restoredRecordsCount =
+                    (if (selection.commandsAndCatalog) payload.categories.size + payload.commands.size + payload.attachments.size + payload.parameterProfiles.size else 0) +
+                        (if (selection.notesAndFollowUps) payload.notes.size else 0) +
+                        (if (selection.passwordManager) payload.vaultEntries.size else 0) +
+                        (if (selection.remoteProfiles) payload.remoteProfiles.size + payload.sshKnownHosts.size else 0) +
+                        (if (selection.contracts) payload.contracts.size else 0) +
+                        (if (selection.topologies) payload.topologyMaps.size else 0) +
+                        (if (selection.checklists) payload.checklists.size + payload.checklistSteps.size else 0) +
+                        (if (selection.contacts) payload.directoryContacts.size else 0) +
+                        (if (selection.customReferences) payload.customReferenceEntries.size else 0)
+
                 BackupRestoreSummary(
-                    totalRecords = countPayloadRecords(payload),
+                    totalRecords = restoredRecordsCount,
                     restoredTopologyFiles = restoredTopoPaths.size,
                     missingTopologyFilesCount = missingTopologyFilesCount,
                     restoredAttachmentFiles = restoredAttachmentPaths.size,

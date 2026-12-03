@@ -35,8 +35,10 @@ import com.example.data.local.ChecklistStepEntity
 import com.example.data.local.CommandCategoryEntity
 import com.example.data.local.CommandItemEntity
 import com.example.data.local.ContractEntity
+import com.example.data.local.CustomReferenceEntryEntity
 import com.example.data.local.DirectoryContactEntity
 import com.example.data.local.FullBackupManager
+import com.example.data.local.NavigationDisplayMode
 import com.example.data.local.NoteEntity
 import com.example.data.local.ParameterProfileEntity
 import com.example.data.local.RemoteProfileEntity
@@ -51,11 +53,14 @@ import com.example.data.remote.GitHubContentFileDto
 import com.example.data.remote.GitHubPutContentRequestDto
 import com.example.data.remote.GitHubPutContentResponseDto
 import com.example.data.remote.GitHubSyncApi
+import com.example.data.remote.SelectiveSyncAppSettingsDto
 import com.example.data.remote.SelectiveSyncCategoryDto
 import com.example.data.remote.SelectiveSyncChecklistDto
 import com.example.data.remote.SelectiveSyncChecklistStepDto
 import com.example.data.remote.SelectiveSyncCommandDto
 import com.example.data.remote.SelectiveSyncContractDto
+import com.example.data.remote.SelectiveSyncCustomReferenceEntryDto
+import com.example.data.remote.SelectiveSyncDirectoryContactDto
 import com.example.data.remote.SelectiveSyncNoteDto
 import com.example.data.remote.SelectiveSyncParameterProfileDto
 import com.example.data.remote.SelectiveWorkspaceBundleDto
@@ -412,6 +417,15 @@ class EncryptedBackupAndSecurityTest {
         dao.upsertParameterProfile(
             ParameterProfileEntity("prf_local", "پروفایل اصلی", "cmd_local", """{"IP":"192.168.1.1"}""", "", 100L, 200L)
         )
+        dao.upsertDirectoryContact(
+            DirectoryContactEntity("cnt_local", "پشتیبان شبکه", "ادمین", "021-5555", "101", "۲۴ ساعته", "شبکه", true, 100L, 200L)
+        )
+        dao.upsertCustomReferenceEntry(
+            CustomReferenceEntryEntity("ref_local", "PORT", "8443", "TCP", "پورت اختصاصی", "مدیریت", "سفارشی", true, 100L, 200L)
+        )
+        preferences.setThemeMode(ThemeMode.DARK)
+        preferences.setNavigationDisplayMode(NavigationDisplayMode.TELEGRAM_TABS)
+        preferences.setCompactCardDensity(true)
         // Sensitive items that MUST NEVER be synced or overwritten
         dao.upsertVaultEntry(
             VaultEntryEntity("v_keep", "رمز خزانه محلی", "حساب", "192.168.1.10", "admin", localSecretEnc, "نباید ارسال شود", 100L, 200L)
@@ -499,6 +513,9 @@ class EncryptedBackupAndSecurityTest {
         assertTrue(decryptedJson.contains("ctr_local"))
         assertTrue(decryptedJson.contains("chk_local"))
         assertTrue(decryptedJson.contains("prf_local"))
+        assertTrue(decryptedJson.contains("cnt_local"))
+        assertTrue(decryptedJson.contains("ref_local"))
+        assertTrue(decryptedJson.contains("TELEGRAM_TABS"))
 
         // 2. Wrong passphrase on Pull fails cleanly & leaves local data + vault + topology intact
         val badPull = repo.pullFromGitHub("WrongCloud99")
@@ -508,6 +525,7 @@ class EncryptedBackupAndSecurityTest {
 
         // 3. Simulate another device pushing newer selective bundle (remoteSha = sha_v3)
         val incomingBundle = SelectiveWorkspaceBundleDto(
+            schemaVersion = 2,
             updatedAt = 5000L,
             categories = listOf(SelectiveSyncCategoryDto("cat_sync", "سیستم", "به‌روز", "terminal", 0xFF00796BL, 1, true, 5000L)),
             commands = listOf(SelectiveSyncCommandDto("cmd_remote", "cat_sync", "ss -tulpn", "پورت‌های باز", "لیست پورت", "", "Bash", false, isFavorite = true, isCustom = true, 0L, 0, 2, 5000L)),
@@ -516,7 +534,10 @@ class EncryptedBackupAndSecurityTest {
             checklistSteps = listOf(SelectiveSyncChecklistStepDto("stp_r1", "chk_remote", "بررسی فایروال", false, 1)),
             notes = listOf(SelectiveSyncNoteDto("note_remote", "یادداشت ابری", "همگام‌سازی موفق", "ابر", null, "", null, "", false, 5000L)),
             contracts = listOf(SelectiveSyncContractDto("ctr_remote", "لایسنس جدید", "شرکت ب", "لایسنس", "LIC-9", 1000L, 900000L, 30, true, "", 5000L, 5000L)),
-            parameterProfiles = listOf(SelectiveSyncParameterProfileDto("prf_remote", "پروفایل جدید", "cmd_remote", """{"PORT":"443"}""", "", 5000L, 5000L))
+            parameterProfiles = listOf(SelectiveSyncParameterProfileDto("prf_remote", "پروفایل جدید", "cmd_remote", """{"PORT":"443"}""", "", 5000L, 5000L)),
+            directoryContacts = listOf(SelectiveSyncDirectoryContactDto("cnt_remote", "پشتیبان ابری", "پشتیبانی فنی", "021-7777", "202", "اداری", "ابر", false, 5000L, 5000L)),
+            customReferenceEntries = listOf(SelectiveSyncCustomReferenceEntryDto("ref_remote", "ERROR", "ERR_502", "HTTP", "خطای گیت‌وی", "شبکه", "", true, 5000L, 5000L)),
+            appSettings = SelectiveSyncAppSettingsDto(themeMode = ThemeMode.LIGHT.name, navigationDisplayMode = NavigationDisplayMode.COMPACT_BOTTOM_BAR.name, compactCardDensity = false)
         )
         val remoteEnvelope = BackupCrypto.encryptSelectiveSyncPayload(
             moshi.adapter(SelectiveWorkspaceBundleDto::class.java).toJson(incomingBundle),
@@ -542,6 +563,9 @@ class EncryptedBackupAndSecurityTest {
         assertTrue(dao.getAllContractsOnce().any { it.id == "ctr_remote" })
         assertTrue(dao.getAllChecklistsOnce().any { it.id == "chk_remote" })
         assertTrue(dao.getAllParameterProfilesOnce().any { it.id == "prf_remote" })
+        assertTrue(dao.getAllDirectoryContactsOnce().any { it.id == "cnt_remote" })
+        assertTrue(dao.getAllCustomReferenceEntriesOnce().any { it.id == "ref_remote" })
+        assertEquals(NavigationDisplayMode.COMPACT_BOTTOM_BAR, preferences.settingsFlow.first().navigationDisplayMode)
 
         // Verify local vault, remote profile, and topology map/file were NEVER wiped or modified
         val keptVault = dao.getAllVaultEntriesOnce().single()

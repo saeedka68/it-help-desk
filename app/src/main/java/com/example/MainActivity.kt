@@ -603,6 +603,25 @@ fun ITCommandsApp(
         }
     }
 
+    val autoBackupFolderPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        viewModel.awaitingExternalPicker = false
+        if (uri != null) {
+            runCatching {
+                val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                context.contentResolver.takePersistableUriPermission(uri, flags)
+            }
+            val label = uri.lastPathSegment
+                ?.substringAfterLast(':')
+                ?.substringAfterLast('/')
+                ?.takeIf { it.isNotBlank() }
+                ?: "پوشه انتخاب‌شده"
+            viewModel.setAutoLocalBackupTargetFolder(uri, label)
+            showToastMessage("مسیر ذخیره بکاپ خودکار روی «$label» تنظیم شد.")
+        }
+    }
+
     fun handleViewAttachment(attachment: AttachmentEntity) {
         if (attachment.isImage || AttachmentStorage.isTextPreviewable(attachment.fileName, attachment.mimeType)) {
             viewingAttachment = attachment
@@ -955,10 +974,10 @@ fun ITCommandsApp(
                         icon = {
                             Icon(
                                 imageVector = Icons.Rounded.Add,
-                                contentDescription = "افزودن مخاطب جدید"
+                                contentDescription = "افزودن پشتیبان جدید"
                             )
                         },
-                        text = { Text("مخاطب جدید") },
+                        text = { Text("پشتیبان جدید") },
                         shape = RoundedCornerShape(50),
                         containerColor = cloudTokens.navContactsAccent,
                         contentColor = Color.White,
@@ -1352,7 +1371,7 @@ fun ITCommandsApp(
                                     onTogglePin = contactsViewModel::togglePin,
                                     onDeleteContact = { contact ->
                                         contactsViewModel.deleteContact(contact.id) {
-                                            showToastMessage("مخاطب «${contact.name}» حذف شد")
+                                            showToastMessage("اطلاعات «${contact.name}» حذف شد")
                                         }
                                     },
                                     onCopyText = ::copyToClipboard
@@ -1748,7 +1767,29 @@ fun ITCommandsApp(
                                         },
                                         onChangeNavigationDisplayMode = viewModel::setNavigationDisplayMode,
                                         onChangeCompactCardDensity = viewModel::setCompactCardDensity,
-                                        onOpenWorkspaceCsvJson = { showWorkspaceCsvJsonDialog = true }
+                                        onOpenWorkspaceCsvJson = { showWorkspaceCsvJsonDialog = true },
+                                        onSaveAutoGitHubSyncConfig = { enabled, interval, pwd ->
+                                            viewModel.saveAutoGitHubSyncConfig(enabled, interval, pwd, ::showToastMessage)
+                                        },
+                                        onClearAutoGitHubSyncPassphrase = {
+                                            viewModel.clearAutoGitHubSyncPassphrase(::showToastMessage)
+                                        },
+                                        onRunAutoGitHubSyncNow = viewModel::runAutoGitHubSyncNow,
+                                        onSaveAutoLocalBackupConfig = { enabled, interval, pwd ->
+                                            viewModel.saveAutoLocalBackupConfig(enabled, interval, pwd, ::showToastMessage)
+                                        },
+                                        onPickAutoLocalBackupFolder = {
+                                            viewModel.awaitingExternalPicker = true
+                                            autoBackupFolderPickerLauncher.launch(null)
+                                        },
+                                        onClearAutoLocalBackupTargetFolder = {
+                                            viewModel.clearAutoLocalBackupTargetFolder()
+                                            showToastMessage("مسیر بکاپ خودکار به پوشه امن داخلی برنامه بازگشت.")
+                                        },
+                                        onClearAutoLocalBackupPassphrase = {
+                                            viewModel.clearAutoLocalBackupPassphrase(::showToastMessage)
+                                        },
+                                        onRunAutoLocalBackupNow = viewModel::runAutoLocalBackupNow
                                     )
                                 }
                             }
@@ -1915,9 +1956,9 @@ fun ITCommandsApp(
             onSave = {
                 contactsViewModel.saveActiveContact { res ->
                     res.onSuccess { isNew ->
-                        showToastMessage(if (isNew) "مخاطب جدید با موفقیت ذخیره شد" else "تغییرات مخاطب ذخیره شد")
+                        showToastMessage(if (isNew) "پشتیبان جدید با موفقیت ذخیره شد" else "تغییرات پشتیبان ذخیره شد")
                     }.onFailure { err ->
-                        showToastMessage(err.localizedMessage ?: "خطا در ذخیره مخاطب")
+                        showToastMessage(err.localizedMessage ?: "خطا در ذخیره اطلاعات پشتیبان")
                     }
                 }
             }

@@ -10,7 +10,11 @@ import com.example.data.local.CommandCategoryEntity
 import com.example.data.local.CommandDao
 import com.example.data.local.CommandItemEntity
 import com.example.data.local.ContractEntity
+import com.example.data.local.CustomReferenceEntryEntity
+import com.example.data.local.CustomReferenceKind
 import com.example.data.local.DEFAULT_SELECTIVE_SYNC_GITHUB_FILE_PATH
+import com.example.data.local.DirectoryContactEntity
+import com.example.data.local.NavigationDisplayMode
 import com.example.data.local.NoteEntity
 import com.example.data.local.NoteRepeatInterval
 import com.example.data.local.ParameterProfileEntity
@@ -18,16 +22,20 @@ import com.example.data.local.SelectiveSyncSnapshotStorage
 import com.example.data.local.TokenCrypto
 import com.example.data.remote.GitHubPutContentRequestDto
 import com.example.data.remote.GitHubSyncApi
+import com.example.data.remote.SelectiveSyncAppSettingsDto
 import com.example.data.remote.SelectiveSyncCategoryDto
 import com.example.data.remote.SelectiveSyncChecklistDto
 import com.example.data.remote.SelectiveSyncChecklistStepDto
 import com.example.data.remote.SelectiveSyncCommandDto
 import com.example.data.remote.SelectiveSyncContractDto
+import com.example.data.remote.SelectiveSyncCustomReferenceEntryDto
+import com.example.data.remote.SelectiveSyncDirectoryContactDto
 import com.example.data.remote.SelectiveSyncNoteDto
 import com.example.data.remote.SelectiveSyncParameterProfileDto
 import com.example.data.remote.SelectiveWorkspaceBundleDto
 import com.example.data.remote.UpdateApi
 import com.example.data.remote.VaultEncryptedEnvelopeDto
+import com.example.ui.theme.ThemeMode
 import com.squareup.moshi.JsonDataException
 import com.squareup.moshi.JsonEncodingException
 import com.squareup.moshi.Moshi
@@ -88,6 +96,13 @@ class SelectiveGitHubSyncRepository(
         val storage = snapshotStorage ?: return null
         return withContext(Dispatchers.IO) {
             val settings = preferences.settingsFlow.first()
+            val settingsDto = SelectiveSyncAppSettingsDto(
+                themeMode = settings.themeMode.name,
+                weeklyBackupReminderEnabled = settings.weeklyBackupReminderEnabled,
+                appBiometricLockEnabled = settings.appBiometricLockEnabled,
+                navigationDisplayMode = settings.navigationDisplayMode.name,
+                compactCardDensity = settings.compactCardDensity
+            )
             val ts = storage.saveSnapshot(
                 categories = dao.getAllCategoriesOnce(),
                 commands = dao.getAllCommandsOnce(),
@@ -98,7 +113,10 @@ class SelectiveGitHubSyncRepository(
                 parameterProfiles = dao.getAllParameterProfilesOnce(),
                 lastFileSha = settings.lastSelectiveSyncGitHubFileSha,
                 hasPendingChanges = settings.hasPendingSelectiveSyncChanges,
-                reasonFa = reasonFa
+                reasonFa = reasonFa,
+                directoryContacts = dao.getAllDirectoryContactsOnce(),
+                customReferenceEntries = dao.getAllCustomReferenceEntriesOnce(),
+                settingsSnapshot = settingsDto
             )
             preferences.recordSelectiveSyncSnapshot(ts)
             ts
@@ -107,11 +125,11 @@ class SelectiveGitHubSyncRepository(
 
     suspend fun restoreLastSnapshot(): Result<String> {
         val storage = snapshotStorage
-            ?: return Result.failure(IllegalStateException("ذخیره‌ساز اسنپ‌شات همگام‌سازی انتخابی در دسترس نیست."))
+            ?: return Result.failure(IllegalStateException("ذخیره‌ساز اسنپ‌شات همگام‌سازی در دسترس نیست."))
         return withContext(Dispatchers.IO) {
             try {
                 val restored = storage.loadSnapshot()
-                    ?: return@withContext Result.failure(IllegalStateException("هیچ اسنپ‌شات خودکاری برای همگام‌سازی انتخابی یافت نشد."))
+                    ?: return@withContext Result.failure(IllegalStateException("هیچ اسنپ‌شات خودکاری برای همگام‌سازی یافت نشد."))
                 dao.restoreSelectiveWorkspaceSnapshot(
                     categories = restored.categories,
                     commands = restored.commands,
@@ -119,9 +137,22 @@ class SelectiveGitHubSyncRepository(
                     checklistSteps = restored.checklistSteps,
                     notes = restored.notes,
                     contracts = restored.contracts,
-                    parameterProfiles = restored.parameterProfiles
+                    parameterProfiles = restored.parameterProfiles,
+                    directoryContacts = restored.directoryContacts,
+                    customReferenceEntries = restored.customReferenceEntries
                 )
-                val msg = "آخرین وضعیت سالم داده‌های کاری بازیابی شد (رمزهای خزانه و توپولوژی‌ها حفظ شدند)."
+                restored.settingsSnapshot?.let { snapSettings ->
+                    val themeMode = runCatching { ThemeMode.valueOf(snapSettings.themeMode) }
+                        .getOrDefault(ThemeMode.SYSTEM)
+                    preferences.applySyncedNonSecretAppSettings(
+                        themeMode = themeMode,
+                        weeklyBackupReminderEnabled = snapSettings.weeklyBackupReminderEnabled,
+                        appBiometricLockEnabled = snapSettings.appBiometricLockEnabled,
+                        navigationDisplayMode = NavigationDisplayMode.fromStoredName(snapSettings.navigationDisplayMode),
+                        compactCardDensity = snapSettings.compactCardDensity
+                    )
+                }
+                val msg = "آخرین وضعیت سالم داده‌های کاری بازیابی شد (Password Manager و توپولوژی‌ها حفظ شدند)."
                 preferences.restoreSelectiveSyncSnapshotState(
                     lastFileSha = restored.lastFileSha,
                     hasPendingChanges = restored.hasPendingChanges,
@@ -129,7 +160,7 @@ class SelectiveGitHubSyncRepository(
                 )
                 Result.success(msg)
             } catch (e: Exception) {
-                Result.failure(Exception("خطا در بازیابی اسنپ‌شات انتخابی: ${sanitizeMessage(e, null, null)}"))
+                Result.failure(Exception("خطا در بازیابی اسنپ‌شات همگام‌سازی: ${sanitizeMessage(e, null, null)}"))
             }
         }
     }
@@ -357,7 +388,7 @@ class SelectiveGitHubSyncRepository(
                             settings.lastSelectiveSyncGitHubFileSha.isNotBlank() &&
                             remoteSha != settings.lastSelectiveSyncGitHubFileSha
                         ) {
-                            val conflictMsg = "تداخل نسخه (عدم تطابق SHA) در فایل همگام‌سازی انتخابی رخ داد. ابتدا «همگام‌سازی دوطرفه» یا «دریافت» را اجرا کنید."
+                            val conflictMsg = "تداخل نسخه (عدم تطابق SHA) در فایل همگام‌سازی GitHub رخ داد. ابتدا «همگام‌سازی دوطرفه» یا «دریافت» را اجرا کنید."
                             preferences.recordSelectiveSync(message = conflictMsg)
                             return@withContext SelectiveGitHubSyncResult.Conflict(remoteSha, conflictMsg)
                         }
@@ -392,7 +423,7 @@ class SelectiveGitHubSyncRepository(
         passphrase: String,
         preservePendingEdits: Boolean
     ): SelectiveGitHubSyncResult {
-        createPreSyncSnapshot("بکاپ خودکار پیش از دریافت همگام‌سازی انتخابی")
+        createPreSyncSnapshot("بکاپ خودکار پیش از دریافت همگام‌سازی GitHub")
 
         val cleanBase64 = encodedContent.replace("\n", "").replace("\r", "").trim()
         if (cleanBase64.isEmpty()) {
@@ -446,7 +477,9 @@ class SelectiveGitHubSyncRepository(
             bundle.notes.any { it.id.isBlank() } ||
             bundle.contracts.any { it.id.isBlank() } ||
             bundle.checklists.any { it.id.isBlank() } ||
-            bundle.parameterProfiles.any { it.id.isBlank() }
+            bundle.parameterProfiles.any { it.id.isBlank() } ||
+            bundle.directoryContacts.any { it.id.isBlank() } ||
+            bundle.customReferenceEntries.any { it.id.isBlank() }
         ) {
             val rolledBack = restoreLastSnapshot().isSuccess
             return SelectiveGitHubSyncResult.Error(
@@ -479,19 +512,51 @@ class SelectiveGitHubSyncRepository(
                 incomingParameterProfiles = bundle.parameterProfiles.map {
                     ParameterProfileEntity(it.id, it.name, it.commandId, it.valuesJson, it.notes, it.createdAt, it.updatedAt)
                 },
-                preserveNewerLocalEdits = preservePendingEdits
+                preserveNewerLocalEdits = preservePendingEdits,
+                incomingDirectoryContacts = bundle.directoryContacts.map {
+                    DirectoryContactEntity(it.id, it.name, it.roleOrCompany, it.phone, it.extensionOrEmail, it.notes, it.tag, it.isPinned, it.createdAt, it.updatedAt)
+                },
+                incomingCustomReferenceEntries = bundle.customReferenceEntries.map {
+                    CustomReferenceEntryEntity(
+                        id = it.id,
+                        kind = CustomReferenceKind.normalize(it.kind),
+                        codeOrPort = it.codeOrPort,
+                        protocolOrSource = it.protocolOrSource,
+                        titleFa = it.titleFa,
+                        descriptionFa = it.descriptionFa,
+                        noteFa = it.noteFa,
+                        isCustom = true,
+                        createdAt = it.createdAt,
+                        updatedAt = it.updatedAt
+                    )
+                }
             )
 
+            bundle.appSettings?.let { syncedSettings ->
+                if (!preservePendingEdits) {
+                    val themeMode = runCatching { ThemeMode.valueOf(syncedSettings.themeMode) }
+                        .getOrDefault(ThemeMode.SYSTEM)
+                    preferences.applySyncedNonSecretAppSettings(
+                        themeMode = themeMode,
+                        weeklyBackupReminderEnabled = syncedSettings.weeklyBackupReminderEnabled,
+                        appBiometricLockEnabled = syncedSettings.appBiometricLockEnabled,
+                        navigationDisplayMode = NavigationDisplayMode.fromStoredName(syncedSettings.navigationDisplayMode),
+                        compactCardDensity = syncedSettings.compactCardDensity
+                    )
+                }
+            }
+
             val count = bundle.commands.size + bundle.notes.size + bundle.contracts.size +
-                bundle.checklists.size + bundle.parameterProfiles.size
-            val msg = "همگام‌سازی انتخابی از گیت‌هاب انجام شد ($count مورد؛ رمزها و توپولوژی محلی دست‌نخورده ماندند)."
+                bundle.checklists.size + bundle.parameterProfiles.size +
+                bundle.directoryContacts.size + bundle.customReferenceEntries.size
+            val msg = "همگام‌سازی از گیت‌هاب انجام شد ($count مورد شامل دستورات، یادداشت‌ها، قراردادها، چک‌لیست‌ها، ارتباط با پشتیبان‌ها و تنظیمات؛ بدون پسوردها و توپولوژی شبکه)."
             preferences.recordSelectiveSync(
                 newFileSha = remoteSha,
                 clearPendingChanges = !preservePendingEdits,
                 message = msg
             )
             SelectiveGitHubSyncResult.Synced(
-                directionFa = "دریافت و ادغام انتخابی (رمزنگاری‌شده)",
+                directionFa = "دریافت و ادغام از GitHub (رمزنگاری‌شده)",
                 sha = remoteSha,
                 syncedItemsCount = count,
                 messageFa = msg
@@ -528,8 +593,11 @@ class SelectiveGitHubSyncRepository(
         val notes = dao.getAllNotesOnce()
         val contracts = dao.getAllContractsOnce()
         val parameterProfiles = dao.getAllParameterProfilesOnce()
+        val directoryContacts = dao.getAllDirectoryContactsOnce()
+        val customReferences = dao.getAllCustomReferenceEntriesOnce()
+        val currentSettings = preferences.settingsFlow.first()
 
-        // Strictly exclude vault_entries, remote_profiles, ssh_known_hosts, topology_maps & images
+        // Strictly exclude Password Manager (vault_entries), remote_profiles, ssh_known_hosts, topology_maps & images
         val bundle = SelectiveWorkspaceBundleDto(
             updatedAt = System.currentTimeMillis(),
             categories = categories.map {
@@ -553,7 +621,31 @@ class SelectiveGitHubSyncRepository(
             },
             parameterProfiles = parameterProfiles.map {
                 SelectiveSyncParameterProfileDto(it.id, it.name, it.commandId, it.valuesJson, it.notes, it.createdAt, it.updatedAt)
-            }
+            },
+            directoryContacts = directoryContacts.map {
+                SelectiveSyncDirectoryContactDto(it.id, it.name, it.roleOrCompany, it.phone, it.extensionOrEmail, it.notes, it.tag, it.isPinned, it.createdAt, it.updatedAt)
+            },
+            customReferenceEntries = customReferences.map {
+                SelectiveSyncCustomReferenceEntryDto(
+                    id = it.id,
+                    kind = it.kind,
+                    codeOrPort = it.codeOrPort,
+                    protocolOrSource = it.protocolOrSource,
+                    titleFa = it.titleFa,
+                    descriptionFa = it.descriptionFa,
+                    noteFa = it.noteFa,
+                    isCustom = it.isCustom,
+                    createdAt = it.createdAt,
+                    updatedAt = it.updatedAt
+                )
+            },
+            appSettings = SelectiveSyncAppSettingsDto(
+                themeMode = currentSettings.themeMode.name,
+                weeklyBackupReminderEnabled = currentSettings.weeklyBackupReminderEnabled,
+                appBiometricLockEnabled = currentSettings.appBiometricLockEnabled,
+                navigationDisplayMode = currentSettings.navigationDisplayMode.name,
+                compactCardDensity = currentSettings.compactCardDensity
+            )
         )
 
         val plainJson = moshi.adapter(SelectiveWorkspaceBundleDto::class.java).toJson(bundle)
@@ -570,24 +662,25 @@ class SelectiveGitHubSyncRepository(
             repo = repo,
             path = filePath,
             body = GitHubPutContentRequestDto(
-                message = "Selective encrypted workspace sync ($filePath)",
+                message = "Encrypted workspace sync ($filePath)",
                 content = base64Content,
                 branch = branch,
                 sha = knownRemoteSha
             )
         )
 
-        val syncedCount = commands.size + notes.size + contracts.size + checklists.size + parameterProfiles.size
+        val syncedCount = commands.size + notes.size + contracts.size + checklists.size +
+            parameterProfiles.size + directoryContacts.size + customReferences.size
         return if (putResp.isSuccessful) {
             val newSha = putResp.body()?.content?.sha?.takeIf { it.isNotBlank() } ?: knownRemoteSha.orEmpty()
-            val msg = "همگام‌سازی انتخابی با رمزنگاری AES-256-GCM ارسال شد ($syncedCount مورد؛ بدون رمزها و توپولوژی)."
+            val msg = "همگام‌سازی رمزنگاری‌شده با GitHub ارسال شد ($syncedCount مورد؛ بدون پسوردها و توپولوژی شبکه)."
             preferences.recordSelectiveSync(
                 newFileSha = newSha,
                 clearPendingChanges = true,
                 message = msg
             )
             SelectiveGitHubSyncResult.Synced(
-                directionFa = overrideDirection ?: "ارسال انتخابی رمزنگاری‌شده به GitHub",
+                directionFa = overrideDirection ?: "ارسال رمزنگاری‌شده به GitHub",
                 sha = newSha,
                 syncedItemsCount = syncedCount,
                 messageFa = msg
@@ -644,7 +737,7 @@ class SelectiveGitHubSyncRepository(
             is IOException ->
                 "خطای شبکه هنگام ارتباط با GitHub."
             else ->
-                "خطا در همگام‌سازی انتخابی: ${sanitizeMessage(e, token, passphrase)}"
+                "خطا در همگام‌سازی GitHub: ${sanitizeMessage(e, token, passphrase)}"
         }
     }
 

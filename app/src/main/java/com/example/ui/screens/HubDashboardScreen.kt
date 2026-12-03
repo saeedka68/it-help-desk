@@ -451,9 +451,9 @@ fun HubDashboardScreen(
                     ),
                     HubTileItem(
                         route = "contacts",
-                        titleFa = "دفترچه تماس و پشتیبانی",
+                        titleFa = "ارتباط با پشتیبان‌ها",
                         subtitleFa = "شماره ISP، دیتاسنتر و تیم‌های داخلی با تماس و کپی یک‌لمسی",
-                        badgeFa = "مخاطبین",
+                        badgeFa = "پشتیبان‌ها",
                         icon = Icons.Rounded.ContactPhone,
                         style = cloudTokens.contactsStyle,
                         testTag = "hub_card_contacts"
@@ -726,7 +726,7 @@ fun HubDashboardScreen(
                                         modifier = Modifier.size(20.dp)
                                     )
                                     Text(
-                                        text = "جستجوی سراسری در دستورات، یادداشت‌ها، مخاطبین و Password Manager...",
+                                        text = "جستجوی سراسری در دستورات، یادداشت‌ها، ارتباط با پشتیبان‌ها و Password Manager...",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,

@@ -594,8 +594,9 @@ interface CommandDao {
 
     /**
      * Merges selective workspace entities (categories, commands, favorites, playbooks, notes,
-     * contracts, parameter profiles) without ever reading, modifying, or deleting credential vault,
-     * remote profiles, known hosts, directory contacts, attachments, or topology data.
+     * contracts, parameter profiles, directoryContacts, customReferenceEntries) without ever
+     * reading, modifying, or deleting Password Manager vault, remote profiles, known hosts,
+     * attachments, or topology data.
      */
     @Transaction
     suspend fun mergeSelectiveWorkspaceSync(
@@ -607,7 +608,9 @@ interface CommandDao {
         incomingNotes: List<NoteEntity>,
         incomingContracts: List<ContractEntity>,
         incomingParameterProfiles: List<ParameterProfileEntity>,
-        preserveNewerLocalEdits: Boolean
+        preserveNewerLocalEdits: Boolean,
+        incomingDirectoryContacts: List<DirectoryContactEntity> = emptyList(),
+        incomingCustomReferenceEntries: List<CustomReferenceEntryEntity> = emptyList()
     ) {
         // 1. Categories
         val existingCats = getAllCategoriesOnce().associateBy { it.id }
@@ -690,11 +693,27 @@ interface CommandDao {
             if (local != null && preserveNewerLocalEdits && local.updatedAt > inc.updatedAt) local else inc
         }
         if (mergedProfiles.isNotEmpty()) upsertParameterProfiles(mergedProfiles)
+
+        // 7. Support Communications (Directory Contacts)
+        val existingContacts = getAllDirectoryContactsOnce().associateBy { it.id }
+        val mergedContacts = incomingDirectoryContacts.map { inc ->
+            val local = existingContacts[inc.id]
+            if (local != null && preserveNewerLocalEdits && local.updatedAt > inc.updatedAt) local else inc
+        }
+        if (mergedContacts.isNotEmpty()) upsertDirectoryContacts(mergedContacts)
+
+        // 8. Custom Port & Error References
+        val existingCustomRefs = getAllCustomReferenceEntriesOnce().associateBy { it.id }
+        val mergedCustomRefs = incomingCustomReferenceEntries.map { inc ->
+            val local = existingCustomRefs[inc.id]
+            if (local != null && preserveNewerLocalEdits && local.updatedAt > inc.updatedAt) local else inc
+        }
+        if (mergedCustomRefs.isNotEmpty()) upsertCustomReferenceEntries(mergedCustomRefs)
     }
 
     /**
      * Restores ONLY the selective sync tables from a pre-sync snapshot without touching
-     * passwords (vault/remote/known_hosts), topology_maps, contacts, or attachments.
+     * Password Manager (vault/remote/known_hosts), topology_maps, or attachments.
      */
     @Transaction
     suspend fun restoreSelectiveWorkspaceSnapshot(
@@ -704,7 +723,9 @@ interface CommandDao {
         checklistSteps: List<ChecklistStepEntity>,
         notes: List<NoteEntity>,
         contracts: List<ContractEntity>,
-        parameterProfiles: List<ParameterProfileEntity>
+        parameterProfiles: List<ParameterProfileEntity>,
+        directoryContacts: List<DirectoryContactEntity> = emptyList(),
+        customReferenceEntries: List<CustomReferenceEntryEntity> = emptyList()
     ) {
         deleteAllCommands()
         deleteAllCategories()
@@ -713,6 +734,8 @@ interface CommandDao {
         deleteAllNotes()
         deleteAllContracts()
         deleteAllParameterProfiles()
+        deleteAllDirectoryContacts()
+        deleteAllCustomReferenceEntries()
 
         if (categories.isNotEmpty()) upsertCategories(categories)
         if (commands.isNotEmpty()) upsertCommands(commands)
@@ -721,6 +744,8 @@ interface CommandDao {
         if (notes.isNotEmpty()) upsertNotes(notes)
         if (contracts.isNotEmpty()) upsertContracts(contracts)
         if (parameterProfiles.isNotEmpty()) upsertParameterProfiles(parameterProfiles)
+        if (directoryContacts.isNotEmpty()) upsertDirectoryContacts(directoryContacts)
+        if (customReferenceEntries.isNotEmpty()) upsertCustomReferenceEntries(customReferenceEntries)
     }
 }
 
