@@ -50,6 +50,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -81,7 +82,6 @@ import com.example.data.local.TodayDateBadgeInfo
 import com.example.ui.components.CloudSurfaceCard
 import com.example.ui.components.DeveloperTelegramChip
 import com.example.ui.components.HubSectionCard
-import com.example.ui.components.NavigationDisplayModeDialog
 import com.example.ui.theme.LocalCloudTokens
 import com.example.ui.theme.Soft3DSectionStyle
 import com.example.ui.theme.ThemeMode
@@ -267,10 +267,89 @@ fun HubDashboardScreen(
     }
 
     if (showNavModeDialog && onChangeNavigationDisplayMode != null) {
-        NavigationDisplayModeDialog(
-            currentMode = navigationDisplayMode,
-            onSelectMode = onChangeNavigationDisplayMode,
-            onDismiss = { showNavModeDialog = false }
+        AlertDialog(
+            onDismissRequest = { showNavModeDialog = false },
+            title = {
+                Text(
+                    text = "نحوه نمایش منوها و ناوبری",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .testTag("hub_nav_mode_dialog"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    NavigationDisplayMode.entries.forEach { mode ->
+                        val isSelected = navigationDisplayMode == mode
+                        Surface(
+                            onClick = {
+                                onChangeNavigationDisplayMode(mode)
+                                showNavModeDialog = false
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                            },
+                            border = BorderStroke(
+                                width = if (isSelected) 1.2.dp else 0.7.dp,
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                                }
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .testTag("hub_nav_mode_option_${mode.name}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                RadioButton(
+                                    selected = isSelected,
+                                    onClick = {
+                                        onChangeNavigationDisplayMode(mode)
+                                        showNavModeDialog = false
+                                    }
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = mode.labelFa,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = mode.descriptionFa,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { showNavModeDialog = false },
+                    modifier = Modifier.testTag("hub_nav_mode_dialog_close")
+                ) {
+                    Text("بستن")
+                }
+            }
         )
     }
 
