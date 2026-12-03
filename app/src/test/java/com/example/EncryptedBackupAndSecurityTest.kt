@@ -581,6 +581,13 @@ class EncryptedBackupAndSecurityTest {
         assertFalse(dao.getAllNotesOnce().any { it.id == "note_remote" })
         assertEquals("v_keep", dao.getAllVaultEntriesOnce().single().id)
         assertEquals("topo_keep", dao.getAllTopologyMapsOnce().single().id)
+
+        // 4. Tokenless sync: clear token and confirm twoWaySync succeeds without PAT
+        preferences.clearGitHubToken()
+        assertFalse(preferences.settingsFlow.first().hasGitHubToken)
+        val tokenlessSyncRes = repo.twoWaySync(pass)
+        assertTrue(tokenlessSyncRes is SelectiveGitHubSyncResult.Synced)
+        assertTrue(dao.getAllNotesOnce().any { it.id == "note_remote" })
         }
     }
 
@@ -715,16 +722,10 @@ class EncryptedBackupAndSecurityTest {
                         )
                     ),
                     updateState = com.example.ui.UpdateUiState.Idle,
-                    gitHubPushState = com.example.ui.GitHubPushUiState.Idle,
                     sampleManifestJson = "{}",
                     onCheckOnlineUpdate = {},
                     onApplyUpdate = {},
                     onClearUpdateState = {},
-                    onSaveGitHubSyncConfig = { _, _, _, _, _, _ -> },
-                    onToggleGitHubAutoPush = {},
-                    onPushToGitHubNow = {},
-                    onClearGitHubToken = {},
-                    onClearGitHubPushState = {},
                     onOpenAddCommand = {},
                     onOpenAddCategory = {},
                     onExportJson = { _, _ -> },
@@ -745,6 +746,9 @@ class EncryptedBackupAndSecurityTest {
         assertEquals(com.example.data.local.RELEASES_MANIFEST_URL, savedManifestUrl)
         assertTrue(toastMessage.contains("Releases"))
         composeRule.onNodeWithTag("manifest_url_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("github_token_input").assertDoesNotExist()
+        composeRule.onNodeWithTag("github_auto_push_switch").assertDoesNotExist()
+        composeRule.onNodeWithTag("selective_sync_push_btn").assertDoesNotExist()
 
         themeMode = ThemeMode.DARK
         composeRule.waitForIdle()

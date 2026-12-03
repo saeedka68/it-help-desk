@@ -27,7 +27,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDownload
-import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.EnhancedEncryption
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -110,7 +109,6 @@ fun ConsolidatedWorkspaceSyncPanel(
     selectiveSyncState: SelectiveSyncUiState,
     onTwoWaySelectiveSync: (passphrase: String, filePath: String) -> Unit,
     onPullSelectiveSync: (passphrase: String, filePath: String) -> Unit,
-    onPushSelectiveSync: (passphrase: String, filePath: String) -> Unit,
     onRestoreLastSelectiveSnapshot: () -> Unit,
     onClearSelectiveSyncState: () -> Unit,
     onSaveAutoGitHubSyncConfig: (enabled: Boolean?, intervalHours: Long?, plainPassphrase: String?) -> Unit,
@@ -230,7 +228,7 @@ fun ConsolidatedWorkspaceSyncPanel(
                 )
                 Text(
                     text = if (uiState.settings.hasPendingSelectiveSyncChanges) {
-                        "وضعیت محلی: دارای تغییرات جدید آماده ارسال به GitHub"
+                        "وضعیت محلی: دارای تغییرات جدید محلی"
                     } else {
                         "وضعیت محلی: همگام با آخرین فایل رمزنگاری‌شده"
                     },
@@ -323,11 +321,11 @@ fun ConsolidatedWorkspaceSyncPanel(
         }
 
         CloudPillButton(
-            text = if (isSyncing) "در حال همگام‌سازی رمزنگاری‌شده..." else "همگام‌سازی دوطرفه با GitHub (AES-256-GCM)",
+            text = if (isSyncing) "در حال همگام‌سازی رمزنگاری‌شده..." else "همگام‌سازی با GitHub (AES-256-GCM)",
             icon = Icons.Rounded.Sync,
             enabled = !isSyncing,
             onClick = {
-                validateAndRun(requireCreationStrength = true) {
+                validateAndRun(requireCreationStrength = false) {
                     onTwoWaySelectiveSync(passphraseInput, filePathInput)
                 }
             },
@@ -336,44 +334,23 @@ fun ConsolidatedWorkspaceSyncPanel(
                 .testTag("selective_sync_twoway_btn")
         )
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            CloudPillButton(
-                text = "دریافت (Pull)",
-                icon = Icons.Rounded.CloudDownload,
-                isCompact = true,
-                enabled = !isSyncing,
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                shadowTint = MaterialTheme.colorScheme.secondary,
-                onClick = {
-                    validateAndRun(requireCreationStrength = false) {
-                        onPullSelectiveSync(passphraseInput, filePathInput)
-                    }
-                },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("selective_sync_pull_btn")
-            )
-
-            CloudPillButton(
-                text = "ارسال (Push)",
-                icon = Icons.Rounded.CloudUpload,
-                isCompact = true,
-                enabled = !isSyncing,
-                containerColor = MaterialTheme.colorScheme.tertiary,
-                onClick = {
-                    validateAndRun(requireCreationStrength = true) {
-                        onPushSelectiveSync(passphraseInput, filePathInput)
-                    }
-                },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("selective_sync_push_btn")
-            )
-        }
+        CloudPillButton(
+            text = "دریافت از GitHub (Pull)",
+            icon = Icons.Rounded.CloudDownload,
+            isCompact = true,
+            enabled = !isSyncing,
+            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            shadowTint = MaterialTheme.colorScheme.secondary,
+            onClick = {
+                validateAndRun(requireCreationStrength = false) {
+                    onPullSelectiveSync(passphraseInput, filePathInput)
+                }
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("selective_sync_pull_btn")
+        )
 
         if (isSyncing) {
             Row(
@@ -436,12 +413,12 @@ fun ConsolidatedWorkspaceSyncPanel(
                         }
                     }
                     CloudPillButton(
-                        text = "حل تداخل با همگام‌سازی دوطرفه",
+                        text = "همگام‌سازی مجدد از GitHub",
                         icon = Icons.Rounded.Sync,
                         isCompact = true,
                         containerColor = conflictColor,
                         onClick = {
-                            validateAndRun(requireCreationStrength = true) {
+                            validateAndRun(requireCreationStrength = false) {
                                 onTwoWaySelectiveSync(passphraseInput, filePathInput)
                             }
                         },
@@ -537,9 +514,7 @@ fun ConsolidatedWorkspaceSyncPanel(
                     Switch(
                         checked = uiState.settings.autoGitHubSyncEnabled,
                         onCheckedChange = { wantEnable ->
-                            if (wantEnable && !uiState.settings.hasGitHubToken) {
-                                onShowMessage("ابتدا توکن GitHub (PAT) را در بالا ذخیره کنید.")
-                            } else if (wantEnable && !uiState.settings.hasAutoGitHubSyncPassphrase) {
+                            if (wantEnable && !uiState.settings.hasAutoGitHubSyncPassphrase) {
                                 onSaveAutoGitHubSyncConfig(true, null, null)
                                 showAutoPassphraseDialog = true
                             } else {

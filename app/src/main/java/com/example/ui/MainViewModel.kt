@@ -6,9 +6,6 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.data.CommandRepository
-import com.example.data.GitHubPullResult
-import com.example.data.GitHubPushResult
-import com.example.data.GitHubTwoWaySyncResult
 import com.example.data.OnlineUpdateResult
 import com.example.data.SelectiveGitHubSyncRepository
 import com.example.data.SelectiveGitHubSyncResult
@@ -91,14 +88,6 @@ sealed interface UpdateUiState {
     data class UpToDate(val version: String) : UpdateUiState
     data class Applied(val messageFa: String) : UpdateUiState
     data class Error(val messageFa: String) : UpdateUiState
-}
-
-sealed interface GitHubPushUiState {
-    data object Idle : GitHubPushUiState
-    data object Pushing : GitHubPushUiState
-    data class Success(val messageFa: String) : GitHubPushUiState
-    data class Conflict(val remoteSha: String, val messageFa: String) : GitHubPushUiState
-    data class Error(val messageFa: String) : GitHubPushUiState
 }
 
 sealed interface SelectiveSyncUiState {
@@ -316,9 +305,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _updateUiState = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
     val updateUiState: StateFlow<UpdateUiState> = _updateUiState.asStateFlow()
 
-    private val _gitHubPushUiState = MutableStateFlow<GitHubPushUiState>(GitHubPushUiState.Idle)
-    val gitHubPushUiState: StateFlow<GitHubPushUiState> = _gitHubPushUiState.asStateFlow()
-
     private val _launchUpdatePrompt = MutableStateFlow<OnlineUpdateResult.UpdateAvailable?>(null)
     val launchUpdatePrompt: StateFlow<OnlineUpdateResult.UpdateAvailable?> = _launchUpdatePrompt.asStateFlow()
 
@@ -366,7 +352,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var whatsNewCheckAttempted = false
     private var launchCheckAttempted = false
     private var launchUpdateDismissed = false
-    private var autoPushJob: Job? = null
     private var noteDraftSaveJob: Job? = null
     private var commandDraftSaveJob: Job? = null
     private var noteSaveInProgress = false
@@ -722,7 +707,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             pendingAttachments.forEach { file ->
                 repository.saveAttachment(savedId, file)
             }
-            scheduleAutoPushIfEnabled("افزودن/ویرایش دستور «$titleFa»")
             onDone()
         }
     }
@@ -756,7 +740,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteCommand(commandId: String) {
         viewModelScope.launch {
             repository.deleteCommand(commandId)
-            scheduleAutoPushIfEnabled("حذف یک دستور از کاتالوگ")
         }
     }
 
@@ -776,7 +759,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 iconKey = iconKey,
                 accentHex = accentHex
             )
-            scheduleAutoPushIfEnabled("افزودن/ویرایش دسته‌بندی «$titleFa»")
             onCreated(id)
         }
     }
@@ -784,7 +766,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteCategory(categoryId: String) {
         viewModelScope.launch {
             repository.deleteCategory(categoryId)
-            scheduleAutoPushIfEnabled("حذف دسته‌بندی سفارشی")
         }
     }
 
@@ -812,141 +793,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun saveGitHubSyncConfig(
+    fun saveGitHubRepoConfig(
         repo: String,
-        branch: String,
-        filePath: String,
-        plainToken: String?,
-        autoPushEnabled: Boolean,
-        pushImmediately: Boolean = false
+        branch: String
     ) {
         viewModelScope.launch {
-            repository.saveGitHubSyncConfig(
-                repo = repo,
-                branch = branch,
-                filePath = filePath,
-                plainToken = plainToken,
-                autoPushEnabled = autoPushEnabled
-            )
-            if (pushImmediately) {
-                executeGitHubPush(changelogFa = null)
-            }
-        }
-    }
-
-    fun toggleGitHubAutoPush(enabled: Boolean) {
-        viewModelScope.launch {
-            repository.setGitHubAutoPushEnabled(enabled)
-        }
-    }
-
-    fun clearGitHubToken() {
-        viewModelScope.launch {
-            repository.clearGitHubToken()
-            _gitHubPushUiState.value = GitHubPushUiState.Idle
-        }
-    }
-
-    fun pushToGitHubNow() {
-        autoPushJob?.cancel()
-        viewModelScope.launch {
-            executeGitHubPush(changelogFa = null)
-        }
-    }
-
-    fun pullFromGitHubNow(forceApply: Boolean = false) {
-        autoPushJob?.cancel()
-        viewModelScope.launch {
-            _gitHubPushUiState.value = GitHubPushUiState.Pushing
-            when (val res = repository.pullFromGitHub(forceApply = forceApply)) {
-                is GitHubPullResult.AlreadyUpToDate -> {
-                    val msg = if (res.hasPendingLocalChanges) {
-                        "فایل مخزن بدون تغییر است (SHA برابر)؛ تغییرات محلی شما آماده ارسال هستند."
-                    } else {
-                        "تغییر جدیدی در مخزن گیت‌هاب وجود ندارد (SHA برابر است)."
-                    }
-                    _gitHubPushUiState.value = GitHubPushUiState.Success(msg)
-                }
-                is GitHubPullResult.Updated -> {
-                    _gitHubPushUiState.value = GitHubPushUiState.Success(
-                        "نسخه ${res.catalogVersion} از GitHub دریافت و ادغام شد (${res.commandsCount} دستور)."
-                    )
-                }
-                is GitHubPullResult.Error -> {
-                    _gitHubPushUiState.value = GitHubPushUiState.Error(res.messageFa)
-                }
-            }
-        }
-    }
-
-    fun twoWaySyncWithGitHub() {
-        autoPushJob?.cancel()
-        viewModelScope.launch {
-            _gitHubPushUiState.value = GitHubPushUiState.Pushing
-            when (val res = repository.twoWaySyncWithGitHub()) {
-                is GitHubTwoWaySyncResult.AlreadySynced -> {
-                    _gitHubPushUiState.value = GitHubPushUiState.Success(res.messageFa)
-                }
-                is GitHubTwoWaySyncResult.Synced -> {
-                    _gitHubPushUiState.value = GitHubPushUiState.Success(res.messageFa)
-                }
-                is GitHubTwoWaySyncResult.Conflict -> {
-                    _gitHubPushUiState.value = GitHubPushUiState.Conflict(
-                        remoteSha = res.remoteSha,
-                        messageFa = res.messageFa
-                    )
-                }
-                is GitHubTwoWaySyncResult.Error -> {
-                    _gitHubPushUiState.value = GitHubPushUiState.Error(res.messageFa)
-                }
-            }
+            preferences.setGitHubRepoAndBranch(repo = repo, branch = branch)
         }
     }
 
     fun restoreLastSnapshot(onResult: (Result<String>) -> Unit = {}) {
         viewModelScope.launch {
-            val res = repository.restoreLastSnapshot()
-            res.onSuccess { msg ->
-                _gitHubPushUiState.value = GitHubPushUiState.Success(msg)
-            }.onFailure { err ->
-                _gitHubPushUiState.value = GitHubPushUiState.Error(
-                    err.localizedMessage ?: "خطا در بازیابی آخرین بکاپ"
-                )
-            }
-            onResult(res)
-        }
-    }
-
-    fun clearGitHubPushState() {
-        _gitHubPushUiState.value = GitHubPushUiState.Idle
-    }
-
-    private fun scheduleAutoPushIfEnabled(reasonFa: String) {
-        autoPushJob?.cancel()
-        autoPushJob = viewModelScope.launch {
-            delay(900L)
-            val currentSettings = repository.settingsFlow.first()
-            if (currentSettings.githubAutoPushEnabled && currentSettings.hasGitHubToken) {
-                executeGitHubPush(changelogFa = reasonFa)
-            }
-        }
-    }
-
-    private suspend fun executeGitHubPush(changelogFa: String?) {
-        _gitHubPushUiState.value = GitHubPushUiState.Pushing
-        when (val result = repository.pushCatalogToGitHub(changelogFa)) {
-            is GitHubPushResult.Success -> {
-                _gitHubPushUiState.value = GitHubPushUiState.Success(result.messageFa)
-            }
-            is GitHubPushResult.Conflict -> {
-                _gitHubPushUiState.value = GitHubPushUiState.Conflict(
-                    remoteSha = result.remoteSha,
-                    messageFa = result.messageFa
-                )
-            }
-            is GitHubPushResult.Error -> {
-                _gitHubPushUiState.value = GitHubPushUiState.Error(result.messageFa)
-            }
+            onResult(repository.restoreLastSnapshot())
         }
     }
 
@@ -1068,9 +926,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun importCatalogJson(rawJson: String, onResult: (Result<Pair<Int, Int>>) -> Unit) {
         viewModelScope.launch {
             val res = repository.importCatalogJson(rawJson)
-            if (res.isSuccess) {
-                scheduleAutoPushIfEnabled("ورود دستورات جدید از فایل JSON")
-            }
             onResult(res)
         }
     }
@@ -1706,26 +1561,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun pushSelectiveSync(passphrase: String, filePath: String) {
-        viewModelScope.launch {
-            _selectiveSyncUiState.value = SelectiveSyncUiState.Syncing
-            when (val res = selectiveSyncRepository.pushToGitHub(passphrase = passphrase, customPath = filePath)) {
-                is SelectiveGitHubSyncResult.AlreadySynced -> {
-                    _selectiveSyncUiState.value = SelectiveSyncUiState.Success(res.messageFa)
-                }
-                is SelectiveGitHubSyncResult.Synced -> {
-                    _selectiveSyncUiState.value = SelectiveSyncUiState.Success(res.messageFa)
-                }
-                is SelectiveGitHubSyncResult.Conflict -> {
-                    _selectiveSyncUiState.value = SelectiveSyncUiState.Conflict(res.remoteSha, res.messageFa)
-                }
-                is SelectiveGitHubSyncResult.Error -> {
-                    _selectiveSyncUiState.value = SelectiveSyncUiState.Error(res.messageFa, res.rolledBack)
-                }
-            }
-        }
-    }
-
     fun restoreLastSelectiveSnapshot(onResult: (Result<String>) -> Unit = {}) {
         viewModelScope.launch {
             val res = selectiveSyncRepository.restoreLastSnapshot()
@@ -1767,7 +1602,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 plainPassphrase = plainPassphrase
             )
             val updated = preferences.settingsFlow.first()
-            if (updated.autoGitHubSyncEnabled && updated.hasAutoGitHubSyncPassphrase && updated.hasGitHubToken) {
+            if (updated.autoGitHubSyncEnabled && updated.hasAutoGitHubSyncPassphrase) {
                 AutoBackupAndSyncScheduler.scheduleGitHubSync(getApplication(), updated.autoGitHubSyncIntervalHours)
                 onDone("همگام‌سازی خودکار GitHub (${AppPreferences.formatAutoIntervalFa(updated.autoGitHubSyncIntervalHours)}) فعال شد.")
             } else {
@@ -1775,8 +1610,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 onDone(
                     if (updated.autoGitHubSyncEnabled && !updated.hasAutoGitHubSyncPassphrase) {
                         "برای اجرای پس‌زمینه، رمز عبور همگام‌سازی پس‌زمینه را وارد و ذخیره کنید."
-                    } else if (updated.autoGitHubSyncEnabled && !updated.hasGitHubToken) {
-                        "ابتدا توکن دسترسی GitHub (PAT) را ذخیره کنید."
                     } else {
                         "تنظیمات همگام‌سازی خودکار GitHub ذخیره شد."
                     }
@@ -2402,7 +2235,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 _commandDrafts.value = bundle.commandDrafts
                 _commandDraftSavedAt.value = null
-                scheduleAutoPushIfEnabled("افزودن/ویرایش دستور «${form.titleFa}»")
                 onDone(isNew)
                 _commandEditorState.value = null
             } finally {

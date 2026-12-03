@@ -186,12 +186,7 @@ class SelectiveGitHubSyncRepository(
                     val encryptedToken = preferences.encryptedGitHubTokenFlow.first()
                     val token = tokenDecryptor(encryptedToken).trim()
                     tokenForSanitize = token
-                    if (token.isEmpty()) {
-                        val msg = "توکن دسترسی GitHub (PAT) تنظیم نشده است."
-                        preferences.recordSelectiveSync(message = msg)
-                        return@withContext SelectiveGitHubSyncResult.Error(msg)
-                    }
-                    val authHeader = "Bearer $token"
+                    val authHeader = token.takeIf { it.isNotEmpty() }?.let { "Bearer $it" }
 
                     val remoteResp = gitHubSyncApi.getFileContent(
                         authHeader = authHeader,
@@ -202,16 +197,21 @@ class SelectiveGitHubSyncRepository(
                     )
 
                     if (remoteResp.code() == 404) {
-                        return@withContext pushInternal(
-                            passphrase = passphrase,
-                            owner = owner,
-                            repo = repo,
-                            branch = branch,
-                            filePath = filePath,
-                            authHeader = authHeader,
-                            tokenForSanitize = token,
-                            knownRemoteSha = null
-                        )
+                        if (authHeader != null) {
+                            return@withContext pushInternal(
+                                passphrase = passphrase,
+                                owner = owner,
+                                repo = repo,
+                                branch = branch,
+                                filePath = filePath,
+                                authHeader = authHeader,
+                                tokenForSanitize = token,
+                                knownRemoteSha = null
+                            )
+                        }
+                        val errMsg = mapHttpError(404, owner, repo, branch, filePath, forWrite = false)
+                        preferences.recordSelectiveSync(message = errMsg)
+                        return@withContext SelectiveGitHubSyncResult.Error(errMsg)
                     }
 
                     if (!remoteResp.isSuccessful) {
@@ -241,16 +241,24 @@ class SelectiveGitHubSyncRepository(
                         remoteSha == settings.lastSelectiveSyncGitHubFileSha &&
                         settings.hasPendingSelectiveSyncChanges
                     ) {
-                        return@withContext pushInternal(
-                            passphrase = passphrase,
-                            owner = owner,
-                            repo = repo,
-                            branch = branch,
-                            filePath = filePath,
-                            authHeader = authHeader,
-                            tokenForSanitize = token,
-                            knownRemoteSha = remoteSha
+                        if (authHeader != null) {
+                            return@withContext pushInternal(
+                                passphrase = passphrase,
+                                owner = owner,
+                                repo = repo,
+                                branch = branch,
+                                filePath = filePath,
+                                authHeader = authHeader,
+                                tokenForSanitize = token,
+                                knownRemoteSha = remoteSha
+                            )
+                        }
+                        val msg = "نسخه فایل همگام‌سازی در مخزن GitHub بدون تغییر است."
+                        preferences.recordSelectiveSync(
+                            newFileSha = remoteSha,
+                            message = msg
                         )
+                        return@withContext SelectiveGitHubSyncResult.AlreadySynced(remoteSha, msg)
                     }
 
                     val pullRes = applyRemoteSelectiveContent(
@@ -265,7 +273,7 @@ class SelectiveGitHubSyncRepository(
                         is SelectiveGitHubSyncResult.Conflict,
                         is SelectiveGitHubSyncResult.AlreadySynced -> pullRes
                         is SelectiveGitHubSyncResult.Synced -> {
-                            if (settings.hasPendingSelectiveSyncChanges) {
+                            if (settings.hasPendingSelectiveSyncChanges && authHeader != null) {
                                 pushInternal(
                                     passphrase = passphrase,
                                     owner = owner,
@@ -711,7 +719,7 @@ class SelectiveGitHubSyncRepository(
         forWrite: Boolean
     ): String {
         return when (code) {
-            401 -> "احراز هویت GitHub ناموفق بود (401). توکن PAT نامعتبر یا منقضی است."
+            401 -> "احراز هویت GitHub ناموفق بود (401). لطفاً دسترسی مخزن را بررسی کنید."
             403 -> if (forWrite) {
                 "دسترسی نوشتن در مخزن «$owner/$repo» رد شد (403). مجوز Contents: Read & Write را بررسی کنید."
             } else {

@@ -318,6 +318,31 @@ class AppPreferences(private val context: Context) {
         context.dataStore.edit { it[Keys.HAS_PENDING_LOCAL_CHANGES] = pending }
     }
 
+    suspend fun setGitHubRepoAndBranch(
+        repo: String,
+        branch: String
+    ) {
+        val cleanRepo = repo.trim()
+            .removePrefix("https://github.com/")
+            .removePrefix("http://github.com/")
+            .removeSuffix(".git")
+            .trim('/')
+            .ifBlank { DEFAULT_GITHUB_REPO }
+        val cleanBranch = branch.trim().ifBlank { DEFAULT_GITHUB_BRANCH }
+
+        context.dataStore.edit { prefs ->
+            val oldRepo = prefs[Keys.GITHUB_REPO] ?: DEFAULT_GITHUB_REPO
+            val oldBranch = prefs[Keys.GITHUB_BRANCH] ?: DEFAULT_GITHUB_BRANCH
+            if (oldRepo != cleanRepo || oldBranch != cleanBranch) {
+                prefs[Keys.LAST_GITHUB_FILE_SHA] = ""
+                prefs[Keys.LAST_VAULT_GITHUB_FILE_SHA] = ""
+                prefs[Keys.LAST_SELECTIVE_SYNC_SHA] = ""
+            }
+            prefs[Keys.GITHUB_REPO] = cleanRepo
+            prefs[Keys.GITHUB_BRANCH] = cleanBranch
+        }
+    }
+
     suspend fun saveGitHubSyncConfig(
         repo: String,
         branch: String,

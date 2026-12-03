@@ -171,12 +171,6 @@ class PeriodicGitHubSyncWorker(
                 return kotlin.Result.success("همگام‌سازی خودکار GitHub غیرفعال است.")
             }
 
-            if (!settings.hasGitHubToken) {
-                val msg = "همگام‌سازی خودکار GitHub انجام نشد: توکن PAT تنظیم نشده است."
-                preferences.recordAutoGitHubSyncResult(statusFa = msg, succeededAt = null)
-                return kotlin.Result.failure(IllegalStateException(msg))
-            }
-
             val passphrase = preferences.readAutoGitHubSyncPassphrase().trim()
             if (passphrase.isBlank()) {
                 val msg = "همگام‌سازی خودکار GitHub انجام نشد: رمز عبور پس‌زمینه تنظیم نشده است."
@@ -281,7 +275,7 @@ object AutoBackupAndSyncScheduler {
         } else {
             cancelLocalBackup(appContext)
         }
-        if (settings.autoGitHubSyncEnabled && settings.hasAutoGitHubSyncPassphrase && settings.hasGitHubToken) {
+        if (settings.autoGitHubSyncEnabled && settings.hasAutoGitHubSyncPassphrase) {
             scheduleGitHubSync(appContext, settings.autoGitHubSyncIntervalHours)
         } else {
             cancelGitHubSync(appContext)

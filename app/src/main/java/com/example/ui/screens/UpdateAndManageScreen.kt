@@ -33,11 +33,9 @@ import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.CloudSync
-import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
@@ -45,7 +43,6 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -53,14 +50,11 @@ import androidx.compose.material.icons.rounded.SettingsBrightness
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.TableView
 import androidx.compose.material.icons.rounded.UploadFile
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -88,8 +82,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
@@ -100,7 +92,6 @@ import com.example.data.local.BackupRestoreSelection
 import com.example.data.local.NavigationDisplayMode
 import com.example.data.local.RELEASES_MANIFEST_URL
 import com.example.ui.FullBackupUiState
-import com.example.ui.GitHubPushUiState
 import com.example.ui.MainUiState
 import com.example.ui.SelectiveSyncUiState
 import com.example.ui.UpdateUiState
@@ -121,16 +112,10 @@ import java.util.Locale
 fun UpdateAndManageScreen(
     uiState: MainUiState,
     updateState: UpdateUiState,
-    gitHubPushState: GitHubPushUiState,
     sampleManifestJson: String,
     onCheckOnlineUpdate: (String) -> Unit,
     onApplyUpdate: (com.example.data.remote.RemoteManifestDto) -> Unit,
     onClearUpdateState: () -> Unit,
-    onSaveGitHubSyncConfig: (repo: String, branch: String, filePath: String, plainToken: String?, autoPushEnabled: Boolean, pushNow: Boolean) -> Unit,
-    onToggleGitHubAutoPush: (Boolean) -> Unit,
-    onPushToGitHubNow: () -> Unit,
-    onClearGitHubToken: () -> Unit,
-    onClearGitHubPushState: () -> Unit,
     onOpenAddCommand: () -> Unit,
     onOpenAddCategory: () -> Unit,
     onExportJson: (onlyCustom: Boolean, (String) -> Unit) -> Unit,
@@ -140,15 +125,13 @@ fun UpdateAndManageScreen(
     onCopyText: (String, String) -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
-    onTwoWaySyncNow: () -> Unit = {},
-    onPullFromGitHubNow: () -> Unit = {},
+    onSaveGitHubRepoConfig: (repo: String, branch: String) -> Unit = { _, _ -> },
     onRestoreLastSnapshot: () -> Unit = {},
     onOpenChangelog: () -> Unit = {},
     onOpenCatalog: () -> Unit = {},
     selectiveSyncState: SelectiveSyncUiState = SelectiveSyncUiState.Idle,
     onTwoWaySelectiveSync: (passphrase: String, filePath: String) -> Unit = { _, _ -> },
     onPullSelectiveSync: (passphrase: String, filePath: String) -> Unit = { _, _ -> },
-    onPushSelectiveSync: (passphrase: String, filePath: String) -> Unit = { _, _ -> },
     onRestoreLastSelectiveSnapshot: () -> Unit = {},
     onClearSelectiveSyncState: () -> Unit = {},
     fullBackupState: FullBackupUiState = FullBackupUiState.Idle,
@@ -185,11 +168,6 @@ fun UpdateAndManageScreen(
     var githubBranchInput by remember(uiState.settings.githubBranch) {
         mutableStateOf(uiState.settings.githubBranch)
     }
-    var githubFilePathInput by remember(uiState.settings.githubFilePath) {
-        mutableStateOf(uiState.settings.githubFilePath)
-    }
-    var githubTokenInput by remember { mutableStateOf("") }
-    var showTokenPlain by remember { mutableStateOf(false) }
 
     var showSchemaGuide by remember { mutableStateOf(false) }
     var showPasteImportDialog by remember { mutableStateOf(false) }
@@ -789,145 +767,21 @@ fun UpdateAndManageScreen(
                                     .fillMaxWidth()
                                     .testTag("github_branch_input")
                             )
-
-                            OutlinedTextField(
-                                value = githubTokenInput,
-                                onValueChange = {
-                                    githubTokenInput = it
-                                    if (gitHubPushState !is GitHubPushUiState.Idle) onClearGitHubPushState()
-                                },
-                                label = {
-                                    Text(
-                                        if (uiState.settings.hasGitHubToken) {
-                                            "GitHub Token (Saved securely — enter to replace)"
-                                        } else {
-                                            "GitHub Personal Access Token (PAT)"
-                                        }
-                                    )
-                                },
-                                placeholder = { Text("github_pat_... یا ghp_...") },
-                                leadingIcon = {
-                                    Icon(imageVector = Icons.Rounded.Key, contentDescription = null)
-                                },
-                                trailingIcon = {
-                                    Row {
-                                        IconButton(onClick = { showTokenPlain = !showTokenPlain }) {
-                                            Icon(
-                                                imageVector = if (showTokenPlain) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                                contentDescription = null
-                                            )
-                                        }
-                                        if (uiState.settings.hasGitHubToken) {
-                                            IconButton(
-                                                onClick = {
-                                                    githubTokenInput = ""
-                                                    onClearGitHubToken()
-                                                    onShowMessage("توکن GitHub حذف شد و Auto-Push غیرفعال گردید.")
-                                                }
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.DeleteOutline,
-                                                    contentDescription = stringResource(R.string.cd_delete),
-                                                    tint = MaterialTheme.colorScheme.error
-                                                )
-                                            }
-                                        }
-                                    }
-                                },
-                                visualTransformation = if (showTokenPlain) VisualTransformation.None else PasswordVisualTransformation(),
-                                singleLine = true,
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("github_token_input")
-                            )
-                        }
-                    }
-
-                    Text(
-                        text = "نکته امنیتی: توکن GitHub (با دسترسی Contents: Read and write) به‌صورت رمزنگاری‌شده با Android Keystore فقط روی دستگاه خودتان ذخیره می‌شود.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    // Auto-push toggle row
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Push خودکار هنگام تغییر دستورات",
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-                                Text(
-                                    text = if (uiState.settings.hasGitHubToken) {
-                                        if (uiState.settings.githubAutoPushEnabled) "فعال • تغییرات به‌طور خودکار ارسال می‌شوند"
-                                        else "غیرفعال • فقط با دکمه همگام‌سازی/ارسال دستی انجام می‌شود"
-                                    } else {
-                                        "ابتدا توکن دسترسی GitHub (PAT) را در بالا ثبت کنید"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Switch(
-                                checked = uiState.settings.githubAutoPushEnabled,
-                                onCheckedChange = { checked ->
-                                    if (checked && !uiState.settings.hasGitHubToken && githubTokenInput.isBlank()) {
-                                        onShowMessage("لطفاً ابتدا توکن GitHub (PAT) را وارد و ذخیره کنید.")
-                                    } else if (githubTokenInput.isNotBlank()) {
-                                        onSaveGitHubSyncConfig(
-                                            githubRepoInput,
-                                            githubBranchInput,
-                                            githubFilePathInput,
-                                            githubTokenInput,
-                                            checked,
-                                            false
-                                        )
-                                        githubTokenInput = ""
-                                    } else {
-                                        onToggleGitHubAutoPush(checked)
-                                    }
-                                },
-                                modifier = Modifier.testTag("github_auto_push_switch")
-                            )
                         }
                     }
 
                     CloudPillButton(
-                        text = "ذخیره تنظیمات مخزن و توکن GitHub",
+                        text = "ذخیره تنظیمات مخزن GitHub",
                         icon = Icons.Rounded.CheckCircle,
                         isCompact = true,
                         containerColor = MaterialTheme.colorScheme.secondary,
                         onClick = {
-                            val tokenToSave = githubTokenInput.takeIf { it.isNotBlank() }
-                            val willHaveToken = tokenToSave != null || uiState.settings.hasGitHubToken
-                            val enableAuto = if (willHaveToken) true else uiState.settings.githubAutoPushEnabled
-                            onSaveGitHubSyncConfig(
-                                githubRepoInput,
-                                githubBranchInput,
-                                githubFilePathInput,
-                                tokenToSave,
-                                enableAuto,
-                                false
-                            )
-                            githubTokenInput = ""
-                            onShowMessage(
-                                if (willHaveToken) "تنظیمات گیت‌هاب ذخیره و Auto-Push فعال شد."
-                                else "تنظیمات مخزن ذخیره شد. برای Push توکن را وارد کنید."
-                            )
+                            onSaveGitHubRepoConfig(githubRepoInput, githubBranchInput)
+                            onShowMessage("تنظیمات مخزن GitHub ذخیره شد.")
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("save_github_sync_btn")
+                            .testTag("save_github_repo_btn")
                     )
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
@@ -937,58 +791,20 @@ fun UpdateAndManageScreen(
                         uiState = uiState,
                         selectiveSyncState = selectiveSyncState,
                         onTwoWaySelectiveSync = { passphrase, filePath ->
-                            val tokenToSave = githubTokenInput.takeIf { it.isNotBlank() }
-                            if (tokenToSave != null ||
-                                githubRepoInput.trim() != uiState.settings.githubRepo ||
+                            if (githubRepoInput.trim() != uiState.settings.githubRepo ||
                                 githubBranchInput.trim() != uiState.settings.githubBranch
                             ) {
-                                onSaveGitHubSyncConfig(
-                                    githubRepoInput,
-                                    githubBranchInput,
-                                    githubFilePathInput,
-                                    tokenToSave,
-                                    uiState.settings.githubAutoPushEnabled,
-                                    false
-                                )
-                                if (tokenToSave != null) githubTokenInput = ""
+                                onSaveGitHubRepoConfig(githubRepoInput, githubBranchInput)
                             }
                             onTwoWaySelectiveSync(passphrase, filePath)
                         },
                         onPullSelectiveSync = { passphrase, filePath ->
-                            val tokenToSave = githubTokenInput.takeIf { it.isNotBlank() }
-                            if (tokenToSave != null ||
-                                githubRepoInput.trim() != uiState.settings.githubRepo ||
+                            if (githubRepoInput.trim() != uiState.settings.githubRepo ||
                                 githubBranchInput.trim() != uiState.settings.githubBranch
                             ) {
-                                onSaveGitHubSyncConfig(
-                                    githubRepoInput,
-                                    githubBranchInput,
-                                    githubFilePathInput,
-                                    tokenToSave,
-                                    uiState.settings.githubAutoPushEnabled,
-                                    false
-                                )
-                                if (tokenToSave != null) githubTokenInput = ""
+                                onSaveGitHubRepoConfig(githubRepoInput, githubBranchInput)
                             }
                             onPullSelectiveSync(passphrase, filePath)
-                        },
-                        onPushSelectiveSync = { passphrase, filePath ->
-                            val tokenToSave = githubTokenInput.takeIf { it.isNotBlank() }
-                            if (tokenToSave != null ||
-                                githubRepoInput.trim() != uiState.settings.githubRepo ||
-                                githubBranchInput.trim() != uiState.settings.githubBranch
-                            ) {
-                                onSaveGitHubSyncConfig(
-                                    githubRepoInput,
-                                    githubBranchInput,
-                                    githubFilePathInput,
-                                    tokenToSave,
-                                    uiState.settings.githubAutoPushEnabled,
-                                    false
-                                )
-                                if (tokenToSave != null) githubTokenInput = ""
-                            }
-                            onPushSelectiveSync(passphrase, filePath)
                         },
                         onRestoreLastSelectiveSnapshot = onRestoreLastSelectiveSnapshot,
                         onClearSelectiveSyncState = onClearSelectiveSyncState,

@@ -25,7 +25,6 @@ import com.example.data.local.AppPreferences
 import com.example.data.local.AppSettings
 import com.example.data.local.ChangelogRepository
 import com.example.data.remote.RemoteManifestDto
-import com.example.ui.GitHubPushUiState
 import com.example.ui.MainUiState
 import com.example.ui.UpdateUiState
 import com.example.ui.components.ChangelogHistoryDialog
@@ -284,16 +283,10 @@ class ChangelogTest {
                 UpdateAndManageScreen(
                     uiState = MainUiState(isLoading = false),
                     updateState = UpdateUiState.Idle,
-                    gitHubPushState = GitHubPushUiState.Idle,
                     sampleManifestJson = "{}",
                     onCheckOnlineUpdate = {},
                     onApplyUpdate = {},
                     onClearUpdateState = {},
-                    onSaveGitHubSyncConfig = { _, _, _, _, _, _ -> },
-                    onToggleGitHubAutoPush = {},
-                    onPushToGitHubNow = {},
-                    onClearGitHubToken = {},
-                    onClearGitHubPushState = {},
                     onOpenAddCommand = {},
                     onOpenAddCategory = {},
                     onExportJson = { _, _ -> },

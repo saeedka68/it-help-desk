@@ -105,7 +105,6 @@ import com.example.ui.ContactsDirectoryViewModel
 import com.example.ui.ContractViewModel
 import com.example.ui.ContractsUiState
 import com.example.ui.FullBackupUiState
-import com.example.ui.GitHubPushUiState
 import com.example.ui.MainViewModel
 import com.example.ui.RemoteUiState
 import com.example.ui.RemoteViewModel
@@ -215,7 +214,6 @@ class MainActivity : FragmentActivity() {
             val utilitiesUiState by utilitiesViewModel.uiState.collectAsStateWithLifecycle()
             val ipToolsState by viewModel.ipToolsState.collectAsStateWithLifecycle()
             val updateState by viewModel.updateUiState.collectAsStateWithLifecycle()
-            val gitHubPushState by viewModel.gitHubPushUiState.collectAsStateWithLifecycle()
             val selectiveSyncState by viewModel.selectiveSyncUiState.collectAsStateWithLifecycle()
             val fullBackupState by viewModel.fullBackupUiState.collectAsStateWithLifecycle()
             val launchUpdatePrompt by viewModel.launchUpdatePrompt.collectAsStateWithLifecycle()
@@ -242,7 +240,6 @@ class MainActivity : FragmentActivity() {
                     utilitiesUiState = utilitiesUiState,
                     ipToolsState = ipToolsState,
                     updateState = updateState,
-                    gitHubPushState = gitHubPushState,
                     selectiveSyncState = selectiveSyncState,
                     fullBackupState = fullBackupState,
                     launchUpdatePrompt = launchUpdatePrompt,
@@ -282,7 +279,6 @@ fun ITCommandsApp(
     utilitiesUiState: UtilitiesUiState,
     ipToolsState: com.example.ui.IpToolsUiState,
     updateState: com.example.ui.UpdateUiState,
-    gitHubPushState: GitHubPushUiState,
     selectiveSyncState: SelectiveSyncUiState,
     fullBackupState: FullBackupUiState,
     launchUpdatePrompt: OnlineUpdateResult.UpdateAvailable?,
@@ -400,21 +396,6 @@ fun ITCommandsApp(
         scope.launch {
             snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(msg)
-        }
-    }
-
-    LaunchedEffect(gitHubPushState) {
-        when (gitHubPushState) {
-            is GitHubPushUiState.Success -> {
-                showToastMessage(gitHubPushState.messageFa)
-            }
-            is GitHubPushUiState.Conflict -> {
-                showToastMessage(gitHubPushState.messageFa)
-            }
-            is GitHubPushUiState.Error -> {
-                showToastMessage(gitHubPushState.messageFa)
-            }
-            else -> Unit
         }
     }
 
@@ -1693,26 +1674,12 @@ fun ITCommandsApp(
                                     UpdateAndManageScreen(
                                         uiState = uiState,
                                         updateState = updateState,
-                                        gitHubPushState = gitHubPushState,
                                         sampleManifestJson = remember { viewModel.getSampleManifestTemplate() },
                                         onCheckOnlineUpdate = viewModel::checkOnlineUpdates,
                                         onSaveManifestUrl = viewModel::saveManifestUrl,
                                         onApplyUpdate = viewModel::applyManifestUpdate,
                                         onClearUpdateState = viewModel::clearUpdateState,
-                                        onSaveGitHubSyncConfig = { repo, branch, filePath, token, autoPush, pushNow ->
-                                            viewModel.saveGitHubSyncConfig(
-                                                repo = repo,
-                                                branch = branch,
-                                                filePath = filePath,
-                                                plainToken = token,
-                                                autoPushEnabled = autoPush,
-                                                pushImmediately = pushNow
-                                            )
-                                        },
-                                        onToggleGitHubAutoPush = viewModel::toggleGitHubAutoPush,
-                                        onPushToGitHubNow = viewModel::pushToGitHubNow,
-                                        onClearGitHubToken = viewModel::clearGitHubToken,
-                                        onClearGitHubPushState = viewModel::clearGitHubPushState,
+                                        onSaveGitHubRepoConfig = viewModel::saveGitHubRepoConfig,
                                         onOpenAddCommand = { openNewCommand("") },
                                         onOpenAddCategory = {
                                             editingCategoryId = null
@@ -1728,8 +1695,6 @@ fun ITCommandsApp(
                                         },
                                         onCopyText = ::copyToClipboard,
                                         onShowMessage = ::showToastMessage,
-                                        onTwoWaySyncNow = viewModel::twoWaySyncWithGitHub,
-                                        onPullFromGitHubNow = { viewModel.pullFromGitHubNow(forceApply = false) },
                                         onRestoreLastSnapshot = {
                                             viewModel.restoreLastSnapshot { res ->
                                                 res.onSuccess { showToastMessage(it) }
@@ -1741,7 +1706,6 @@ fun ITCommandsApp(
                                         selectiveSyncState = selectiveSyncState,
                                         onTwoWaySelectiveSync = viewModel::twoWaySelectiveSync,
                                         onPullSelectiveSync = viewModel::pullSelectiveSync,
-                                        onPushSelectiveSync = viewModel::pushSelectiveSync,
                                         onRestoreLastSelectiveSnapshot = {
                                             viewModel.restoreLastSelectiveSnapshot { res ->
                                                 res.onSuccess { showToastMessage(it) }
