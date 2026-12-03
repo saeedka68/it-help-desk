@@ -125,7 +125,6 @@ fun UpdateAndManageScreen(
     onCopyText: (String, String) -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
-    onSaveGitHubRepoConfig: (repo: String, branch: String) -> Unit = { _, _ -> },
     onRestoreLastSnapshot: () -> Unit = {},
     onOpenChangelog: () -> Unit = {},
     onOpenCatalog: () -> Unit = {},
@@ -161,12 +160,6 @@ fun UpdateAndManageScreen(
     val context = LocalContext.current
     var manifestUrlInput by remember(uiState.settings.remoteManifestUrl) {
         mutableStateOf(uiState.settings.remoteManifestUrl)
-    }
-    var githubRepoInput by remember(uiState.settings.githubRepo) {
-        mutableStateOf(uiState.settings.githubRepo)
-    }
-    var githubBranchInput by remember(uiState.settings.githubBranch) {
-        mutableStateOf(uiState.settings.githubBranch)
     }
 
     var showSchemaGuide by remember { mutableStateOf(false) }
@@ -742,70 +735,12 @@ fun UpdateAndManageScreen(
                         }
                     }
 
-                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = githubRepoInput,
-                                onValueChange = { githubRepoInput = it },
-                                label = { Text("GitHub Repository (owner/repo)") },
-                                placeholder = { Text("saeedka68/it-help-desk") },
-                                singleLine = true,
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("github_repo_input")
-                            )
-
-                            OutlinedTextField(
-                                value = githubBranchInput,
-                                onValueChange = { githubBranchInput = it },
-                                label = { Text("Branch") },
-                                placeholder = { Text("main") },
-                                singleLine = true,
-                                shape = RoundedCornerShape(16.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("github_branch_input")
-                            )
-                        }
-                    }
-
-                    CloudPillButton(
-                        text = "ذخیره تنظیمات مخزن GitHub",
-                        icon = Icons.Rounded.CheckCircle,
-                        isCompact = true,
-                        containerColor = MaterialTheme.colorScheme.secondary,
-                        onClick = {
-                            onSaveGitHubRepoConfig(githubRepoInput, githubBranchInput)
-                            onShowMessage("تنظیمات مخزن GitHub ذخیره شد.")
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("save_github_repo_btn")
-                    )
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-
                     // Consolidated encrypted workspace sync (All sections except Password Manager & Network Topology + Periodic Auto Sync)
                     ConsolidatedWorkspaceSyncPanel(
                         uiState = uiState,
                         selectiveSyncState = selectiveSyncState,
-                        onTwoWaySelectiveSync = { passphrase, filePath ->
-                            if (githubRepoInput.trim() != uiState.settings.githubRepo ||
-                                githubBranchInput.trim() != uiState.settings.githubBranch
-                            ) {
-                                onSaveGitHubRepoConfig(githubRepoInput, githubBranchInput)
-                            }
-                            onTwoWaySelectiveSync(passphrase, filePath)
-                        },
-                        onPullSelectiveSync = { passphrase, filePath ->
-                            if (githubRepoInput.trim() != uiState.settings.githubRepo ||
-                                githubBranchInput.trim() != uiState.settings.githubBranch
-                            ) {
-                                onSaveGitHubRepoConfig(githubRepoInput, githubBranchInput)
-                            }
-                            onPullSelectiveSync(passphrase, filePath)
-                        },
+                        onTwoWaySelectiveSync = onTwoWaySelectiveSync,
+                        onPullSelectiveSync = onPullSelectiveSync,
                         onRestoreLastSelectiveSnapshot = onRestoreLastSelectiveSnapshot,
                         onClearSelectiveSyncState = onClearSelectiveSyncState,
                         onSaveAutoGitHubSyncConfig = onSaveAutoGitHubSyncConfig,

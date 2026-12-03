@@ -749,6 +749,9 @@ class EncryptedBackupAndSecurityTest {
         composeRule.onNodeWithTag("github_token_input").assertDoesNotExist()
         composeRule.onNodeWithTag("github_auto_push_switch").assertDoesNotExist()
         composeRule.onNodeWithTag("selective_sync_push_btn").assertDoesNotExist()
+        composeRule.onNodeWithTag("github_repo_input").assertDoesNotExist()
+        composeRule.onNodeWithTag("github_branch_input").assertDoesNotExist()
+        composeRule.onNodeWithTag("save_github_repo_btn").assertDoesNotExist()
 
         themeMode = ThemeMode.DARK
         composeRule.waitForIdle()

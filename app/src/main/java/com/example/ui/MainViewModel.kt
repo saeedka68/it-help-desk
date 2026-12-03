@@ -793,15 +793,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun saveGitHubRepoConfig(
-        repo: String,
-        branch: String
-    ) {
-        viewModelScope.launch {
-            preferences.setGitHubRepoAndBranch(repo = repo, branch = branch)
-        }
-    }
-
     fun restoreLastSnapshot(onResult: (Result<String>) -> Unit = {}) {
         viewModelScope.launch {
             onResult(repository.restoreLastSnapshot())

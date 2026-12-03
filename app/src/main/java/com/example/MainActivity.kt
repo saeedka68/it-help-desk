@@ -1679,7 +1679,6 @@ fun ITCommandsApp(
                                         onSaveManifestUrl = viewModel::saveManifestUrl,
                                         onApplyUpdate = viewModel::applyManifestUpdate,
                                         onClearUpdateState = viewModel::clearUpdateState,
-                                        onSaveGitHubRepoConfig = viewModel::saveGitHubRepoConfig,
                                         onOpenAddCommand = { openNewCommand("") },
                                         onOpenAddCategory = {
                                             editingCategoryId = null
