@@ -1,8 +1,8 @@
 {
-  "catalogVersion": "1.0.9",
+  "catalogVersion": "1.0.10",
   "minAppVersionCode": 1,
-  "latestAppVersionCode": 2,
-  "latestAppVersionName": "1.0",
+  "latestAppVersionCode": 181,
+  "latestAppVersionName": "1.0.81",
   "changelogFa": "به‌روزرسانی خودکار از IT Toolkit (44 دستور در 11 دسته)",
   "categories": [
     {
