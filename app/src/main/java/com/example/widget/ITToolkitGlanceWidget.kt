@@ -35,6 +35,7 @@ import androidx.glance.currentState
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
+import androidx.glance.layout.ContentScale
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
 import androidx.glance.layout.fillMaxSize
@@ -58,11 +59,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
+private val TINY_1X1_WIDGET_SIZE = DpSize(56.dp, 56.dp)
 private val COMPACT_WIDGET_SIZE = DpSize(180.dp, 110.dp)
 private val MEDIUM_WIDGET_SIZE = DpSize(250.dp, 130.dp)
 private val LARGE_WIDGET_SIZE = DpSize(310.dp, 200.dp)
 
 private val RESPONSIVE_BUCKETS = setOf(
+    TINY_1X1_WIDGET_SIZE,
     COMPACT_WIDGET_SIZE,
     MEDIUM_WIDGET_SIZE,
     LARGE_WIDGET_SIZE
@@ -99,6 +102,11 @@ class ITToolkitGlanceWidget : GlanceAppWidget() {
 private fun ITToolkitWidgetContent(snapshot: ITToolkitWidgetSnapshot) {
     val context = LocalContext.current
     val size = LocalSize.current
+    val isTiny1x1 = size.width < 140.dp || size.height < 90.dp
+    if (isTiny1x1) {
+        ITToolkitOneByOneWidgetContent(context = context)
+        return
+    }
     val isLarge = size.height >= 175.dp && size.width >= 285.dp
     val isMediumOrLarger = size.width >= 230.dp
 
@@ -401,6 +409,48 @@ private fun WidgetShortcutPill(
     }
 }
 
+@Composable
+private fun ITToolkitOneByOneWidgetContent(context: Context) {
+    Box(
+        modifier = GlanceModifier
+            .fillMaxSize()
+            .appWidgetBackground()
+            .background(GlanceTheme.colors.widgetBackground)
+            .cornerRadius(22.dp)
+            .clickable(actionStartActivity<MainActivity>())
+            .padding(6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Image(
+            provider = ImageProvider(R.mipmap.ic_launcher),
+            contentDescription = context.getString(R.string.cd_app_logo),
+            contentScale = ContentScale.Fit,
+            modifier = GlanceModifier
+                .fillMaxSize()
+                .cornerRadius(16.dp)
+        )
+    }
+}
+
+class ITToolkit1x1GlanceWidget : GlanceAppWidget() {
+
+    override val stateDefinition = PreferencesGlanceStateDefinition
+
+    override val sizeMode: SizeMode = SizeMode.Single
+
+    override suspend fun provideGlance(context: Context, id: GlanceId) {
+        provideContent {
+            val prefs = currentState<Preferences>()
+            @Suppress("UNUSED_VARIABLE")
+            val revision = prefs[WIDGET_REVISION_KEY] ?: 0
+            val localContext = LocalContext.current
+            GlanceTheme(colors = ITToolkitGlanceColors) {
+                ITToolkitOneByOneWidgetContent(context = localContext)
+            }
+        }
+    }
+}
+
 class RefreshITToolkitWidgetAction : ActionCallback {
     override suspend fun onAction(
         context: Context,
@@ -413,6 +463,10 @@ class RefreshITToolkitWidgetAction : ActionCallback {
 
 class ITToolkitWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = ITToolkitGlanceWidget()
+}
+
+class ITToolkit1x1WidgetReceiver : GlanceAppWidgetReceiver() {
+    override val glanceAppWidget: GlanceAppWidget = ITToolkit1x1GlanceWidget()
 }
 
 object ITToolkitWidgetUpdater {
@@ -430,14 +484,26 @@ object ITToolkitWidgetUpdater {
         runCatching {
             val manager = GlanceAppWidgetManager(appContext)
             val glanceIds = manager.getGlanceIds(ITToolkitGlanceWidget::class.java)
-            if (glanceIds.isEmpty()) return
-            val widget = ITToolkitGlanceWidget()
-            glanceIds.forEach { glanceId ->
-                updateAppWidgetState(appContext, glanceId) { prefs ->
-                    val nextRevision = ((prefs[WIDGET_REVISION_KEY] ?: 0) + 1) and 0x7FFF_FFFF
-                    prefs[WIDGET_REVISION_KEY] = nextRevision
+            if (glanceIds.isNotEmpty()) {
+                val widget = ITToolkitGlanceWidget()
+                glanceIds.forEach { glanceId ->
+                    updateAppWidgetState(appContext, glanceId) { prefs ->
+                        val nextRevision = ((prefs[WIDGET_REVISION_KEY] ?: 0) + 1) and 0x7FFF_FFFF
+                        prefs[WIDGET_REVISION_KEY] = nextRevision
+                    }
+                    widget.update(appContext, glanceId)
                 }
-                widget.update(appContext, glanceId)
+            }
+            val compactIds = manager.getGlanceIds(ITToolkit1x1GlanceWidget::class.java)
+            if (compactIds.isNotEmpty()) {
+                val compactWidget = ITToolkit1x1GlanceWidget()
+                compactIds.forEach { glanceId ->
+                    updateAppWidgetState(appContext, glanceId) { prefs ->
+                        val nextRevision = ((prefs[WIDGET_REVISION_KEY] ?: 0) + 1) and 0x7FFF_FFFF
+                        prefs[WIDGET_REVISION_KEY] = nextRevision
+                    }
+                    compactWidget.update(appContext, glanceId)
+                }
             }
         }
     }

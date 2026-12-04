@@ -151,6 +151,9 @@
 # ---------------------------------------------------------------------------
 # Jetpack Glance Home Screen Widget & AppWidgetProvider
 # ---------------------------------------------------------------------------
+-keep class com.example.MainActivity { *; }
+-keep class com.example.R$mipmap { *; }
+-keep class com.example.R$drawable { *; }
 -keep class * extends androidx.glance.appwidget.GlanceAppWidgetReceiver {
     public <init>();
 }
@@ -158,6 +161,7 @@
 -keep class * implements androidx.glance.appwidget.action.ActionCallback {
     public <init>();
 }
+-keep class androidx.glance.appwidget.action.** { *; }
 -keep class * extends android.appwidget.AppWidgetProvider {
     public <init>();
 }

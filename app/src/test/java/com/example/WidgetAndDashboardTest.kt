@@ -80,4 +80,30 @@ class WidgetAndDashboardTest {
             )
         )
     }
+
+    @Test
+    fun glanceWidgetReceiversExposeValidWidgetInstances() {
+        assertTrue(
+            androidx.glance.appwidget.GlanceAppWidgetReceiver::class.java.isAssignableFrom(
+                com.example.widget.ITToolkitWidgetReceiver::class.java
+            )
+        )
+        assertTrue(
+            androidx.glance.appwidget.GlanceAppWidgetReceiver::class.java.isAssignableFrom(
+                com.example.widget.ITToolkit1x1WidgetReceiver::class.java
+            )
+        )
+        assertTrue(
+            androidx.glance.appwidget.GlanceAppWidget::class.java.isAssignableFrom(
+                com.example.widget.ITToolkitGlanceWidget::class.java
+            )
+        )
+        assertTrue(
+            androidx.glance.appwidget.GlanceAppWidget::class.java.isAssignableFrom(
+                com.example.widget.ITToolkit1x1GlanceWidget::class.java
+            )
+        )
+        com.example.widget.ITToolkitWidgetReceiver::class.java.getConstructor()
+        com.example.widget.ITToolkit1x1WidgetReceiver::class.java.getConstructor()
+    }
 }

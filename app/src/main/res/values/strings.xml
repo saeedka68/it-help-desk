@@ -17,5 +17,7 @@
     <string name="vault_header_title">Password Manager</string>
     <string name="widget_label">IT Toolkit</string>
     <string name="widget_description">دسترسی سریع به دستورات، یادداشت‌ها، قراردادها، ارتباط با پشتیبان‌ها و وضعیت همگام‌سازی و بکاپ (بدون نمایش رمزها)</string>
+    <string name="widget_1x1_label">IT Toolkit (۱×۱)</string>
+    <string name="widget_1x1_description">میانبر سریع ۱×۱ برای باز کردن مستقیم برنامه IT Toolkit (بدون نمایش رمزها)</string>
     <string name="cd_widget_refresh">به‌روزرسانی ویجت</string>
 </resources>
