@@ -9,6 +9,7 @@ import com.example.data.local.AppPreferences
 import com.example.data.local.ContractEntity
 import com.example.data.local.PersianCalendarUtils
 import com.example.data.worker.ContractNotificationScheduler
+import com.example.widget.ITToolkitWidgetUpdater
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -401,6 +402,7 @@ class ContractViewModel(application: Application) : AndroidViewModel(application
                 refreshTickFlow.value = now
                 editorFormFlow.value = null
                 ContractNotificationScheduler.triggerImmediateCheck(getApplication())
+                ITToolkitWidgetUpdater.requestAsyncUpdate(getApplication())
                 onResult(Result.success(existing == null))
             } catch (t: Throwable) {
                 onResult(
@@ -428,6 +430,7 @@ class ContractViewModel(application: Application) : AndroidViewModel(application
             if (updated != null) {
                 preferences.markSelectiveSyncChangesPending(true)
                 ContractNotificationScheduler.triggerImmediateCheck(getApplication())
+                ITToolkitWidgetUpdater.requestAsyncUpdate(getApplication())
             }
             onComplete(updated)
         }
@@ -438,6 +441,7 @@ class ContractViewModel(application: Application) : AndroidViewModel(application
             repository.deleteContract(contractId)
             preferences.markSelectiveSyncChangesPending(true)
             refreshTickFlow.value = System.currentTimeMillis()
+            ITToolkitWidgetUpdater.requestAsyncUpdate(getApplication())
             onComplete()
         }
     }

@@ -226,6 +226,9 @@ private val DarkColorScheme = darkColorScheme(
     onError = Color(0xFF370002)
 )
 
+internal val AppLightColorScheme = LightColorScheme
+internal val AppDarkColorScheme = DarkColorScheme
+
 private val AppShapes = Shapes(
     small = RoundedCornerShape(14.dp),
     medium = RoundedCornerShape(22.dp),

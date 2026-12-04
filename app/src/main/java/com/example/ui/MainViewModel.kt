@@ -7,8 +7,11 @@ import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.data.CommandRepository
 import com.example.data.OnlineUpdateResult
+import com.example.data.SavedTargetDeviceDisplay
+import com.example.data.SavedTargetDeviceRepository
 import com.example.data.SelectiveGitHubSyncRepository
 import com.example.data.SelectiveGitHubSyncResult
+import com.example.data.VaultDeviceLinkOption
 import com.example.data.local.AppChangelogEntryDto
 import com.example.data.local.AppDatabase
 import com.example.data.local.AppPreferences
@@ -34,6 +37,7 @@ import com.example.data.local.NoteRepeatInterval
 import com.example.data.local.ParameterProfileEntity
 import com.example.data.local.PersianCalendarUtils
 import com.example.data.local.SavedAttachmentFile
+import com.example.data.local.SavedTargetDeviceEntity
 import com.example.data.local.SelectiveSyncSnapshotStorage
 import com.example.data.reminder.NoteReminderScheduler
 import com.example.data.worker.AutoBackupAndSyncScheduler
@@ -54,6 +58,7 @@ import com.example.data.network.TracerouteHop
 import com.example.data.network.WhoisLookupResult
 import com.example.data.remote.RemoteManifestDto
 import com.example.ui.theme.ThemeMode
+import com.example.widget.ITToolkitWidgetUpdater
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -283,12 +288,17 @@ data class IpToolsUiState(
     val blacklistIp: String = "8.8.8.8",
     val blacklistRunning: Boolean = false,
     val blacklistResult: BlacklistCheckResult? = null,
-    val blacklistError: String? = null
+    val blacklistError: String? = null,
+    // Saved Target Devices & Safe Password Manager Link Options
+    val savedDevices: List<SavedTargetDeviceDisplay> = emptyList(),
+    val vaultLinkOptions: List<VaultDeviceLinkOption> = emptyList(),
+    val selectedSavedDeviceId: String? = null
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val dao = AppDatabase.getInstance(application).commandDao()
     private val repository: CommandRepository
+    private val savedTargetDeviceRepository = SavedTargetDeviceRepository(dao)
 
     private val searchQuery = MutableStateFlow("")
     private val selectedFilter = MutableStateFlow(HomeFilter.ALL_CATEGORIES)
@@ -300,7 +310,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isSeeded = MutableStateFlow(false)
 
     private val _ipToolsState = MutableStateFlow(IpToolsUiState())
-    val ipToolsState: StateFlow<IpToolsUiState> = _ipToolsState.asStateFlow()
+    val ipToolsState: StateFlow<IpToolsUiState> = combine(
+        _ipToolsState,
+        savedTargetDeviceRepository.savedDevicesFlow,
+        savedTargetDeviceRepository.vaultEntriesFlow
+    ) { baseState, devices, vaultEntries ->
+        val safeVaultOptions = SavedTargetDeviceRepository.toSafeVaultOptions(vaultEntries)
+        val resolvedDevices = SavedTargetDeviceRepository.resolveDisplays(devices, safeVaultOptions)
+        val activeSelectedId = baseState.selectedSavedDeviceId?.takeIf { selId ->
+            resolvedDevices.any { it.device.id == selId }
+        }
+        baseState.copy(
+            savedDevices = resolvedDevices,
+            vaultLinkOptions = safeVaultOptions,
+            selectedSavedDeviceId = activeSelectedId
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = IpToolsUiState()
+    )
 
     private val _updateUiState = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
     val updateUiState: StateFlow<UpdateUiState> = _updateUiState.asStateFlow()
@@ -385,6 +414,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _isSeeded.value = true
             NoteReminderScheduler.rescheduleAllActive(getApplication(), dao)
             AutoBackupAndSyncScheduler.rescheduleFromPreferences(getApplication())
+            ITToolkitWidgetUpdater.requestAsyncUpdate(getApplication())
             runSilentLaunchUpdateCheck()
         }
     }
@@ -588,6 +618,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.getNoteById(savedId)?.let { savedNote ->
                 NoteReminderScheduler.syncForNote(getApplication(), savedNote)
             }
+            ITToolkitWidgetUpdater.requestAsyncUpdate(getApplication())
             onDone()
         }
     }
@@ -595,6 +626,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleNotePinned(note: NoteEntity) {
         viewModelScope.launch {
             repository.toggleNotePinned(note.id, note.isPinned)
+            ITToolkitWidgetUpdater.requestAsyncUpdate(getApplication())
         }
     }
 
@@ -609,6 +641,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (updated != null) {
                 NoteReminderScheduler.syncForNote(getApplication(), updated)
             }
+            ITToolkitWidgetUpdater.requestAsyncUpdate(getApplication())
         }
     }
 
@@ -616,6 +649,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             NoteReminderScheduler.cancel(getApplication(), noteId)
             repository.deleteNote(noteId)
+            ITToolkitWidgetUpdater.requestAsyncUpdate(getApplication())
         }
     }
 
@@ -707,6 +741,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             pendingAttachments.forEach { file ->
                 repository.saveAttachment(savedId, file)
             }
+            ITToolkitWidgetUpdater.requestAsyncUpdate(getApplication())
             onDone()
         }
     }
@@ -740,6 +775,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteCommand(commandId: String) {
         viewModelScope.launch {
             repository.deleteCommand(commandId)
+            ITToolkitWidgetUpdater.requestAsyncUpdate(getApplication())
         }
     }
 
@@ -759,6 +795,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 iconKey = iconKey,
                 accentHex = accentHex
             )
+            ITToolkitWidgetUpdater.requestAsyncUpdate(getApplication())
             onCreated(id)
         }
     }
@@ -766,6 +803,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteCategory(categoryId: String) {
         viewModelScope.launch {
             repository.deleteCategory(categoryId)
+            ITToolkitWidgetUpdater.requestAsyncUpdate(getApplication())
         }
     }
 
@@ -795,7 +833,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun restoreLastSnapshot(onResult: (Result<String>) -> Unit = {}) {
         viewModelScope.launch {
-            onResult(repository.restoreLastSnapshot())
+            val res = repository.restoreLastSnapshot()
+            if (res.isSuccess) {
+                ITToolkitWidgetUpdater.requestAsyncUpdate(getApplication())
+            }
+            onResult(res)
         }
     }
 
@@ -838,6 +880,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _updateUiState.value = UpdateUiState.Applied(
                     "به‌روزرسانی به نسخه ${manifest.catalogVersion} با موفقیت انجام شد ($count دستور همگام‌سازی شد)."
                 )
+                ITToolkitWidgetUpdater.requestAsyncUpdate(getApplication())
             }.onFailure { err ->
                 _updateUiState.value = UpdateUiState.Error(
                     err.localizedMessage ?: "خطا در ذخیره‌سازی به‌روزرسانی"
@@ -863,6 +906,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         appVersionCode = if (currentPrompt.hasNewAppBinary) manifest.latestAppVersionCode else 0
                     )
                 }
+                ITToolkitWidgetUpdater.requestAsyncUpdate(getApplication())
                 onSuccess("دستورات به نسخه ${manifest.catalogVersion} به‌روزرسانی شد ($count دستور).")
             }.onFailure { err ->
                 onError(err.localizedMessage ?: "خطا در به‌روزرسانی دستورات")
@@ -917,6 +961,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun importCatalogJson(rawJson: String, onResult: (Result<Pair<Int, Int>>) -> Unit) {
         viewModelScope.launch {
             val res = repository.importCatalogJson(rawJson)
+            if (res.isSuccess) {
+                ITToolkitWidgetUpdater.requestAsyncUpdate(getApplication())
+            }
             onResult(res)
         }
     }
@@ -925,6 +972,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.resetToDefaults()
             _updateUiState.value = UpdateUiState.Idle
+            ITToolkitWidgetUpdater.requestAsyncUpdate(getApplication())
             onDone()
         }
     }
@@ -933,7 +981,154 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // region IP Tools
     fun selectIpToolTab(tab: IpToolTab) {
-        _ipToolsState.update { it.copy(selectedTool = tab) }
+        val selectedId = _ipToolsState.value.selectedSavedDeviceId
+        val selectedDevice = selectedId?.let { id ->
+            ipToolsState.value.savedDevices.find { it.device.id == id }
+        }
+        _ipToolsState.update { cur ->
+            val withHost = if (selectedDevice != null && selectedDevice.effectiveHostOrIp.isNotBlank()) {
+                applyTargetHostAcrossIpTools(
+                    state = cur,
+                    host = selectedDevice.effectiveHostOrIp,
+                    selectedDeviceId = selectedDevice.device.id
+                )
+            } else {
+                cur
+            }
+            withHost.copy(selectedTool = tab)
+        }
+    }
+
+    private fun applyTargetHostAcrossIpTools(
+        state: IpToolsUiState,
+        host: String,
+        selectedDeviceId: String?
+    ): IpToolsUiState {
+        val cleanHost = host.trim()
+        if (cleanHost.isEmpty()) return state.copy(selectedSavedDeviceId = selectedDeviceId)
+        val isIp = IpToolsEngine.isValidIpAddress(cleanHost)
+        return state.copy(
+            selectedSavedDeviceId = selectedDeviceId,
+            pingHost = cleanHost,
+            pingError = null,
+            dnsQuery = cleanHost,
+            dnsError = null,
+            tracerouteTarget = cleanHost,
+            tracerouteError = null,
+            portScanHost = cleanHost,
+            portScanError = null,
+            whoisQuery = cleanHost,
+            whoisError = null,
+            blacklistIp = if (isIp) cleanHost else state.blacklistIp,
+            blacklistError = if (isIp) null else state.blacklistError
+        )
+    }
+
+    fun selectSavedTargetDevice(display: SavedTargetDeviceDisplay) {
+        val cleanHost = display.effectiveHostOrIp.trim()
+        if (cleanHost.isEmpty()) return
+        _ipToolsState.update { cur ->
+            applyTargetHostAcrossIpTools(
+                state = cur,
+                host = cleanHost,
+                selectedDeviceId = display.device.id
+            )
+        }
+    }
+
+    fun saveTargetDevice(
+        existingId: String?,
+        name: String,
+        hostOrIp: String,
+        note: String,
+        linkedVaultEntryId: String?,
+        linkedVaultTitleSnapshot: String,
+        selectAfterSave: Boolean = true,
+        onDone: (Result<SavedTargetDeviceEntity>) -> Unit = {}
+    ) {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) {
+            onDone(Result.failure(IllegalArgumentException("نام دستگاه نمی‌تواند خالی باشد.")))
+            return
+        }
+        val cleanHost = SavedTargetDeviceRepository.extractCleanHostCandidate(hostOrIp)
+        if (!IpToolsEngine.isValidHostOrIp(cleanHost)) {
+            onDone(
+                Result.failure(
+                    IllegalArgumentException("آدرس Host یا IP معتبر وارد کنید (مثلاً 192.168.1.1 یا server.local).")
+                )
+            )
+            return
+        }
+        viewModelScope.launch {
+            val res = runCatching {
+                savedTargetDeviceRepository.saveDevice(
+                    existingId = existingId,
+                    name = cleanName,
+                    hostOrIp = cleanHost,
+                    note = note,
+                    linkedVaultEntryId = linkedVaultEntryId,
+                    linkedVaultTitleSnapshot = linkedVaultTitleSnapshot
+                )
+            }
+            res.onSuccess { saved ->
+                if (selectAfterSave || _ipToolsState.value.selectedSavedDeviceId == saved.id) {
+                    _ipToolsState.update { cur ->
+                        applyTargetHostAcrossIpTools(
+                            state = cur,
+                            host = saved.hostOrIp,
+                            selectedDeviceId = saved.id
+                        )
+                    }
+                }
+            }
+            onDone(res)
+        }
+    }
+
+    fun deleteTargetDevice(deviceId: String, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            savedTargetDeviceRepository.deleteDevice(deviceId)
+            _ipToolsState.update { cur ->
+                if (cur.selectedSavedDeviceId == deviceId) {
+                    cur.copy(selectedSavedDeviceId = null)
+                } else {
+                    cur
+                }
+            }
+            onDone()
+        }
+    }
+
+    fun syncSavedTargetDeviceFromVault(
+        deviceId: String,
+        preferredIp: String? = null,
+        onResult: (Result<SavedTargetDeviceEntity>) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val updated = savedTargetDeviceRepository.syncHostFromLinkedVault(
+                deviceId = deviceId,
+                preferredIp = preferredIp
+            )
+            if (updated == null) {
+                onResult(
+                    Result.failure(
+                        IllegalStateException("ورودی مرتبط در Password Manager یافت نشد یا فاقد IP معتبر است.")
+                    )
+                )
+            } else {
+                if (_ipToolsState.value.selectedSavedDeviceId == updated.id) {
+                    _ipToolsState.update { cur ->
+                        applyTargetHostAcrossIpTools(
+                            state = cur,
+                            host = updated.hostOrIp,
+                            selectedDeviceId = updated.id
+                        )
+                    }
+                }
+                onResult(Result.success(updated))
+            }
+        }
     }
 
     fun loadDeviceIpIfNeeded() {
@@ -965,7 +1160,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updatePingHost(value: String) {
-        _ipToolsState.update { it.copy(pingHost = value, pingError = null) }
+        _ipToolsState.update { it.copy(pingHost = value, pingError = null, selectedSavedDeviceId = null) }
     }
 
     fun updatePingCount(value: String) {
@@ -1056,7 +1251,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateDnsQuery(value: String) {
-        _ipToolsState.update { it.copy(dnsQuery = value, dnsError = null) }
+        _ipToolsState.update { it.copy(dnsQuery = value, dnsError = null, selectedSavedDeviceId = null) }
     }
 
     fun selectDnsRecordType(type: DnsRecordType) {
@@ -1107,7 +1302,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateTracerouteTarget(value: String) {
-        _ipToolsState.update { it.copy(tracerouteTarget = value, tracerouteError = null) }
+        _ipToolsState.update { it.copy(tracerouteTarget = value, tracerouteError = null, selectedSavedDeviceId = null) }
     }
 
     fun updateTracerouteMaxHops(value: String) {
@@ -1335,7 +1530,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // Quick TCP Port Scanner
     fun updatePortScanHost(value: String) {
-        _ipToolsState.update { it.copy(portScanHost = value, portScanError = null) }
+        _ipToolsState.update { it.copy(portScanHost = value, portScanError = null, selectedSavedDeviceId = null) }
     }
 
     fun updatePortScanPorts(value: String) {
@@ -1518,9 +1713,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             when (val res = selectiveSyncRepository.twoWaySync(passphrase = passphrase, customPath = filePath)) {
                 is SelectiveGitHubSyncResult.AlreadySynced -> {
                     _selectiveSyncUiState.value = SelectiveSyncUiState.Success(res.messageFa)
+                    ITToolkitWidgetUpdater.requestAsyncUpdate(getApplication())
                 }
                 is SelectiveGitHubSyncResult.Synced -> {
                     _selectiveSyncUiState.value = SelectiveSyncUiState.Success(res.messageFa)
+                    ITToolkitWidgetUpdater.requestAsyncUpdate(getApplication())
                 }
                 is SelectiveGitHubSyncResult.Conflict -> {
                     _selectiveSyncUiState.value = SelectiveSyncUiState.Conflict(res.remoteSha, res.messageFa)
@@ -1538,9 +1735,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             when (val res = selectiveSyncRepository.pullFromGitHub(passphrase = passphrase, customPath = filePath)) {
                 is SelectiveGitHubSyncResult.AlreadySynced -> {
                     _selectiveSyncUiState.value = SelectiveSyncUiState.Success(res.messageFa)
+                    ITToolkitWidgetUpdater.requestAsyncUpdate(getApplication())
                 }
                 is SelectiveGitHubSyncResult.Synced -> {
                     _selectiveSyncUiState.value = SelectiveSyncUiState.Success(res.messageFa)
+                    ITToolkitWidgetUpdater.requestAsyncUpdate(getApplication())
                 }
                 is SelectiveGitHubSyncResult.Conflict -> {
                     _selectiveSyncUiState.value = SelectiveSyncUiState.Conflict(res.remoteSha, res.messageFa)
@@ -1557,6 +1756,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val res = selectiveSyncRepository.restoreLastSnapshot()
             res.onSuccess { msg ->
                 _selectiveSyncUiState.value = SelectiveSyncUiState.Success(msg)
+                ITToolkitWidgetUpdater.requestAsyncUpdate(getApplication())
             }.onFailure { err ->
                 _selectiveSyncUiState.value = SelectiveSyncUiState.Error(
                     err.localizedMessage ?: "خطا در بازیابی اسنپ‌شات انتخابی"
@@ -1760,6 +1960,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _fullBackupUiState.value = FullBackupUiState.Success(
                     "بکاپ کامل رمزنگاری‌شده با موفقیت ذخیره شد (${summary.totalRecords} رکورد، ${summary.topologyFileCount} فایل نقشه، ${summary.checklistAttachmentFileCount} ضمیمه چک‌لیست، حدود $sizeKb کیلوبایت)."
                 )
+                ITToolkitWidgetUpdater.requestAsyncUpdate(getApplication())
             }.onFailure { err ->
                 _fullBackupUiState.value = FullBackupUiState.Error(
                     err.localizedMessage ?: "خطا در ایجاد فایل بکاپ رمزنگاری‌شده"
@@ -1782,6 +1983,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _fullBackupUiState.value = FullBackupUiState.Success(
                     "بکاپ کامل با موفقیت ذخیره شد (${summary.totalRecords} رکورد، ${summary.topologyFileCount} فایل نقشه، ${summary.checklistAttachmentFileCount} ضمیمه چک‌لیست، حدود $sizeKb کیلوبایت)."
                 )
+                ITToolkitWidgetUpdater.requestAsyncUpdate(getApplication())
             }.onFailure { err ->
                 _fullBackupUiState.value = FullBackupUiState.Error(
                     err.localizedMessage ?: "خطا در ایجاد فایل بکاپ کامل"
@@ -1885,6 +2087,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _fullBackupUiState.value = FullBackupUiState.Success(
                     "$modeLabel با موفقیت انجام شد: ${summary.totalRecords} رکورد، ${summary.restoredTopologyFiles} فایل توپولوژی و ${summary.restoredChecklistAttachmentFiles} ضمیمه چک‌لیست بازگردانی شدند.$missingTopo$missingChkAtt"
                 )
+                ITToolkitWidgetUpdater.requestAsyncUpdate(getApplication())
             }.onFailure { err ->
                 _fullBackupUiState.value = FullBackupUiState.Error(
                     err.localizedMessage ?: "بازیابی بکاپ ناموفق بود؛ داده‌های قبلی به حالت امن قبلی بازگردانده شدند."
@@ -2036,6 +2239,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 _noteDrafts.value = bundle.noteDrafts
                 _noteDraftSavedAt.value = null
+                ITToolkitWidgetUpdater.requestAsyncUpdate(getApplication())
                 onDone(isNew)
                 _noteEditorState.value = null
             } finally {
@@ -2226,6 +2430,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 _commandDrafts.value = bundle.commandDrafts
                 _commandDraftSavedAt.value = null
+                ITToolkitWidgetUpdater.requestAsyncUpdate(getApplication())
                 onDone(isNew)
                 _commandEditorState.value = null
             } finally {

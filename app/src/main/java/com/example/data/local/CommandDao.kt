@@ -747,6 +747,22 @@ interface CommandDao {
         if (directoryContacts.isNotEmpty()) upsertDirectoryContacts(directoryContacts)
         if (customReferenceEntries.isNotEmpty()) upsertCustomReferenceEntries(customReferenceEntries)
     }
+
+    // Saved Target Devices (IP Tools)
+    @Query("SELECT * FROM saved_target_devices ORDER BY updatedAt DESC, name ASC")
+    fun observeAllSavedTargetDevices(): Flow<List<SavedTargetDeviceEntity>>
+
+    @Query("SELECT * FROM saved_target_devices ORDER BY updatedAt DESC, name ASC")
+    suspend fun getAllSavedTargetDevicesOnce(): List<SavedTargetDeviceEntity>
+
+    @Query("SELECT * FROM saved_target_devices WHERE id = :id LIMIT 1")
+    suspend fun getSavedTargetDeviceById(id: String): SavedTargetDeviceEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSavedTargetDevice(device: SavedTargetDeviceEntity)
+
+    @Query("DELETE FROM saved_target_devices WHERE id = :id")
+    suspend fun deleteSavedTargetDeviceById(id: String)
 }
 
 

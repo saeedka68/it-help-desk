@@ -79,6 +79,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.example.data.SavedTargetDeviceDisplay
+import com.example.data.local.SavedTargetDeviceEntity
 import com.example.data.network.BlacklistCheckResult
 import com.example.data.network.BlacklistSourceStatus
 import com.example.data.network.DnsRecordType
@@ -138,6 +140,20 @@ fun IpToolsScreen(
     onStartBlacklist: () -> Unit = {},
     onStopBlacklist: () -> Unit = {},
     onClearBlacklist: () -> Unit = {},
+    onSelectSavedDevice: (SavedTargetDeviceDisplay) -> Unit = {},
+    onSaveSavedDevice: (
+        existingId: String?,
+        name: String,
+        hostOrIp: String,
+        note: String,
+        linkedVaultEntryId: String?,
+        linkedVaultTitleSnapshot: String,
+        onDone: (Result<SavedTargetDeviceEntity>) -> Unit
+    ) -> Unit = { _, _, _, _, _, _, onDone ->
+        onDone(Result.failure(UnsupportedOperationException()))
+    },
+    onDeleteSavedDevice: (String) -> Unit = {},
+    onSyncSavedDeviceFromVault: (deviceId: String, preferredIp: String?) -> Unit = { _, _ -> },
     onCopyText: (String, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -160,6 +176,31 @@ fun IpToolsScreen(
                 accentColor = accent,
                 onRefresh = onRefreshDeviceIp,
                 onCopyText = onCopyText
+            )
+        }
+
+        // 2. Saved Target Devices (with optional Password Manager Link)
+        item(key = "saved_devices_card") {
+            SavedTargetDevicesCard(
+                savedDevices = uiState.savedDevices,
+                vaultLinkOptions = uiState.vaultLinkOptions,
+                selectedDeviceId = uiState.selectedSavedDeviceId,
+                accentColor = accent,
+                onSelectDevice = onSelectSavedDevice,
+                onSaveDevice = { existingId, name, hostOrIp, note, linkedVaultId, linkedVaultTitle, onUiResult ->
+                    onSaveSavedDevice(
+                        existingId,
+                        name,
+                        hostOrIp,
+                        note,
+                        linkedVaultId,
+                        linkedVaultTitle
+                    ) { entityResult ->
+                        onUiResult(entityResult.map { })
+                    }
+                },
+                onDeleteDevice = onDeleteSavedDevice,
+                onSyncFromVault = onSyncSavedDeviceFromVault
             )
         }
 

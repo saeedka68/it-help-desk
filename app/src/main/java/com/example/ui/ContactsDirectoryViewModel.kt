@@ -7,6 +7,7 @@ import com.example.data.ContactsDirectoryRepository
 import com.example.data.local.AppDatabase
 import com.example.data.local.AppPreferences
 import com.example.data.local.DirectoryContactEntity
+import com.example.widget.ITToolkitWidgetUpdater
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -203,6 +204,7 @@ class ContactsDirectoryViewModel(application: Application) : AndroidViewModel(ap
             _isSaving.value = false
             res.onSuccess {
                 _editorForm.value = null
+                ITToolkitWidgetUpdater.requestAsyncUpdate(getApplication())
                 onResult(Result.success(isNew))
             }.onFailure { err ->
                 _editorForm.value = form.copy(
@@ -216,12 +218,14 @@ class ContactsDirectoryViewModel(application: Application) : AndroidViewModel(ap
     fun togglePin(contact: DirectoryContactEntity) {
         viewModelScope.launch {
             repository.setPinned(contact.id, !contact.isPinned)
+            ITToolkitWidgetUpdater.requestAsyncUpdate(getApplication())
         }
     }
 
     fun deleteContact(id: String, onDone: () -> Unit = {}) {
         viewModelScope.launch {
             repository.deleteContact(id)
+            ITToolkitWidgetUpdater.requestAsyncUpdate(getApplication())
             onDone()
         }
     }

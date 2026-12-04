@@ -96,6 +96,7 @@ import com.example.data.local.TopologyStorage
 import com.example.data.reminder.NoteReminderScheduler
 import com.example.data.worker.BackupReminderWorker
 import com.example.data.worker.ContractReminderWorker
+import com.example.widget.ITToolkitWidgetData
 import com.example.ui.AppLockHelper
 import com.example.ui.AppLockScreenOverlay
 import com.example.ui.ChecklistViewModel
@@ -690,7 +691,7 @@ fun ITCommandsApp(
         }
     }
 
-    // Handle reminder notification deep-links into Contracts, Manage/Backup, or Notes screen
+    // Handle reminder notification & Home widget shortcut deep-links cleanly
     LaunchedEffect(latestIntent, activity?.intent) {
         val activeIntent = latestIntent ?: activity?.intent
         val targetRoute = activeIntent?.getStringExtra(ContractReminderWorker.EXTRA_TARGET_ROUTE)
@@ -715,6 +716,31 @@ fun ITCommandsApp(
                     pendingReminderOpenNoteId = noteId
                 }
                 navController.navigate(ROUTE_NOTES) {
+                    launchSingleTop = true
+                }
+            }
+        }
+
+        val widgetRouteRaw = activeIntent?.getStringExtra(ITToolkitWidgetData.EXTRA_WIDGET_ROUTE)
+        val safeWidgetRoute = ITToolkitWidgetData.sanitizeShortcutRoute(widgetRouteRaw)
+        if (widgetRouteRaw != null) {
+            activeIntent.removeExtra(ITToolkitWidgetData.EXTRA_WIDGET_ROUTE)
+        }
+        if (safeWidgetRoute != null) {
+            viewModel.setHighlightedCommand(null)
+            if (safeWidgetRoute == ROUTE_HUB) {
+                if (navController.currentDestination?.route != ROUTE_HUB) {
+                    val popped = navController.popBackStack(ROUTE_HUB, inclusive = false)
+                    if (!popped) {
+                        navController.navigate(ROUTE_HUB) {
+                            popUpTo(ROUTE_HUB) { inclusive = false }
+                            launchSingleTop = true
+                        }
+                    }
+                }
+            } else if (navController.currentDestination?.route != safeWidgetRoute) {
+                navController.navigate(safeWidgetRoute) {
+                    popUpTo(ROUTE_HUB) { inclusive = false }
                     launchSingleTop = true
                 }
             }
@@ -1561,6 +1587,38 @@ fun ITCommandsApp(
                                         onStartBlacklist = viewModel::startBlacklistCheck,
                                         onStopBlacklist = viewModel::stopBlacklistCheck,
                                         onClearBlacklist = viewModel::clearBlacklistResult,
+                                        onSelectSavedDevice = viewModel::selectSavedTargetDevice,
+                                        onSaveSavedDevice = { existingId, name, hostOrIp, note, linkedVaultId, linkedVaultTitle, onDone ->
+                                            viewModel.saveTargetDevice(
+                                                existingId = existingId,
+                                                name = name,
+                                                hostOrIp = hostOrIp,
+                                                note = note,
+                                                linkedVaultEntryId = linkedVaultId,
+                                                linkedVaultTitleSnapshot = linkedVaultTitle,
+                                                selectAfterSave = true,
+                                                onDone = { res ->
+                                                    res.onSuccess {
+                                                        showToastMessage("دستگاه «${it.name}» ذخیره و انتخاب شد.")
+                                                    }
+                                                    onDone(res)
+                                                }
+                                            )
+                                        },
+                                        onDeleteSavedDevice = { id ->
+                                            viewModel.deleteTargetDevice(id) {
+                                                showToastMessage("دستگاه از فهرست حذف شد.")
+                                            }
+                                        },
+                                        onSyncSavedDeviceFromVault = { deviceId, preferredIp ->
+                                            viewModel.syncSavedTargetDeviceFromVault(deviceId, preferredIp) { res ->
+                                                res.onSuccess { updated ->
+                                                    showToastMessage("آدرس «${updated.name}» از Password Manager بروزرسانی شد (${updated.hostOrIp}).")
+                                                }.onFailure { err ->
+                                                    showToastMessage(err.localizedMessage ?: "خطا در همگام‌سازی آدرس")
+                                                }
+                                            }
+                                        },
                                         onCopyText = ::copyToClipboard
                                     )
                                 }

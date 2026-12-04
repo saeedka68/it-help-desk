@@ -33,6 +33,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -134,9 +135,26 @@ fun Soft3DIconBadge(
     }
 }
 
+@Composable
+fun rememberPressScaleState(
+    interactionSource: MutableInteractionSource,
+    pressedScale: Float = 0.97f
+): State<Float> {
+    val isPressed by interactionSource.collectIsPressedAsState()
+    return animateFloatAsState(
+        targetValue = if (isPressed) pressedScale else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "press_scale_feedback"
+    )
+}
+
 /**
  * Standard Material 3 ElevatedCard section tile for the Central Dashboard.
- * Uses Material 3 surfaceContainer color roles and lightweight 0.97f press scale.
+ * Uses Material 3 surfaceContainer color roles and lightweight 0.97f press scale
+ * read inside graphicsLayer to avoid triggering unnecessary recompositions.
  */
 @Composable
 fun HubSectionCard(
@@ -152,16 +170,7 @@ fun HubSectionCard(
 ) {
     val cloudTokens = LocalCloudTokens.current
     val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
-
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.97f else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
-        label = "hub_card_scale"
-    )
+    val scaleState = rememberPressScaleState(interactionSource = interactionSource, pressedScale = 0.97f)
 
     val cardShape = RoundedCornerShape(if (isCompact) 18.dp else 22.dp)
 
@@ -187,8 +196,9 @@ fun HubSectionCard(
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
             }
             .testTag(testTag)
     ) {
@@ -210,7 +220,7 @@ fun HubSectionCard(
                     size = if (isCompact) 42.dp else 48.dp,
                     iconSize = if (isCompact) 21.dp else 24.dp,
                     cornerRadius = if (isCompact) 13.dp else 15.dp,
-                    isPressed = isPressed
+                    isPressed = false
                 )
 
                 if (!badgeText.isNullOrBlank()) {

@@ -11,6 +11,7 @@ import com.example.data.local.AppPreferences
 import com.example.data.local.ChecklistAttachmentCodec
 import com.example.data.local.ChecklistAttachmentItem
 import com.example.data.local.ChecklistAttachmentStorage
+import com.example.widget.ITToolkitWidgetUpdater
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -187,6 +188,7 @@ class ChecklistViewModel(application: Application) : AndroidViewModel(applicatio
             if (!settings.checklistsStarterSeeded) {
                 repository.seedStarterRunbooksIfEmpty()
                 preferences.markChecklistsStarterSeeded()
+                ITToolkitWidgetUpdater.requestAsyncUpdate(getApplication())
             }
         }
     }
@@ -308,6 +310,7 @@ class ChecklistViewModel(application: Application) : AndroidViewModel(applicatio
             _isSaving.value = false
             res.onSuccess {
                 preferences.markSelectiveSyncChangesPending(true)
+                ITToolkitWidgetUpdater.requestAsyncUpdate(getApplication())
                 _editorForm.value = null
                 onResult(Result.success(isNew))
             }.onFailure { err ->
@@ -338,6 +341,7 @@ class ChecklistViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             repository.deleteChecklist(checklistId)
             preferences.markSelectiveSyncChangesPending(true)
+            ITToolkitWidgetUpdater.requestAsyncUpdate(getApplication())
             onDone()
         }
     }

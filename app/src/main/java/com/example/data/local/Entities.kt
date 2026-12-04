@@ -322,3 +322,21 @@ data class CustomReferenceEntryEntity(
     val updatedAt: Long = System.currentTimeMillis()
 )
 
+@Entity(
+    tableName = "saved_target_devices",
+    indices = [
+        Index(value = ["linkedVaultEntryId"]),
+        Index(value = ["updatedAt"])
+    ]
+)
+data class SavedTargetDeviceEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val hostOrIp: String,
+    val note: String = "",
+    val linkedVaultEntryId: String? = null,
+    val linkedVaultTitleSnapshot: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+

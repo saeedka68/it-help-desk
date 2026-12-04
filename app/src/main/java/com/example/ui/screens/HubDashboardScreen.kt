@@ -4,10 +4,12 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -92,6 +94,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -111,6 +114,7 @@ import com.example.data.local.PersianCalendarUtils
 import com.example.data.local.TodayDateBadgeInfo
 import com.example.ui.components.DeveloperTelegramChip
 import com.example.ui.components.HubSectionCard
+import com.example.ui.components.rememberPressScaleState
 import com.example.ui.theme.LocalCloudTokens
 import com.example.ui.theme.Soft3DSectionStyle
 import com.example.ui.theme.ThemeMode
@@ -634,7 +638,11 @@ fun HubDashboardScreen(
                 horizontalArrangement = Arrangement.spacedBy(if (compactCardDensity) 10.dp else 12.dp),
                 verticalArrangement = Arrangement.spacedBy(if (compactCardDensity) 10.dp else 12.dp)
             ) {
-                item(span = { GridItemSpan(maxLineSpan) }, key = "_summary_card") {
+                item(
+                    span = { GridItemSpan(maxLineSpan) },
+                    key = "_summary_card",
+                    contentType = { "summary_card" }
+                ) {
                     Card(
                         shape = RoundedCornerShape(24.dp),
                         colors = CardDefaults.cardColors(
@@ -736,8 +744,11 @@ fun HubDashboardScreen(
                                 )
 
                                 if (onChangeNavigationDisplayMode != null) {
+                                    val navModeInteraction = remember { MutableInteractionSource() }
+                                    val navModeScale = rememberPressScaleState(navModeInteraction)
                                     AssistChip(
                                         onClick = { showNavModeDialog = true },
+                                        interactionSource = navModeInteraction,
                                         leadingIcon = {
                                             Icon(
                                                 imageVector = Icons.Rounded.Tune,
@@ -765,6 +776,11 @@ fun HubDashboardScreen(
                                         ),
                                         modifier = Modifier
                                             .minimumInteractiveComponentSize()
+                                            .graphicsLayer {
+                                                val s = navModeScale.value
+                                                scaleX = s
+                                                scaleY = s
+                                            }
                                             .testTag("hub_nav_mode_btn")
                                     )
                                 }
@@ -772,11 +788,14 @@ fun HubDashboardScreen(
 
                             AnimatedVisibility(
                                 visible = onOpenGlobalSearch != null,
-                                enter = fadeIn(),
-                                exit = fadeOut()
+                                enter = fadeIn(animationSpec = tween(200)),
+                                exit = fadeOut(animationSpec = tween(150))
                             ) {
+                                val searchInteraction = remember { MutableInteractionSource() }
+                                val searchScale = rememberPressScaleState(searchInteraction)
                                 FilledTonalButton(
                                     onClick = { onOpenGlobalSearch?.invoke() },
+                                    interactionSource = searchInteraction,
                                     shape = RoundedCornerShape(16.dp),
                                     colors = ButtonDefaults.filledTonalButtonColors(
                                         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -786,6 +805,11 @@ fun HubDashboardScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .minimumInteractiveComponentSize()
+                                        .graphicsLayer {
+                                            val s = searchScale.value
+                                            scaleX = s
+                                            scaleY = s
+                                        }
                                         .testTag("hub_global_search_trigger")
                                 ) {
                                     Row(
@@ -813,7 +837,11 @@ fun HubDashboardScreen(
                     }
                 }
 
-                item(span = { GridItemSpan(maxLineSpan) }, key = "_recent_pinned") {
+                item(
+                    span = { GridItemSpan(maxLineSpan) },
+                    key = "_recent_pinned",
+                    contentType = { "recent_pinned_card" }
+                ) {
                     OutlinedCard(
                         shape = RoundedCornerShape(20.dp),
                         colors = CardDefaults.outlinedCardColors(
@@ -882,112 +910,176 @@ fun HubDashboardScreen(
                             }
 
                             AnimatedVisibility(
-                                visible = showRecentPinned,
-                                enter = fadeIn(),
-                                exit = fadeOut()
+                                visible = !showRecentPinned,
+                                enter = fadeIn(animationSpec = tween(200)),
+                                exit = fadeOut(animationSpec = tween(150))
                             ) {
-                                if (topPinnedNotes.isNotEmpty() || topRecentCommands.isNotEmpty()) {
-                                    FlowRow(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                Text(
+                                    text = "${topPinnedNotes.size} یادداشت پین‌شده • ${topRecentCommands.size} دستور اخیر",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.testTag("hub_recent_pinned_collapsed_status")
+                                )
+                            }
+
+                            AnimatedVisibility(
+                                visible = showRecentPinned,
+                                enter = fadeIn(animationSpec = tween(200)),
+                                exit = fadeOut(animationSpec = tween(150))
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    AnimatedVisibility(
+                                        visible = topPinnedNotes.isEmpty() && topRecentCommands.isEmpty(),
+                                        enter = fadeIn(animationSpec = tween(200)),
+                                        exit = fadeOut(animationSpec = tween(150))
                                     ) {
-                                        topPinnedNotes.forEach { note ->
-                                            SuggestionChip(
-                                                onClick = { onOpenPinnedNote(note) },
-                                                icon = {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.PushPin,
-                                                        contentDescription = null,
-                                                        tint = cloudTokens.notePinText,
-                                                        modifier = Modifier.size(16.dp)
-                                                    )
-                                                },
-                                                label = {
-                                                    Text(
-                                                        text = note.title.ifBlank { "یادداشت بدون عنوان" },
-                                                        style = MaterialTheme.typography.labelMedium,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                },
-                                                colors = SuggestionChipDefaults.suggestionChipColors(
-                                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                                                ),
-                                                modifier = Modifier
-                                                    .minimumInteractiveComponentSize()
-                                                    .testTag("hub_pinned_note_${note.id}")
-                                            )
-                                        }
-                                        topRecentCommands.forEach { cmd ->
-                                            AssistChip(
-                                                onClick = { onOpenRecentCommand(cmd) },
-                                                leadingIcon = {
-                                                    Icon(
-                                                        imageVector = Icons.Rounded.History,
-                                                        contentDescription = null,
-                                                        tint = MaterialTheme.colorScheme.primary,
-                                                        modifier = Modifier.size(16.dp)
-                                                    )
-                                                },
-                                                label = {
-                                                    Text(
-                                                        text = cmd.titleFa,
-                                                        style = MaterialTheme.typography.labelMedium,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                },
-                                                colors = AssistChipDefaults.assistChipColors(
-                                                    containerColor = MaterialTheme.colorScheme.surfaceContainer
-                                                ),
-                                                modifier = Modifier
-                                                    .minimumInteractiveComponentSize()
-                                                    .testTag("hub_recent_cmd_${cmd.id}")
-                                            )
-                                        }
+                                        Text(
+                                            text = "هنوز مورد پین‌شده یا اخیر ثبت نشده است؛ دسترسی سریع به یادداشت‌ها و دستورات منتخب:",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.testTag("hub_recent_pinned_empty_status")
+                                        )
                                     }
-                                } else {
-                                    FlowRow(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
-                                    ) {
-                                        FilledTonalButton(
-                                            onClick = { onNavigateToSection("notes") },
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                            modifier = Modifier
-                                                .minimumInteractiveComponentSize()
-                                                .testTag("hub_quick_pinned_notes_btn")
+
+                                    if (topPinnedNotes.isNotEmpty() || topRecentCommands.isNotEmpty()) {
+                                        FlowRow(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.PushPin,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = "یادداشت‌های پین‌شده",
-                                                style = MaterialTheme.typography.labelMedium
-                                            )
+                                            topPinnedNotes.forEach { note ->
+                                                val chipInteraction = remember { MutableInteractionSource() }
+                                                val chipScale = rememberPressScaleState(chipInteraction)
+                                                SuggestionChip(
+                                                    onClick = { onOpenPinnedNote(note) },
+                                                    interactionSource = chipInteraction,
+                                                    icon = {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.PushPin,
+                                                            contentDescription = null,
+                                                            tint = cloudTokens.notePinText,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                    },
+                                                    label = {
+                                                        Text(
+                                                            text = note.title.ifBlank { "یادداشت بدون عنوان" },
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    },
+                                                    colors = SuggestionChipDefaults.suggestionChipColors(
+                                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                                                    ),
+                                                    modifier = Modifier
+                                                        .minimumInteractiveComponentSize()
+                                                        .graphicsLayer {
+                                                            val s = chipScale.value
+                                                            scaleX = s
+                                                            scaleY = s
+                                                        }
+                                                        .testTag("hub_pinned_note_${note.id}")
+                                                )
+                                            }
+                                            topRecentCommands.forEach { cmd ->
+                                                val cmdInteraction = remember { MutableInteractionSource() }
+                                                val cmdScale = rememberPressScaleState(cmdInteraction)
+                                                AssistChip(
+                                                    onClick = { onOpenRecentCommand(cmd) },
+                                                    interactionSource = cmdInteraction,
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.History,
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                    },
+                                                    label = {
+                                                        Text(
+                                                            text = cmd.titleFa,
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    },
+                                                    colors = AssistChipDefaults.assistChipColors(
+                                                        containerColor = MaterialTheme.colorScheme.surfaceContainer
+                                                    ),
+                                                    modifier = Modifier
+                                                        .minimumInteractiveComponentSize()
+                                                        .graphicsLayer {
+                                                            val s = cmdScale.value
+                                                            scaleX = s
+                                                            scaleY = s
+                                                        }
+                                                        .testTag("hub_recent_cmd_${cmd.id}")
+                                                )
+                                            }
                                         }
-                                        FilledTonalButton(
-                                            onClick = { onNavigateToSection("favorites") },
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                            modifier = Modifier
-                                                .minimumInteractiveComponentSize()
-                                                .testTag("hub_quick_recent_favorites_btn")
+                                    } else {
+                                        FlowRow(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.History,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = "دستورات اخیر و منتخب",
-                                                style = MaterialTheme.typography.labelMedium
-                                            )
+                                            val notesBtnInteraction = remember { MutableInteractionSource() }
+                                            val notesBtnScale = rememberPressScaleState(notesBtnInteraction)
+                                            FilledTonalButton(
+                                                onClick = { onNavigateToSection("notes") },
+                                                interactionSource = notesBtnInteraction,
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .graphicsLayer {
+                                                        val s = notesBtnScale.value
+                                                        scaleX = s
+                                                        scaleY = s
+                                                    }
+                                                    .testTag("hub_quick_pinned_notes_btn")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.PushPin,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = "یادداشت‌های پین‌شده",
+                                                    style = MaterialTheme.typography.labelMedium
+                                                )
+                                            }
+
+                                            val favBtnInteraction = remember { MutableInteractionSource() }
+                                            val favBtnScale = rememberPressScaleState(favBtnInteraction)
+                                            FilledTonalButton(
+                                                onClick = { onNavigateToSection("favorites") },
+                                                interactionSource = favBtnInteraction,
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .graphicsLayer {
+                                                        val s = favBtnScale.value
+                                                        scaleX = s
+                                                        scaleY = s
+                                                    }
+                                                    .testTag("hub_quick_recent_favorites_btn")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.History,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = "دستورات اخیر و منتخب",
+                                                    style = MaterialTheme.typography.labelMedium
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -997,7 +1089,11 @@ fun HubDashboardScreen(
                 }
 
                 groups.forEach { group ->
-                    item(span = { GridItemSpan(maxLineSpan) }) {
+                    item(
+                        span = { GridItemSpan(maxLineSpan) },
+                        key = "_header_${group.titleFa}",
+                        contentType = { "section_header" }
+                    ) {
                         Text(
                             text = group.titleFa,
                             style = MaterialTheme.typography.titleSmall,
@@ -1009,7 +1105,8 @@ fun HubDashboardScreen(
 
                     items(
                         items = group.items,
-                        key = { it.route }
+                        key = { it.route },
+                        contentType = { "hub_section_tile" }
                     ) { tile ->
                         HubSectionCard(
                             titleFa = tile.titleFa,

@@ -147,3 +147,19 @@
 -keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
 -keepnames class kotlinx.coroutines.CoroutineExceptionHandler {}
 -dontwarn kotlinx.coroutines.**
+
+# ---------------------------------------------------------------------------
+# Jetpack Glance Home Screen Widget & AppWidgetProvider
+# ---------------------------------------------------------------------------
+-keep class * extends androidx.glance.appwidget.GlanceAppWidgetReceiver {
+    public <init>();
+}
+-keep class * extends androidx.glance.appwidget.GlanceAppWidget { *; }
+-keep class * implements androidx.glance.appwidget.action.ActionCallback {
+    public <init>();
+}
+-keep class * extends android.appwidget.AppWidgetProvider {
+    public <init>();
+}
+-keep class com.example.widget.** { *; }
+-dontwarn androidx.glance.**

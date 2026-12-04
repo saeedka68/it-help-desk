@@ -22,9 +22,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ChecklistStepEntity::class,
         DirectoryContactEntity::class,
         ParameterProfileEntity::class,
-        CustomReferenceEntryEntity::class
+        CustomReferenceEntryEntity::class,
+        SavedTargetDeviceEntity::class
     ],
-    version = 16,
+    version = 17,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -384,6 +385,32 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `saved_target_devices` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `hostOrIp` TEXT NOT NULL,
+                        `note` TEXT NOT NULL DEFAULT '',
+                        `linkedVaultEntryId` TEXT DEFAULT NULL,
+                        `linkedVaultTitleSnapshot` TEXT NOT NULL DEFAULT '',
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_saved_target_devices_linkedVaultEntryId` ON `saved_target_devices` (`linkedVaultEntryId`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_saved_target_devices_updatedAt` ON `saved_target_devices` (`updatedAt`)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -406,7 +433,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_12_13,
                         MIGRATION_13_14,
                         MIGRATION_14_15,
-                        MIGRATION_15_16
+                        MIGRATION_15_16,
+                        MIGRATION_16_17
                     )
                     .build()
                 INSTANCE = instance

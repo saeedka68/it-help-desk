@@ -17,6 +17,7 @@ import com.example.data.local.AppPreferences
 import com.example.data.local.BackupCrypto
 import com.example.data.local.FullBackupManager
 import com.example.data.local.SelectiveSyncSnapshotStorage
+import com.example.widget.ITToolkitWidgetUpdater
 import kotlinx.coroutines.flow.first
 import java.io.File
 import java.text.SimpleDateFormat
@@ -124,6 +125,7 @@ class PeriodicLocalBackupWorker(
                         statusFa = msg,
                         succeededAt = summary.exportedAt
                     )
+                    ITToolkitWidgetUpdater.updateAllWidgets(appContext)
                     kotlin.Result.success(msg)
                 },
                 onFailure = { err ->
@@ -191,6 +193,7 @@ class PeriodicGitHubSyncWorker(
                         statusFa = res.messageFa,
                         succeededAt = System.currentTimeMillis()
                     )
+                    ITToolkitWidgetUpdater.updateAllWidgets(appContext)
                     kotlin.Result.success(res.messageFa)
                 }
                 is SelectiveGitHubSyncResult.Synced -> {
@@ -198,6 +201,7 @@ class PeriodicGitHubSyncWorker(
                         statusFa = res.messageFa,
                         succeededAt = System.currentTimeMillis()
                     )
+                    ITToolkitWidgetUpdater.updateAllWidgets(appContext)
                     kotlin.Result.success(res.messageFa)
                 }
                 is SelectiveGitHubSyncResult.Conflict -> {
