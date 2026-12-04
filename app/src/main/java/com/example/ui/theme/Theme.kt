@@ -185,7 +185,13 @@ private val LightColorScheme = lightColorScheme(
     onSurface = CloudOnSurface,
     surfaceVariant = CloudSurfaceVariant,
     onSurfaceVariant = CloudOnSurfaceVariant,
+    surfaceContainerLowest = CloudSurfaceContainerLowest,
+    surfaceContainerLow = CloudSurfaceContainerLow,
+    surfaceContainer = CloudSurfaceContainer,
+    surfaceContainerHigh = CloudSurfaceContainerHigh,
+    surfaceContainerHighest = CloudSurfaceContainerHighest,
     outline = CloudOutline,
+    outlineVariant = CloudOutlineVariant,
     error = Color(0xFFC62828),
     onError = Color.White
 )
@@ -209,7 +215,13 @@ private val DarkColorScheme = darkColorScheme(
     onSurface = NightCloudOnSurface,
     surfaceVariant = NightCloudSurfaceVariant,
     onSurfaceVariant = NightCloudOnSurfaceVariant,
+    surfaceContainerLowest = NightCloudSurfaceContainerLowest,
+    surfaceContainerLow = NightCloudSurfaceContainerLow,
+    surfaceContainer = NightCloudSurfaceContainer,
+    surfaceContainerHigh = NightCloudSurfaceContainerHigh,
+    surfaceContainerHighest = NightCloudSurfaceContainerHighest,
     outline = NightCloudOutline,
+    outlineVariant = NightCloudOutlineVariant,
     error = Color(0xFFEF5350),
     onError = Color(0xFF370002)
 )

@@ -1,8 +1,13 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -12,11 +17,15 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -34,12 +43,16 @@ import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.ContactPhone
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FactCheck
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SettingsRemote
 import androidx.compose.material.icons.rounded.Star
@@ -47,13 +60,28 @@ import androidx.compose.material.icons.rounded.StickyNote2
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.SuggestionChipDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -63,7 +91,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -76,10 +104,11 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
+import com.example.data.local.CommandItemEntity
 import com.example.data.local.NavigationDisplayMode
+import com.example.data.local.NoteEntity
 import com.example.data.local.PersianCalendarUtils
 import com.example.data.local.TodayDateBadgeInfo
-import com.example.ui.components.CloudSurfaceCard
 import com.example.ui.components.DeveloperTelegramChip
 import com.example.ui.components.HubSectionCard
 import com.example.ui.theme.LocalCloudTokens
@@ -101,7 +130,7 @@ private data class HubGroup(
     val items: List<HubTileItem>
 )
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun HubDashboardScreen(
     catalogVersion: String,
@@ -114,24 +143,38 @@ fun HubDashboardScreen(
     compactCardDensity: Boolean = false,
     onOpenGlobalSearch: (() -> Unit)? = null,
     navigationDisplayMode: NavigationDisplayMode = NavigationDisplayMode.HOME_GRID,
-    onChangeNavigationDisplayMode: ((NavigationDisplayMode) -> Unit)? = null
+    onChangeNavigationDisplayMode: ((NavigationDisplayMode) -> Unit)? = null,
+    recentCommands: List<CommandItemEntity> = emptyList(),
+    pinnedNotes: List<NoteEntity> = emptyList(),
+    onOpenRecentCommand: (CommandItemEntity) -> Unit = {},
+    onOpenPinnedNote: (NoteEntity) -> Unit = {}
 ) {
     val cloudTokens = LocalCloudTokens.current
     val vaultTitle = stringResource(R.string.vault_header_title)
+    val layoutDirection = LocalLayoutDirection.current
     var showAboutDialog by remember { mutableStateOf(false) }
     var showNavModeDialog by remember { mutableStateOf(false) }
+    var showRecentPinned by remember { mutableStateOf(true) }
+
+    val themeIcon = when (themeMode) {
+        ThemeMode.LIGHT -> Icons.Rounded.LightMode
+        ThemeMode.DARK -> Icons.Rounded.DarkMode
+        ThemeMode.SYSTEM -> Icons.Rounded.Brightness6
+    }
+    val themeLabel = when (themeMode) {
+        ThemeMode.LIGHT -> "حالت روشن"
+        ThemeMode.DARK -> "حالت تیره"
+        ThemeMode.SYSTEM -> "خودکار سیستم"
+    }
 
     if (showAboutDialog) {
         AlertDialog(
             onDismissRequest = { showAboutDialog = false },
             icon = {
-                Surface(
+                Card(
                     shape = RoundedCornerShape(22.dp),
-                    color = cloudTokens.cloudSurfaceElevated,
-                    shadowElevation = 6.dp,
-                    border = BorderStroke(
-                        1.dp,
-                        MaterialTheme.colorScheme.outline.copy(alpha = 0.24f)
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
                     ),
                     modifier = Modifier.size(76.dp)
                 ) {
@@ -186,19 +229,22 @@ fun HubDashboardScreen(
                         testTag = "hub_developer_telegram_chip"
                     )
                     Spacer(modifier = Modifier.height(6.dp))
-                    Surface(
+                    OutlinedCard(
                         onClick = {
                             showAboutDialog = false
                             onNavigateToSection("menu")
                         },
                         shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
+                        colors = CardDefaults.outlinedCardColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer
+                        ),
                         border = BorderStroke(
                             1.dp,
                             MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
                             .testTag("hub_about_comprehensive_catalog_btn")
                     ) {
                         Row(
@@ -286,23 +332,25 @@ fun HubDashboardScreen(
                 ) {
                     NavigationDisplayMode.entries.forEach { mode ->
                         val isSelected = navigationDisplayMode == mode
-                        Surface(
+                        OutlinedCard(
                             onClick = {
                                 onChangeNavigationDisplayMode(mode)
                                 showNavModeDialog = false
                             },
                             shape = RoundedCornerShape(16.dp),
-                            color = if (isSelected) {
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                            },
+                            colors = CardDefaults.outlinedCardColors(
+                                containerColor = if (isSelected) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                }
+                            ),
                             border = BorderStroke(
-                                width = if (isSelected) 1.2.dp else 0.7.dp,
+                                width = if (isSelected) 1.2.dp else 0.8.dp,
                                 color = if (isSelected) {
                                     MaterialTheme.colorScheme.primary
                                 } else {
-                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                                    MaterialTheme.colorScheme.outlineVariant
                                 }
                             ),
                             modifier = Modifier
@@ -370,7 +418,7 @@ fun HubDashboardScreen(
                     HubTileItem(
                         route = "notes",
                         titleFa = "دفترچه یادداشت",
-                        subtitleFa = "یادداشت‌های فنی پین‌شده، برچسب‌ها و اتصال به دستورات",
+                        subtitleFa = "یادداشت‌های فنی پین‌شده، پیگیری‌ها، برچسب‌ها و اتصال به دستورات",
                         badgeFa = "یادداشت‌ها",
                         icon = Icons.Rounded.StickyNote2,
                         style = cloudTokens.notesStyle,
@@ -481,81 +529,143 @@ fun HubDashboardScreen(
         )
     }
 
-    val themeIcon = when (themeMode) {
-        ThemeMode.LIGHT -> Icons.Rounded.LightMode
-        ThemeMode.DARK -> Icons.Rounded.DarkMode
-        ThemeMode.SYSTEM -> Icons.Rounded.Brightness6
-    }
-    val themeLabel = when (themeMode) {
-        ThemeMode.LIGHT -> "حالت روشن"
-        ThemeMode.DARK -> "حالت تیره"
-        ThemeMode.SYSTEM -> "خودکار سیستم"
-    }
+    val topPinnedNotes = remember(pinnedNotes) { pinnedNotes.take(3) }
+    val topRecentCommands = remember(recentCommands) { recentCommands.take(3) }
 
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val columns = when {
-            maxWidth >= 900.dp -> 3
-            maxWidth >= 460.dp -> 2
-            else -> 1
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        containerColor = Color.Transparent,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = {
+            TopAppBar(
+                windowInsets = WindowInsets(0, 0, 0, 0),
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.94f),
+                    titleContentColor = MaterialTheme.colorScheme.onSurface
+                ),
+                navigationIcon = {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .padding(start = 12.dp, end = 4.dp)
+                            .size(40.dp)
+                            .testTag("hub_brand_logo")
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.logo_it_toolkit_brand),
+                            contentDescription = stringResource(R.string.cd_app_logo),
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(4.dp)
+                        )
+                    }
+                },
+                title = {
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            text = "IT Toolkit",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "ابزارهای یکپارچه پشتیبانی و شبکه",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                },
+                actions = {
+                    FilledTonalIconButton(
+                        onClick = onCycleThemeMode,
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.primary
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("hub_theme_toggle_btn")
+                    ) {
+                        Icon(
+                            imageVector = themeIcon,
+                            contentDescription = "تغییر تم ($themeLabel)"
+                        )
+                    }
+                    IconButton(
+                        onClick = { showAboutDialog = true },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("hub_about_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Info,
+                            contentDescription = stringResource(R.string.cd_about),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            )
         }
+    ) { scaffoldPadding ->
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val columns = when {
+                maxWidth >= 900.dp -> 3
+                maxWidth >= 300.dp -> 2
+                else -> 1
+            }
 
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(columns),
-            modifier = Modifier
-                .fillMaxSize()
-                .testTag("hub_dashboard_grid"),
-            contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = if (compactCardDensity) 8.dp else 12.dp,
-                bottom = 28.dp
-            ),
-            horizontalArrangement = Arrangement.spacedBy(if (compactCardDensity) 9.dp else 12.dp),
-            verticalArrangement = Arrangement.spacedBy(if (compactCardDensity) 9.dp else 12.dp)
-        ) {
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                CloudSurfaceCard(
-                    cornerRadius = 24.dp,
-                    elevation = 10.dp
-                ) {
-                    Column(
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(columns),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("hub_dashboard_grid"),
+                contentPadding = PaddingValues(
+                    start = 16.dp + scaffoldPadding.calculateStartPadding(layoutDirection),
+                    end = 16.dp + scaffoldPadding.calculateEndPadding(layoutDirection),
+                    top = scaffoldPadding.calculateTopPadding() + if (compactCardDensity) 8.dp else 12.dp,
+                    bottom = scaffoldPadding.calculateBottomPadding() + 84.dp
+                ),
+                horizontalArrangement = Arrangement.spacedBy(if (compactCardDensity) 10.dp else 12.dp),
+                verticalArrangement = Arrangement.spacedBy(if (compactCardDensity) 10.dp else 12.dp)
+            ) {
+                item(span = { GridItemSpan(maxLineSpan) }, key = "_summary_card") {
+                    Card(
+                        shape = RoundedCornerShape(24.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                            .animateContentSize(
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            )
+                            .testTag("hub_summary_card")
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Row(
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier.weight(1f)
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = cloudTokens.cloudSurfaceElevated,
-                                    shadowElevation = 4.dp,
-                                    border = BorderStroke(
-                                        0.9.dp,
-                                        MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
-                                    ),
-                                    modifier = Modifier
-                                        .size(52.dp)
-                                        .testTag("hub_brand_logo")
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
-                                    Image(
-                                        painter = painterResource(id = R.drawable.logo_it_toolkit_brand),
-                                        contentDescription = stringResource(R.string.cd_app_logo),
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(5.dp)
-                                    )
-                                }
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
                                         text = "صفحه مرکزی IT Toolkit",
                                         style = MaterialTheme.typography.titleMedium,
@@ -563,133 +673,136 @@ fun HubDashboardScreen(
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
-                                        text = "نسخه ${BuildConfig.VERSION_NAME} • ابزارهای یکپارچه پشتیبانی و شبکه",
+                                        text = "نسخه ${BuildConfig.VERSION_NAME} • کاتالوگ $catalogVersion",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
 
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-                                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-                                    modifier = Modifier.testTag("hub_theme_toggle_btn")
-                                ) {
-                                    IconButton(
-                                        onClick = onCycleThemeMode,
-                                        modifier = Modifier.minimumInteractiveComponentSize()
-                                    ) {
-                                        Icon(
-                                            imageVector = themeIcon,
-                                            contentDescription = "تغییر تم ($themeLabel)",
-                                            tint = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                }
-                                IconButton(
-                                    onClick = { showAboutDialog = true },
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("hub_about_btn")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Info,
-                                        contentDescription = stringResource(R.string.cd_about),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-                                shadowElevation = 2.dp,
-                                border = BorderStroke(
-                                    0.8.dp,
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
-                                ),
-                                modifier = Modifier.testTag("hub_today_date_badge")
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
                             ) {
-                                FlowRow(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.CalendarToday,
-                                        contentDescription = "تاریخ امروز",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier
-                                            .size(15.dp)
-                                            .align(Alignment.CenterVertically)
-                                    )
-                                    Text(
-                                        text = "${todayDateInfo.weekdayFa} • ${todayDateInfo.jalaliDateFa}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier
-                                            .align(Alignment.CenterVertically)
-                                            .testTag("hub_today_jalali_text")
-                                    )
-                                    Text(
-                                        text = "|",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                                        modifier = Modifier.align(Alignment.CenterVertically)
-                                    )
-                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                        Text(
-                                            text = todayDateInfo.gregorianDateIso,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Medium,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier
-                                                .align(Alignment.CenterVertically)
-                                                .testTag("hub_today_gregorian_text")
+                                AssistChip(
+                                    onClick = {},
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CalendarToday,
+                                            contentDescription = "تاریخ امروز",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(AssistChipDefaults.IconSize)
                                         )
-                                    }
-                                }
-                            }
-
-                            if (onChangeNavigationDisplayMode != null) {
-                                Surface(
-                                    onClick = { showNavModeDialog = true },
-                                    shape = RoundedCornerShape(50),
-                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.62f),
-                                    shadowElevation = 2.dp,
+                                    },
+                                    label = {
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)
+                                        ) {
+                                            Text(
+                                                text = "${todayDateInfo.weekdayFa} • ${todayDateInfo.jalaliDateFa}",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.testTag("hub_today_jalali_text")
+                                            )
+                                            Text(
+                                                text = "|",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                            )
+                                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                                Text(
+                                                    text = todayDateInfo.gregorianDateIso,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.testTag("hub_today_gregorian_text")
+                                                )
+                                            }
+                                        }
+                                    },
+                                    colors = AssistChipDefaults.assistChipColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                                    ),
                                     border = BorderStroke(
                                         0.8.dp,
-                                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.30f)
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
                                     ),
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
-                                        .testTag("hub_nav_mode_btn")
+                                        .testTag("hub_today_date_badge")
+                                )
+
+                                if (onChangeNavigationDisplayMode != null) {
+                                    AssistChip(
+                                        onClick = { showNavModeDialog = true },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Tune,
+                                                contentDescription = "تغییر نحوه نمایش منوها",
+                                                tint = MaterialTheme.colorScheme.secondary,
+                                                modifier = Modifier.size(AssistChipDefaults.IconSize)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = "ناوبری: ${navigationDisplayMode.labelFa}",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
+                                        colors = AssistChipDefaults.assistChipColors(
+                                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                            labelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                        ),
+                                        border = BorderStroke(
+                                            0.8.dp,
+                                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.30f)
+                                        ),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("hub_nav_mode_btn")
+                                    )
+                                }
+                            }
+
+                            AnimatedVisibility(
+                                visible = onOpenGlobalSearch != null,
+                                enter = fadeIn(),
+                                exit = fadeOut()
+                            ) {
+                                FilledTonalButton(
+                                    onClick = { onOpenGlobalSearch?.invoke() },
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = ButtonDefaults.filledTonalButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        contentColor = MaterialTheme.colorScheme.onSurface
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("hub_global_search_trigger")
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Rounded.Tune,
-                                            contentDescription = "تغییر نحوه نمایش منوها",
-                                            tint = MaterialTheme.colorScheme.secondary,
-                                            modifier = Modifier.size(15.dp)
+                                            imageVector = Icons.Rounded.Search,
+                                            contentDescription = "جستجوی سراسری",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp)
                                         )
                                         Text(
-                                            text = "ناوبری: ${navigationDisplayMode.labelFa}",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            text = "جستجوی سراسری در دستورات، یادداشت‌ها، ارتباط با پشتیبان‌ها و Password Manager...",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -697,73 +810,218 @@ fun HubDashboardScreen(
                                 }
                             }
                         }
-                        if (onOpenGlobalSearch != null) {
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                                border = BorderStroke(
-                                    0.9.dp,
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .clickable(onClick = onOpenGlobalSearch)
-                                    .testTag("hub_global_search_trigger")
+                    }
+                }
+
+                item(span = { GridItemSpan(maxLineSpan) }, key = "_recent_pinned") {
+                    OutlinedCard(
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.outlinedCardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        ),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateContentSize(
+                                animationSpec = spring(
+                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                    stiffness = Spring.StiffnessMediumLow
+                                )
+                            )
+                            .testTag("hub_recent_pinned_card")
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.weight(1f)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Search,
-                                        contentDescription = "جستجوی سراسری",
+                                        imageVector = Icons.Rounded.PushPin,
+                                        contentDescription = null,
                                         tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp)
+                                        modifier = Modifier.size(16.dp)
                                     )
                                     Text(
-                                        text = "جستجوی سراسری در دستورات، یادداشت‌ها، ارتباط با پشتیبان‌ها و Password Manager...",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        text = "موارد پین‌شده و اخیر",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                }
+                                TextButton(
+                                    onClick = { showRecentPinned = !showRecentPinned },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("hub_recent_pinned_toggle")
+                                ) {
+                                    Text(
+                                        text = if (showRecentPinned) "بستن" else "نمایش",
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                    Spacer(modifier = Modifier.width(2.dp))
+                                    Icon(
+                                        imageVector = if (showRecentPinned) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                        contentDescription = if (showRecentPinned) "بستن بخش پین‌شده و اخیر" else "نمایش بخش پین‌شده و اخیر",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+
+                            AnimatedVisibility(
+                                visible = showRecentPinned,
+                                enter = fadeIn(),
+                                exit = fadeOut()
+                            ) {
+                                if (topPinnedNotes.isNotEmpty() || topRecentCommands.isNotEmpty()) {
+                                    FlowRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        topPinnedNotes.forEach { note ->
+                                            SuggestionChip(
+                                                onClick = { onOpenPinnedNote(note) },
+                                                icon = {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.PushPin,
+                                                        contentDescription = null,
+                                                        tint = cloudTokens.notePinText,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                },
+                                                label = {
+                                                    Text(
+                                                        text = note.title.ifBlank { "یادداشت بدون عنوان" },
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                },
+                                                colors = SuggestionChipDefaults.suggestionChipColors(
+                                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                                                ),
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .testTag("hub_pinned_note_${note.id}")
+                                            )
+                                        }
+                                        topRecentCommands.forEach { cmd ->
+                                            AssistChip(
+                                                onClick = { onOpenRecentCommand(cmd) },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.History,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                },
+                                                label = {
+                                                    Text(
+                                                        text = cmd.titleFa,
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                },
+                                                colors = AssistChipDefaults.assistChipColors(
+                                                    containerColor = MaterialTheme.colorScheme.surfaceContainer
+                                                ),
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .testTag("hub_recent_cmd_${cmd.id}")
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    FlowRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
+                                    ) {
+                                        FilledTonalButton(
+                                            onClick = { onNavigateToSection("notes") },
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("hub_quick_pinned_notes_btn")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.PushPin,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = "یادداشت‌های پین‌شده",
+                                                style = MaterialTheme.typography.labelMedium
+                                            )
+                                        }
+                                        FilledTonalButton(
+                                            onClick = { onNavigateToSection("favorites") },
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("hub_quick_recent_favorites_btn")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.History,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = "دستورات اخیر و منتخب",
+                                                style = MaterialTheme.typography.labelMedium
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            groups.forEach { group ->
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Text(
-                        text = group.titleFa,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 6.dp, start = 4.dp, end = 4.dp)
-                    )
-                }
+                groups.forEach { group ->
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Text(
+                            text = group.titleFa,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 6.dp, start = 4.dp, end = 4.dp)
+                        )
+                    }
 
-                items(
-                    items = group.items,
-                    key = { it.route }
-                ) { tile ->
-                    HubSectionCard(
-                        titleFa = tile.titleFa,
-                        subtitleFa = tile.subtitleFa,
-                        icon = tile.icon,
-                        style = tile.style,
-                        badgeText = tile.badgeFa,
-                        testTag = tile.testTag,
-                        isCompact = compactCardDensity,
-                        onClick = { onNavigateToSection(tile.route) }
-                    )
+                    items(
+                        items = group.items,
+                        key = { it.route }
+                    ) { tile ->
+                        HubSectionCard(
+                            titleFa = tile.titleFa,
+                            subtitleFa = tile.subtitleFa,
+                            icon = tile.icon,
+                            style = tile.style,
+                            badgeText = tile.badgeFa,
+                            testTag = tile.testTag,
+                            isCompact = compactCardDensity,
+                            onClick = { onNavigateToSection(tile.route) }
+                        )
+                    }
                 }
             }
         }

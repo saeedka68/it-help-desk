@@ -993,6 +993,12 @@ fun ITCommandsApp(
                             modifier = Modifier.fillMaxSize()
                         ) {
                             composable(ROUTE_HUB) {
+                                val dashboardRecentCommands = remember(uiState.recentCommands, uiState.favoriteCommands) {
+                                    uiState.recentCommands.ifEmpty { uiState.favoriteCommands }.take(3)
+                                }
+                                val dashboardPinnedNotes = remember(uiState.allNotes) {
+                                    uiState.allNotes.filter { it.isPinned }.take(3)
+                                }
                                 HubDashboardScreen(
                                     catalogVersion = uiState.settings.catalogVersion,
                                     themeMode = uiState.settings.themeMode,
@@ -1010,7 +1016,18 @@ fun ITCommandsApp(
                                     compactCardDensity = uiState.settings.compactCardDensity,
                                     onOpenGlobalSearch = { showGlobalSearchDialog = true },
                                     navigationDisplayMode = uiState.settings.navigationDisplayMode,
-                                    onChangeNavigationDisplayMode = viewModel::setNavigationDisplayMode
+                                    onChangeNavigationDisplayMode = viewModel::setNavigationDisplayMode,
+                                    recentCommands = dashboardRecentCommands,
+                                    pinnedNotes = dashboardPinnedNotes,
+                                    onOpenRecentCommand = { cmd ->
+                                        viewModel.setHighlightedCommand(cmd.id)
+                                        navController.navigate("category_detail/${cmd.categoryId}") {
+                                            launchSingleTop = true
+                                        }
+                                    },
+                                    onOpenPinnedNote = { note ->
+                                        openEditNote(note)
+                                    }
                                 )
                             }
 

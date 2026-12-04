@@ -24,13 +24,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -134,7 +135,8 @@ fun Soft3DIconBadge(
 }
 
 /**
- * Tactile Soft 3D section card for the Central Dashboard.
+ * Standard Material 3 ElevatedCard section tile for the Central Dashboard.
+ * Uses Material 3 surfaceContainer color roles and lightweight 0.97f press scale.
  */
 @Composable
 fun HubSectionCard(
@@ -153,19 +155,34 @@ fun HubSectionCard(
     val isPressed by interactionSource.collectIsPressedAsState()
 
     val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.965f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        targetValue = if (isPressed) 0.97f else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
         label = "hub_card_scale"
     )
-    val cardElevation by animateDpAsState(
-        targetValue = if (isPressed) 4.dp else if (isCompact) 8.dp else 11.dp,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "hub_card_elev"
-    )
 
-    val cardShape = RoundedCornerShape(if (isCompact) 20.dp else Soft3DDefaults.CardCornerRadius)
+    val cardShape = RoundedCornerShape(if (isCompact) 18.dp else 22.dp)
 
-    Box(
+    ElevatedCard(
+        onClick = onClick,
+        interactionSource = interactionSource,
+        shape = cardShape,
+        colors = CardDefaults.elevatedCardColors(
+            containerColor = if (isCompact) {
+                MaterialTheme.colorScheme.surfaceContainerLow
+            } else {
+                MaterialTheme.colorScheme.surfaceContainer
+            },
+            contentColor = MaterialTheme.colorScheme.onSurface
+        ),
+        elevation = CardDefaults.elevatedCardElevation(
+            defaultElevation = if (isCompact) 2.dp else 4.dp,
+            pressedElevation = 1.dp,
+            focusedElevation = 4.dp,
+            hoveredElevation = 6.dp
+        ),
         modifier = modifier
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
@@ -173,43 +190,13 @@ fun HubSectionCard(
                 scaleX = scale
                 scaleY = scale
             }
-            .shadow(
-                elevation = cardElevation,
-                shape = cardShape,
-                ambientColor = style.accent.copy(alpha = if (cloudTokens.isDark) 0.30f else 0.18f),
-                spotColor = style.accent.copy(alpha = if (cloudTokens.isDark) 0.38f else 0.24f)
-            )
-            .clip(cardShape)
-            .background(
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        cloudTokens.cloudSurface,
-                        cloudTokens.cloudSurfaceElevated
-                    )
-                )
-            )
-            .border(
-                width = 1.dp,
-                brush = Brush.verticalGradient(
-                    colors = listOf(
-                        cloudTokens.cloudHighlightRim,
-                        style.accent.copy(alpha = if (cloudTokens.isDark) 0.34f else 0.20f)
-                    )
-                ),
-                shape = cardShape
-            )
-            .clickable(
-                interactionSource = interactionSource,
-                indication = ripple(color = style.accent),
-                role = Role.Button,
-                onClick = onClick
-            )
             .testTag(testTag)
-            .padding(if (isCompact) 11.dp else 16.dp)
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(if (isCompact) 8.dp else 12.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(if (isCompact) 12.dp else 14.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isCompact) 8.dp else 10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -220,16 +207,16 @@ fun HubSectionCard(
                     icon = icon,
                     contentDescription = titleFa,
                     style = style,
-                    size = if (isCompact) 44.dp else 56.dp,
-                    iconSize = if (isCompact) 22.dp else 28.dp,
-                    cornerRadius = if (isCompact) 14.dp else Soft3DDefaults.IconCornerRadius,
+                    size = if (isCompact) 42.dp else 48.dp,
+                    iconSize = if (isCompact) 21.dp else 24.dp,
+                    cornerRadius = if (isCompact) 13.dp else 15.dp,
                     isPressed = isPressed
                 )
 
                 if (!badgeText.isNullOrBlank()) {
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = style.accent.copy(alpha = if (cloudTokens.isDark) 0.20f else 0.11f),
+                        color = style.accent.copy(alpha = if (cloudTokens.isDark) 0.22f else 0.12f),
                         border = BorderStroke(0.8.dp, style.accent.copy(alpha = 0.28f))
                     ) {
                         Text(
@@ -240,8 +227,8 @@ fun HubSectionCard(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(
-                                horizontal = if (isCompact) 7.dp else 9.dp,
-                                vertical = if (isCompact) 3.dp else 4.dp
+                                horizontal = 8.dp,
+                                vertical = 3.dp
                             )
                         )
                     }
@@ -254,7 +241,7 @@ fun HubSectionCard(
                     style = if (isCompact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
