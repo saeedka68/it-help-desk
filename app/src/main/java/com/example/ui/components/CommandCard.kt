@@ -195,7 +195,7 @@ fun CommandCard(
                         )
                     }
 
-                    if (item.isCustom && onDelete != null) {
+                    if (onDelete != null) {
                         IconButton(
                             onClick = { onDelete(item) },
                             modifier = Modifier

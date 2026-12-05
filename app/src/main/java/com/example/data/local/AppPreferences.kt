@@ -147,6 +147,7 @@ class AppPreferences(private val context: Context) {
         val LAST_DISMISSED_UPDATE_VERSION = stringPreferencesKey("last_dismissed_update_version")
         val LAST_DISMISSED_APP_VERSION_CODE = intPreferencesKey("last_dismissed_app_version_code")
         val CHECKLISTS_STARTER_SEEDED = booleanPreferencesKey("checklists_starter_seeded")
+        val CATALOG_STARTER_SEEDED = booleanPreferencesKey("catalog_starter_seeded")
         // Selective Sync keys
         val SELECTIVE_SYNC_FILE_PATH = stringPreferencesKey("selective_sync_github_file_path")
         val LAST_SELECTIVE_SYNC_SHA = stringPreferencesKey("last_selective_sync_github_file_sha")
@@ -293,6 +294,16 @@ class AppPreferences(private val context: Context) {
     suspend fun markChecklistsStarterSeeded() {
         context.dataStore.edit { prefs ->
             prefs[Keys.CHECKLISTS_STARTER_SEEDED] = true
+        }
+    }
+
+    suspend fun isCatalogStarterSeeded(): Boolean {
+        return context.dataStore.data.first()[Keys.CATALOG_STARTER_SEEDED] ?: false
+    }
+
+    suspend fun markCatalogStarterSeeded() {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.CATALOG_STARTER_SEEDED] = true
         }
     }
 

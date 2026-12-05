@@ -92,6 +92,7 @@ import com.example.data.local.AttachmentEntity
 import com.example.data.local.CommandCategoryEntity
 import com.example.data.local.CommandDraftDto
 import com.example.data.local.CommandItemEntity
+import com.example.ui.CategoryWithCount
 import com.example.ui.HomeFilter
 import com.example.ui.MainUiState
 import com.example.ui.components.CloudCategoryButton
@@ -113,6 +114,7 @@ fun HomeScreen(
     onOpenOnlineUpdate: () -> Unit,
     onOpenAddCommand: () -> Unit,
     onOpenAddCategory: () -> Unit,
+    onDeleteCategory: (CommandCategoryEntity) -> Unit = {},
     onCopyCommand: (CommandItemEntity) -> Unit,
     onShareCommand: (CommandItemEntity) -> Unit,
     onToggleFavorite: (CommandItemEntity) -> Unit,
@@ -150,6 +152,19 @@ fun HomeScreen(
     }
 
     var showAboutDialog by remember { mutableStateOf(false) }
+    var deleteCategoryTarget by remember { mutableStateOf<CategoryWithCount?>(null) }
+
+    deleteCategoryTarget?.let { target ->
+        DeleteCategoryConfirmDialog(
+            category = target.category,
+            commandCount = target.commandCount,
+            onConfirm = {
+                deleteCategoryTarget = null
+                onDeleteCategory(target.category)
+            },
+            onDismiss = { deleteCategoryTarget = null }
+        )
+    }
 
     if (showAboutDialog) {
         AlertDialog(
@@ -508,17 +523,58 @@ fun HomeScreen(
                     }
 
                     // Cloud Category Buttons
-                    itemsIndexed(
-                        items = uiState.categories,
-                        key = { _, item -> item.category.id }
-                    ) { index, item ->
-                        CloudCategoryButton(
-                            category = item.category,
-                            commandCount = item.commandCount,
-                            orderBadge = index + 1,
-                            onClick = { onCategoryClick(item.category.id) },
-                            modifier = Modifier.testTag("category_cloud_btn_${item.category.id}")
-                        )
+                    if (uiState.categories.isEmpty()) {
+                        item(span = { GridItemSpan(columns) }) {
+                            CloudSurfaceCard(
+                                cornerRadius = 26.dp,
+                                elevation = 8.dp
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(24.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Cloud,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(48.dp)
+                                    )
+                                    Text(
+                                        text = "هیچ دسته‌بندی در کاتالوگ باقی نمانده است",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "می‌توانید دسته‌بندی جدیدی بسازید یا از بخش تنظیمات کاتالوگ پیش‌فرض را بازیابی کنید.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    CloudPillButton(
+                                        text = "ایجاد دسته‌بندی جدید",
+                                        icon = Icons.Rounded.CreateNewFolder,
+                                        isCompact = true,
+                                        onClick = onOpenAddCategory
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        itemsIndexed(
+                            items = uiState.categories,
+                            key = { _, item -> item.category.id }
+                        ) { index, item ->
+                            CloudCategoryButton(
+                                category = item.category,
+                                commandCount = item.commandCount,
+                                orderBadge = index + 1,
+                                onClick = { onCategoryClick(item.category.id) },
+                                onDeleteClick = { deleteCategoryTarget = item },
+                                modifier = Modifier.testTag("category_cloud_btn_${item.category.id}")
+                            )
+                        }
                     }
                 }
             } else {
@@ -759,26 +815,15 @@ fun CategoryDetailScreen(
     val accent = Color(category.accentHex)
 
     if (showDeleteConfirm) {
-        AlertDialog(
-            onDismissRequest = { showDeleteConfirm = false },
-            title = { Text("حذف دسته‌بندی سفارشی") },
-            text = { Text("آیا مطمئن هستید که می‌خواهید دسته‌بندی «${category.titleFa}» و تمام دستورات داخل آن را حذف کنید؟") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showDeleteConfirm = false
-                        onDeleteCategory(category)
-                        onBack()
-                    }
-                ) {
-                    Text("حذف", color = MaterialTheme.colorScheme.error)
-                }
+        DeleteCategoryConfirmDialog(
+            category = category,
+            commandCount = commands.size,
+            onConfirm = {
+                showDeleteConfirm = false
+                onDeleteCategory(category)
+                onBack()
             },
-            dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) {
-                    Text("انصراف")
-                }
-            }
+            onDismiss = { showDeleteConfirm = false }
         )
     }
 
@@ -852,17 +897,17 @@ fun CategoryDetailScreen(
                         }
                     }
 
-                    if (category.isCustom) {
-                        IconButton(
-                            onClick = { showDeleteConfirm = true },
-                            modifier = Modifier.minimumInteractiveComponentSize()
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.DeleteOutline,
-                                contentDescription = stringResource(R.string.cd_delete),
-                                tint = MaterialTheme.colorScheme.error
-                            )
-                        }
+                    IconButton(
+                        onClick = { showDeleteConfirm = true },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("category_detail_delete_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = stringResource(R.string.cd_delete),
+                            tint = MaterialTheme.colorScheme.error
+                        )
                     }
                 }
 
@@ -983,4 +1028,60 @@ fun EmptyCommandsPlaceholder(
             onClick = onAddCommand
         )
     }
+}
+
+@Composable
+private fun DeleteCategoryConfirmDialog(
+    category: CommandCategoryEntity,
+    commandCount: Int,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val warningBody = buildString {
+        if (commandCount > 0) {
+            append("هشدار: این دسته‌بندی دارای $commandCount دستور است. با حذف «${category.titleFa}»، تمام دستورات داخل آن نیز حذف خواهند شد.")
+        } else {
+            append("آیا مطمئن هستید که می‌خواهید دسته‌بندی «${category.titleFa}» را حذف کنید؟")
+        }
+        if (!category.isCustom) {
+            append("\n\nاین بخش جزو دسته‌بندی‌های پیش‌فرض برنامه است.")
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.DeleteOutline,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error
+            )
+        },
+        title = {
+            Text(
+                text = if (category.isCustom) "حذف دسته‌بندی سفارشی" else "حذف دسته‌بندی کاتالوگ"
+            )
+        },
+        text = { Text(text = warningBody) },
+        confirmButton = {
+            TextButton(
+                onClick = onConfirm,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("confirm_delete_category_btn")
+            ) {
+                Text("حذف دسته‌بندی", color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("cancel_delete_category_btn")
+            ) {
+                Text("انصراف")
+            }
+        }
+    )
 }

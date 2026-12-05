@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.ContactPhone
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Lan
@@ -54,6 +55,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -1085,6 +1087,10 @@ fun ITCommandsApp(
                                     onOpenAddCategory = {
                                         editingCategoryId = null
                                         showCategoryEditor = true
+                                    },
+                                    onDeleteCategory = { cat ->
+                                        viewModel.deleteCategory(cat.id)
+                                        showToastMessage("دسته‌بندی «${cat.titleFa}» حذف شد")
                                     },
                                     onCopyCommand = { cmd ->
                                         viewModel.markCopied(cmd.id)
@@ -2324,21 +2330,46 @@ fun ITCommandsApp(
     deleteCommandTarget?.let { cmd ->
         AlertDialog(
             onDismissRequest = { deleteCommandTarget = null },
-            title = { Text("حذف دستور سفارشی") },
-            text = { Text("آیا می‌خواهید دستور «${cmd.titleFa}» را حذف کنید؟") },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.DeleteOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error
+                )
+            },
+            title = {
+                Text(if (cmd.isCustom) "حذف دستور سفارشی" else "حذف دستور از کاتالوگ")
+            },
+            text = {
+                Text(
+                    if (cmd.isCustom) {
+                        "آیا مطمئن هستید که می‌خواهید دستور «${cmd.titleFa}» را حذف کنید؟"
+                    } else {
+                        "آیا مطمئن هستید که می‌خواهید دستور پیش‌فرض «${cmd.titleFa}» را از فهرست حذف کنید؟"
+                    }
+                )
+            },
             confirmButton = {
                 TextButton(
                     onClick = {
                         viewModel.deleteCommand(cmd.id)
                         deleteCommandTarget = null
-                        showToastMessage("دستور حذف شد")
-                    }
+                        showToastMessage("دستور «${cmd.titleFa}» حذف شد")
+                    },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("confirm_delete_command_btn")
                 ) {
                     Text("حذف", color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { deleteCommandTarget = null }) {
+                TextButton(
+                    onClick = { deleteCommandTarget = null },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("cancel_delete_command_btn")
+                ) {
                     Text("انصراف")
                 }
             }

@@ -150,9 +150,14 @@ class CommandRepository(
 
     suspend fun ensureSeeded() {
         withContext(Dispatchers.IO) {
-            if (dao.getCategoryCount() == 0 && dao.getCommandCount() == 0) {
+            val hasData = dao.getCategoryCount() > 0 || dao.getCommandCount() > 0
+            val alreadySeeded = preferences.isCatalogStarterSeeded()
+            if (!hasData && !alreadySeeded) {
                 dao.upsertCategories(SeedCatalog.categories)
                 dao.upsertCommands(SeedCatalog.commands)
+                preferences.markCatalogStarterSeeded()
+            } else if (hasData && !alreadySeeded) {
+                preferences.markCatalogStarterSeeded()
             }
         }
     }
@@ -303,7 +308,14 @@ class CommandRepository(
 
     suspend fun deleteCategory(categoryId: String) {
         withContext(Dispatchers.IO) {
+            val commandsInCategory = dao.getAllCommandsOnce().filter { it.categoryId == categoryId }
+            commandsInCategory.forEach { cmd ->
+                val attached = dao.getAttachmentsForCommandOnce(cmd.id)
+                attached.forEach { AttachmentStorage.deleteLocalFile(it.localPath) }
+                dao.deleteAttachmentsForCommand(cmd.id)
+            }
             dao.deleteCustomCategoryWithCommands(categoryId)
+            preferences.markCatalogStarterSeeded()
             preferences.markLocalChangesPending(true)
             preferences.markSelectiveSyncChangesPending(true)
         }
@@ -1415,6 +1427,7 @@ class CommandRepository(
         withContext(Dispatchers.IO) {
             createPreSyncSnapshot("بکاپ خودکار پیش از بازنشانی به نسخه پایه")
             dao.resetToBundledDefaults(SeedCatalog.categories, SeedCatalog.commands)
+            preferences.markCatalogStarterSeeded()
             preferences.resetCatalogVersion()
             preferences.markSelectiveSyncChangesPending(true)
         }
