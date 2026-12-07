@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.BrokenImage
 import androidx.compose.material.icons.rounded.Cached
 import androidx.compose.material.icons.rounded.CallMerge
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDownload
@@ -283,6 +284,44 @@ fun VaultEntryEditorSheet(
         if (hasUnsavedChanges) showDiscardDialog = true else onDismiss()
     }
 
+    fun submitSave() {
+        if (title.trim().isEmpty()) {
+            validationError = "عنوان حساب نمی‌تواند خالی باشد."
+            return
+        }
+        val finalIps = VaultEntryCodec.normalizeIps(ipRows.map { it.value })
+        val finalPairs = VaultEntryCodec.normalizeCredentialPairs(
+            pairRows.map { VaultCredentialPair(it.username, it.password) }
+        )
+        when {
+            onSaveStructuredWithAttachments != null -> {
+                onSaveStructuredWithAttachments(
+                    editingEntry?.id,
+                    title,
+                    category,
+                    finalIps,
+                    finalPairs,
+                    notes,
+                    attachments
+                )
+            }
+            onSaveStructured != null -> {
+                onSaveStructured(editingEntry?.id, title, category, finalIps, finalPairs, notes)
+            }
+            else -> {
+                onSave?.invoke(
+                    editingEntry?.id,
+                    title,
+                    category,
+                    finalIps.firstOrNull().orEmpty(),
+                    finalPairs.firstOrNull()?.username.orEmpty(),
+                    finalPairs.firstOrNull()?.password.orEmpty(),
+                    notes
+                )
+            }
+        }
+    }
+
     internalPreviewPhoto?.let { previewTarget ->
         VaultPhotoPreviewDialog(
             photo = previewTarget,
@@ -372,15 +411,34 @@ fun VaultEntryEditorSheet(
                         Text(
                             text = if (editingEntry == null) "افزودن حساب جدید" else "ویرایش حساب خزانه",
                             style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
-                        IconButton(
-                            onClick = { requestClose() },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("vault_editor_close_btn")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(imageVector = Icons.Rounded.Close, contentDescription = "بستن")
+                            IconButton(
+                                onClick = { submitSave() },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("vault_editor_header_save_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = if (editingEntry == null) "ذخیره در خزانه" else "ثبت تغییرات",
+                                    tint = accent
+                                )
+                            }
+                            IconButton(
+                                onClick = { requestClose() },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("vault_editor_close_btn")
+                            ) {
+                                Icon(imageVector = Icons.Rounded.Close, contentDescription = "بستن")
+                            }
                         }
                     }
 
@@ -1001,43 +1059,7 @@ fun VaultEntryEditorSheet(
                             text = if (editingEntry == null) "ذخیره در خزانه" else "ثبت تغییرات",
                             icon = Icons.Rounded.Save,
                             containerColor = accent,
-                            onClick = {
-                                if (title.trim().isEmpty()) {
-                                    validationError = "عنوان حساب نمی‌تواند خالی باشد."
-                                    return@CloudPillButton
-                                }
-                                val finalIps = VaultEntryCodec.normalizeIps(ipRows.map { it.value })
-                                val finalPairs = VaultEntryCodec.normalizeCredentialPairs(
-                                    pairRows.map { VaultCredentialPair(it.username, it.password) }
-                                )
-                                when {
-                                    onSaveStructuredWithAttachments != null -> {
-                                        onSaveStructuredWithAttachments(
-                                            editingEntry?.id,
-                                            title,
-                                            category,
-                                            finalIps,
-                                            finalPairs,
-                                            notes,
-                                            attachments
-                                        )
-                                    }
-                                    onSaveStructured != null -> {
-                                        onSaveStructured(editingEntry?.id, title, category, finalIps, finalPairs, notes)
-                                    }
-                                    else -> {
-                                        onSave?.invoke(
-                                            editingEntry?.id,
-                                            title,
-                                            category,
-                                            finalIps.firstOrNull().orEmpty(),
-                                            finalPairs.firstOrNull()?.username.orEmpty(),
-                                            finalPairs.firstOrNull()?.password.orEmpty(),
-                                            notes
-                                        )
-                                    }
-                                }
-                            },
+                            onClick = { submitSave() },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("vault_editor_save_btn")
