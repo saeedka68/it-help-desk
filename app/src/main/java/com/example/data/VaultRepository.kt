@@ -15,6 +15,7 @@ import com.example.data.local.VaultEntryCodec
 import com.example.data.local.VaultEntryEntity
 import com.example.data.local.VaultImportPreparedRow
 import com.example.data.local.VaultJsonImportSummary
+import com.example.data.local.VaultPhotoAttachmentCodec
 import com.example.data.local.VaultSnapshotStorage
 import com.example.data.local.WorkspaceImportApplySummary
 import com.example.data.remote.GitHubPutContentRequestDto
@@ -109,7 +110,8 @@ class VaultRepository(
         category: String,
         ips: List<String>,
         credentialPairs: List<VaultCredentialPair>,
-        notes: String
+        notes: String,
+        attachmentsJson: String? = null
     ): Result<String> {
         return withContext(Dispatchers.IO) {
             val cleanIps = VaultEntryCodec.normalizeIps(ips)
@@ -122,6 +124,7 @@ class VaultRepository(
             val now = System.currentTimeMillis()
             val cleanExistingId = existingId?.takeIf { it.isNotBlank() }
             val existing = cleanExistingId?.let { dao.getVaultEntryById(it) }
+            val resolvedAttachmentsJson = attachmentsJson ?: existing?.attachmentsJson ?: "[]"
             val entity = VaultEntryEntity(
                 id = existing?.id?.takeIf { it.isNotBlank() } ?: "vault_${UUID.randomUUID()}",
                 title = title.trim(),
@@ -134,11 +137,34 @@ class VaultRepository(
                 updatedAt = now,
                 ipsJson = VaultEntryCodec.encodeIps(cleanIps),
                 credentialsMetaJson = VaultEntryCodec.encodeCredentialsMeta(cleanPairs),
-                encryptedCredentialsJson = multiEncrypted
+                encryptedCredentialsJson = multiEncrypted,
+                attachmentsJson = resolvedAttachmentsJson
             )
             dao.upsertVaultEntry(entity)
             preferences.markVaultChangesPending(true)
             Result.success(entity.id)
+        }
+    }
+
+    suspend fun updateEntryAttachments(
+        entryId: String,
+        attachmentsJson: String
+    ): Result<Unit> {
+        if (entryId.isBlank()) {
+            return Result.failure(IllegalArgumentException("شناسه حساب نامعتبر است."))
+        }
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val existing = dao.getVaultEntryById(entryId)
+                    ?: error("حساب مورد نظر در خزانه یافت نشد.")
+                dao.upsertVaultEntry(
+                    existing.copy(
+                        attachmentsJson = attachmentsJson,
+                        updatedAt = System.currentTimeMillis()
+                    )
+                )
+                preferences.markVaultChangesPending(true)
+            }
         }
     }
 
@@ -300,7 +326,8 @@ class VaultRepository(
                                 updatedAt = now + idx,
                                 ipsJson = VaultEntryCodec.encodeIps(incomingIps),
                                 credentialsMetaJson = VaultEntryCodec.encodeCredentialsMeta(incomingPairs),
-                                encryptedCredentialsJson = multiEnc
+                                encryptedCredentialsJson = multiEnc,
+                                attachmentsJson = existing.attachmentsJson
                             )
                             toWriteById[entity.id] = entity
                             workingExisting[entity.id] = entity
@@ -336,7 +363,8 @@ class VaultRepository(
                                 updatedAt = now + idx,
                                 ipsJson = VaultEntryCodec.encodeIps(mergedIps),
                                 credentialsMetaJson = VaultEntryCodec.encodeCredentialsMeta(mergedPairs),
-                                encryptedCredentialsJson = multiEnc
+                                encryptedCredentialsJson = multiEnc,
+                                attachmentsJson = existing.attachmentsJson
                             )
                             toWriteById[entity.id] = entity
                             workingExisting[entity.id] = entity
@@ -461,6 +489,9 @@ class VaultRepository(
             }
             val mergedPairs = VaultEntryCodec.normalizeCredentialPairs(collectedPairs)
             val mergedNotes = VaultEntryCodec.mergeNotes(orderedEntries.map { it.notes })
+            val mergedAttachments = orderedEntries
+                .flatMap { VaultPhotoAttachmentCodec.extractAttachments(it) }
+                .distinctBy { it.id }
             val resolvedCategory = mergedCategory?.trim()
                 ?: primaryEntry.category.ifBlank {
                     orderedEntries.firstOrNull { it.category.isNotBlank() }?.category.orEmpty()
@@ -485,7 +516,8 @@ class VaultRepository(
                 updatedAt = now,
                 ipsJson = VaultEntryCodec.encodeIps(mergedIps),
                 credentialsMetaJson = VaultEntryCodec.encodeCredentialsMeta(mergedPairs),
-                encryptedCredentialsJson = multiEnc
+                encryptedCredentialsJson = multiEnc,
+                attachmentsJson = VaultPhotoAttachmentCodec.encode(mergedAttachments)
             )
 
             dao.mergeVaultEntriesTransaction(

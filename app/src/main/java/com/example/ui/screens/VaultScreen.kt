@@ -43,6 +43,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.CallMerge
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BrokenImage
 import androidx.compose.material.icons.rounded.CallMerge
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -58,6 +59,7 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SelectAll
@@ -67,6 +69,7 @@ import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -94,6 +97,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -105,9 +109,14 @@ import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.data.local.VaultEntryCodec
 import com.example.data.local.VaultEntryEntity
+import com.example.data.local.VaultPhotoAttachment
+import com.example.data.local.VaultPhotoAttachmentCodec
+import com.example.data.local.VaultPhotoStorage
 import com.example.ui.VaultUiState
 import com.example.ui.components.CloudPillButton
 import com.example.ui.components.CloudSurfaceCard
@@ -156,6 +165,7 @@ fun VaultScreen(
     },
     onOpenExportDialog: (() -> Unit)? = null,
     onSearchFocusChanged: (Boolean) -> Unit = {},
+    onDeleteEntryPhoto: ((VaultEntryEntity, VaultPhotoAttachment) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val cloudTokens = LocalCloudTokens.current
@@ -194,6 +204,22 @@ fun VaultScreen(
     var showMergeDialog by remember { mutableStateOf(false) }
     var isMerging by remember { mutableStateOf(false) }
     var showDuplicateReviewSheet by remember { mutableStateOf(false) }
+    var previewPhotoTarget by remember { mutableStateOf<Pair<VaultEntryEntity, VaultPhotoAttachment>?>(null) }
+
+    previewPhotoTarget?.let { (photoEntry, photoItem) ->
+        VaultPhotoPreviewDialog(
+            photo = photoItem,
+            onDismiss = { previewPhotoTarget = null },
+            onDelete = if (onDeleteEntryPhoto != null) {
+                {
+                    onDeleteEntryPhoto(photoEntry, photoItem)
+                    previewPhotoTarget = null
+                }
+            } else {
+                null
+            }
+        )
+    }
 
     if (showDuplicateReviewSheet) {
         if (uiState.duplicateGroups.isNotEmpty()) {
@@ -1071,6 +1097,7 @@ fun VaultScreen(
                         onToggleRevealPair = { pairIdx -> onToggleRevealPairPassword(entry, pairIdx) },
                         onCopyPairUsername = { username -> onCopyPairUsername(entry, username) },
                         onCopyPairPassword = { pairIdx -> onCopyPairPassword(entry, pairIdx) },
+                        onOpenPhoto = { photo -> previewPhotoTarget = entry to photo },
                         onEdit = { onEditEntry(entry) },
                         onDelete = { deleteTarget = entry }
                     )
@@ -1224,9 +1251,11 @@ private fun VaultEntryCard(
     onToggleRevealPair: (Int) -> Unit,
     onCopyPairUsername: (String) -> Unit,
     onCopyPairPassword: (Int) -> Unit,
+    onOpenPhoto: (VaultPhotoAttachment) -> Unit = {},
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val context = LocalContext.current
     val dateLabel = remember(entry.updatedAt) {
         SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.getDefault()).format(Date(entry.updatedAt))
     }
@@ -1235,6 +1264,9 @@ private fun VaultEntryCard(
     }
     val credentialMetas = remember(entry.id, entry.username, entry.encryptedPassword, entry.credentialsMetaJson) {
         VaultEntryCodec.extractCredentialMetas(entry)
+    }
+    val photoAttachments = remember(entry.id, entry.attachmentsJson) {
+        VaultPhotoAttachmentCodec.extractAttachments(entry)
     }
 
     CloudSurfaceCard(
@@ -1608,6 +1640,97 @@ private fun VaultEntryCard(
                     maxLines = 5,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+
+            if (photoAttachments.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PhotoLibrary,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "تصاویر پیوست (${VaultEntryCodec.toPersianDigits(photoAttachments.size)})",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        photoAttachments.forEach { photo ->
+                            val resolvedFile = remember(photo.id, photo.fileName) {
+                                VaultPhotoStorage.resolvePhotoFile(context, photo)
+                            }
+                            val exists = remember(resolvedFile) {
+                                resolvedFile != null && resolvedFile.exists() && resolvedFile.length() > 0L
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                border = BorderStroke(0.9.dp, accent.copy(alpha = 0.32f)),
+                                shadowElevation = 2.dp,
+                                modifier = Modifier
+                                    .size(width = 96.dp, height = 74.dp)
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { onOpenPhoto(photo) }
+                                    .testTag("vault_card_photo_${entry.id}_${photo.id}")
+                            ) {
+                                Box(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (exists && resolvedFile != null) {
+                                        AsyncImage(
+                                            model = ImageRequest.Builder(context)
+                                                .data(resolvedFile)
+                                                .size(256)
+                                                .crossfade(true)
+                                                .build(),
+                                            contentDescription = photo.displayName,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Rounded.BrokenImage,
+                                            contentDescription = "تصویر یافت نشد",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color.Black.copy(alpha = 0.52f),
+                                        modifier = Modifier
+                                            .align(Alignment.BottomEnd)
+                                            .padding(4.dp)
+                                            .size(22.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.ZoomIn,
+                                                contentDescription = "مشاهده تصویر",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             Text(

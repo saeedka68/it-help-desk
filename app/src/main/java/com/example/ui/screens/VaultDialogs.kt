@@ -3,11 +3,14 @@ package com.example.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,16 +21,21 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.CallMerge
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.BrokenImage
+import androidx.compose.material.icons.rounded.Cached
 import androidx.compose.material.icons.rounded.CallMerge
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -39,8 +47,10 @@ import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Sync
@@ -48,6 +58,7 @@ import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -70,6 +81,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -77,8 +89,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -90,6 +108,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.data.local.AppSettings
 import com.example.data.local.CsvVaultParser
 import com.example.data.local.DuplicateGroup
@@ -104,6 +124,8 @@ import com.example.data.local.VaultEntryCodec
 import com.example.data.local.VaultEntryEntity
 import com.example.data.local.VaultImportPreparedRow
 import com.example.data.local.VaultJsonImportSummary
+import com.example.data.local.VaultPhotoAttachment
+import com.example.data.local.VaultPhotoStorage
 import com.example.data.local.WorkspaceCsvJsonExchange
 import com.example.ui.VaultSyncUiState
 import com.example.ui.components.CloudPillButton
@@ -141,6 +163,13 @@ fun VaultEntryEditorSheet(
     initialPlainPassword: String = "",
     initialIps: List<String>? = null,
     initialCredentialPairs: List<VaultCredentialPair>? = null,
+    initialAttachments: List<VaultPhotoAttachment> = emptyList(),
+    attachments: List<VaultPhotoAttachment> = initialAttachments,
+    isPickingPhoto: Boolean = false,
+    onAddPhotoClick: (() -> Unit)? = null,
+    onReplacePhotoClick: ((VaultPhotoAttachment) -> Unit)? = null,
+    onRemovePhotoClick: ((VaultPhotoAttachment) -> Unit)? = null,
+    onPreviewPhotoClick: ((VaultPhotoAttachment) -> Unit)? = null,
     onDismiss: () -> Unit,
     onSave: ((
         existingId: String?,
@@ -158,8 +187,18 @@ fun VaultEntryEditorSheet(
         ips: List<String>,
         credentialPairs: List<VaultCredentialPair>,
         notes: String
+    ) -> Unit)? = null,
+    onSaveStructuredWithAttachments: ((
+        existingId: String?,
+        title: String,
+        category: String,
+        ips: List<String>,
+        credentialPairs: List<VaultCredentialPair>,
+        notes: String,
+        attachments: List<VaultPhotoAttachment>
     ) -> Unit)? = null
 ) {
+    val context = LocalContext.current
     val cloudTokens = LocalCloudTokens.current
     val accent = cloudTokens.navVaultAccent
     val entityKey = editingEntry?.id ?: "new"
@@ -216,8 +255,18 @@ fun VaultEntryEditorSheet(
 
     var validationError by rememberSaveable(entityKey) { mutableStateOf<String?>(null) }
     var showDiscardDialog by rememberSaveable(entityKey) { mutableStateOf(false) }
+    var internalPreviewPhoto by remember(entityKey) { mutableStateOf<VaultPhotoAttachment?>(null) }
 
-    val hasUnsavedChanges by remember(entityKey, initTitle, initCat, resolvedInitIps, resolvedInitPairs, initNotes) {
+    val hasUnsavedChanges by remember(
+        entityKey,
+        initTitle,
+        initCat,
+        resolvedInitIps,
+        resolvedInitPairs,
+        initNotes,
+        initialAttachments,
+        attachments
+    ) {
         derivedStateOf {
             val currentIps = ipRows.map { it.value }
             val currentPairs = pairRows.map { VaultCredentialPair(it.username, it.password) }
@@ -225,12 +274,28 @@ fun VaultEntryEditorSheet(
                 category != initCat ||
                 currentIps != resolvedInitIps ||
                 currentPairs != resolvedInitPairs ||
-                notes != initNotes
+                notes != initNotes ||
+                attachments != initialAttachments
         }
     }
 
     fun requestClose() {
         if (hasUnsavedChanges) showDiscardDialog = true else onDismiss()
+    }
+
+    internalPreviewPhoto?.let { previewTarget ->
+        VaultPhotoPreviewDialog(
+            photo = previewTarget,
+            onDismiss = { internalPreviewPhoto = null },
+            onDelete = if (onRemovePhotoClick != null) {
+                {
+                    onRemovePhotoClick(previewTarget)
+                    internalPreviewPhoto = null
+                }
+            } else {
+                null
+            }
+        )
     }
 
     Dialog(
@@ -272,6 +337,9 @@ fun VaultEntryEditorSheet(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.48f))
+                .imePadding()
+                .navigationBarsPadding()
+                .padding(top = 20.dp)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null
@@ -286,23 +354,18 @@ fun VaultEntryEditorSheet(
                 modifier = Modifier
                     .widthIn(max = 620.dp)
                     .fillMaxWidth()
-                    .heightIn(max = 720.dp)
+                    .heightIn(max = 760.dp)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
                     ) { /* Consume inner clicks */ }
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .imePadding()
-                        .padding(horizontal = 20.dp, vertical = 18.dp)
-                        .navigationBarsPadding(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    // Pinned Header
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -320,6 +383,21 @@ fun VaultEntryEditorSheet(
                             Icon(imageVector = Icons.Rounded.Close, contentDescription = "بستن")
                         }
                     }
+
+                    HorizontalDivider(
+                        thickness = 0.8.dp,
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
+                    )
+
+                    // Scrollable Form Body (always leaves header and bottom Save bar accessible)
+                    Column(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
 
                     OutlinedTextField(
                         value = title,
@@ -686,45 +764,463 @@ fun VaultEntryEditorSheet(
                             .testTag("vault_editor_notes")
                     )
 
-                    if (!validationError.isNullOrBlank()) {
-                        Text(
-                            text = validationError.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
-
-                    CloudPillButton(
-                        text = if (editingEntry == null) "ذخیره در خزانه" else "ثبت تغییرات",
-                        icon = Icons.Rounded.Save,
-                        containerColor = accent,
-                        onClick = {
-                            if (title.trim().isEmpty()) {
-                                validationError = "عنوان حساب نمی‌تواند خالی باشد."
-                                return@CloudPillButton
-                            }
-                            val finalIps = VaultEntryCodec.normalizeIps(ipRows.map { it.value })
-                            val finalPairs = VaultEntryCodec.normalizeCredentialPairs(
-                                pairRows.map { VaultCredentialPair(it.username, it.password) }
-                            )
-                            if (onSaveStructured != null) {
-                                onSaveStructured(editingEntry?.id, title, category, finalIps, finalPairs, notes)
-                            } else {
-                                onSave?.invoke(
-                                    editingEntry?.id,
-                                    title,
-                                    category,
-                                    finalIps.firstOrNull().orEmpty(),
-                                    finalPairs.firstOrNull()?.username.orEmpty(),
-                                    finalPairs.firstOrNull()?.password.orEmpty(),
-                                    notes
-                                )
-                            }
-                        },
+                    // Photo Attachments Section (e.g., Bank Card / Credential Photos)
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.32f),
+                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("vault_editor_save_btn")
+                            .testTag("vault_editor_photos_section")
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PhotoLibrary,
+                                        contentDescription = null,
+                                        tint = accent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = if (attachments.isEmpty()) {
+                                            "تصاویر پیوست (اختیاری)"
+                                        } else {
+                                            "تصاویر پیوست (${VaultEntryCodec.toPersianDigits(attachments.size)})"
+                                        },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                if (onAddPhotoClick != null) {
+                                    TextButton(
+                                        onClick = onAddPhotoClick,
+                                        enabled = !isPickingPhoto,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("vault_editor_add_photo_btn")
+                                    ) {
+                                        if (isPickingPhoto) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("در حال ذخیره...")
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Rounded.AddPhotoAlternate,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("افزودن عکس")
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (attachments.isEmpty()) {
+                                Text(
+                                    text = "می‌توانید تصویر کارت بانکی، مدرک یا مشخصات حساب را به‌صورت محلی و خارج از همگام‌سازی گیت‌هاب پیوست کنید.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    attachments.forEach { photo ->
+                                        key(photo.id) {
+                                            val resolvedFile = remember(photo.id, photo.fileName) {
+                                                VaultPhotoStorage.resolvePhotoFile(context, photo)
+                                            }
+                                            val exists = remember(resolvedFile) {
+                                                resolvedFile != null && resolvedFile.exists() && resolvedFile.length() > 0L
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(16.dp),
+                                                color = MaterialTheme.colorScheme.surface,
+                                                border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+                                                shadowElevation = 3.dp,
+                                                modifier = Modifier
+                                                    .width(136.dp)
+                                                    .testTag("vault_editor_photo_card_${photo.id}")
+                                            ) {
+                                                Column(modifier = Modifier.fillMaxWidth()) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .height(92.dp)
+                                                            .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
+                                                            .clickable {
+                                                                if (onPreviewPhotoClick != null) {
+                                                                    onPreviewPhotoClick(photo)
+                                                                } else {
+                                                                    internalPreviewPhoto = photo
+                                                                }
+                                                            }
+                                                            .testTag("vault_editor_photo_thumb_${photo.id}"),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        if (exists && resolvedFile != null) {
+                                                            AsyncImage(
+                                                                model = ImageRequest.Builder(context)
+                                                                    .data(resolvedFile)
+                                                                    .size(320)
+                                                                    .crossfade(true)
+                                                                    .build(),
+                                                                contentDescription = photo.displayName,
+                                                                contentScale = ContentScale.Crop,
+                                                                modifier = Modifier.fillMaxSize()
+                                                            )
+                                                        } else {
+                                                            Icon(
+                                                                imageVector = Icons.Rounded.BrokenImage,
+                                                                contentDescription = "تصویر یافت نشد",
+                                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                modifier = Modifier.size(30.dp)
+                                                            )
+                                                        }
+                                                        Surface(
+                                                            shape = CircleShape,
+                                                            color = Color.Black.copy(alpha = 0.52f),
+                                                            modifier = Modifier
+                                                                .align(Alignment.BottomEnd)
+                                                                .padding(6.dp)
+                                                                .size(26.dp)
+                                                        ) {
+                                                            Box(contentAlignment = Alignment.Center) {
+                                                                Icon(
+                                                                    imageVector = Icons.Rounded.ZoomIn,
+                                                                    contentDescription = "بزرگنمایی تصویر",
+                                                                    tint = Color.White,
+                                                                    modifier = Modifier.size(15.dp)
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.SpaceBetween
+                                                    ) {
+                                                        if (onReplacePhotoClick != null) {
+                                                            IconButton(
+                                                                onClick = { onReplacePhotoClick(photo) },
+                                                                enabled = !isPickingPhoto,
+                                                                modifier = Modifier
+                                                                    .minimumInteractiveComponentSize()
+                                                                    .testTag("vault_editor_replace_photo_${photo.id}")
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Rounded.Cached,
+                                                                    contentDescription = "تغییر تصویر ${photo.displayName}",
+                                                                    tint = MaterialTheme.colorScheme.primary,
+                                                                    modifier = Modifier.size(18.dp)
+                                                                )
+                                                            }
+                                                        } else {
+                                                            Spacer(modifier = Modifier.width(4.dp))
+                                                        }
+
+                                                        if (onRemovePhotoClick != null) {
+                                                            IconButton(
+                                                                onClick = { onRemovePhotoClick(photo) },
+                                                                enabled = !isPickingPhoto,
+                                                                modifier = Modifier
+                                                                    .minimumInteractiveComponentSize()
+                                                                    .testTag("vault_editor_remove_photo_${photo.id}")
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Rounded.DeleteOutline,
+                                                                    contentDescription = "حذف تصویر ${photo.displayName}",
+                                                                    tint = MaterialTheme.colorScheme.error,
+                                                                    modifier = Modifier.size(18.dp)
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+                }
+
+                // Pinned Bottom Save Footer (always visible & above soft keyboard)
+                HorizontalDivider(
+                    thickness = 0.8.dp,
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.24f)
+                )
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 2.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (!validationError.isNullOrBlank()) {
+                            Text(
+                                text = validationError.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.testTag("vault_editor_validation_error")
+                            )
+                        }
+
+                        CloudPillButton(
+                            text = if (editingEntry == null) "ذخیره در خزانه" else "ثبت تغییرات",
+                            icon = Icons.Rounded.Save,
+                            containerColor = accent,
+                            onClick = {
+                                if (title.trim().isEmpty()) {
+                                    validationError = "عنوان حساب نمی‌تواند خالی باشد."
+                                    return@CloudPillButton
+                                }
+                                val finalIps = VaultEntryCodec.normalizeIps(ipRows.map { it.value })
+                                val finalPairs = VaultEntryCodec.normalizeCredentialPairs(
+                                    pairRows.map { VaultCredentialPair(it.username, it.password) }
+                                )
+                                when {
+                                    onSaveStructuredWithAttachments != null -> {
+                                        onSaveStructuredWithAttachments(
+                                            editingEntry?.id,
+                                            title,
+                                            category,
+                                            finalIps,
+                                            finalPairs,
+                                            notes,
+                                            attachments
+                                        )
+                                    }
+                                    onSaveStructured != null -> {
+                                        onSaveStructured(editingEntry?.id, title, category, finalIps, finalPairs, notes)
+                                    }
+                                    else -> {
+                                        onSave?.invoke(
+                                            editingEntry?.id,
+                                            title,
+                                            category,
+                                            finalIps.firstOrNull().orEmpty(),
+                                            finalPairs.firstOrNull()?.username.orEmpty(),
+                                            finalPairs.firstOrNull()?.password.orEmpty(),
+                                            notes
+                                        )
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("vault_editor_save_btn")
+                        )
+                    }
+                }
+            }
+            }
+        }
+    }
+}
+
+@Composable
+fun VaultPhotoPreviewDialog(
+    photo: VaultPhotoAttachment,
+    onDismiss: () -> Unit,
+    onDelete: (() -> Unit)? = null
+) {
+    val context = LocalContext.current
+    val cloudTokens = LocalCloudTokens.current
+    val resolvedFile = remember(photo.id, photo.fileName) {
+        VaultPhotoStorage.resolvePhotoFile(context, photo)
+    }
+    val exists = remember(resolvedFile) {
+        resolvedFile != null && resolvedFile.exists() && resolvedFile.length() > 0L
+    }
+    var scale by remember(photo.id) { mutableFloatStateOf(1f) }
+    var offset by remember(photo.id) { mutableStateOf(Offset.Zero) }
+    var showDeleteConfirm by remember(photo.id) { mutableStateOf(false) }
+
+    if (showDeleteConfirm && onDelete != null) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("حذف تصویر پیوست") },
+            text = { Text("آیا مطمئن هستید که می‌خواهید تصویر «${photo.displayName}» را حذف کنید؟") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDelete()
+                    },
+                    modifier = Modifier.testTag("vault_photo_confirm_delete_btn")
+                ) {
+                    Text("حذف", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("انصراف")
+                }
+            }
+        )
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(if (cloudTokens.isDark) Color(0xFF060B14) else Color(0xFF0F172A))
+                .testTag("vault_photo_preview_dialog")
+        ) {
+            if (!exists || resolvedFile == null) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ErrorOutline,
+                        contentDescription = null,
+                        tint = Color(0xFFFF8A80),
+                        modifier = Modifier.size(44.dp)
                     )
+                    Text(
+                        text = "فایل تصویر در حافظه داخلی یافت نشد.",
+                        color = Color.White,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            } else {
+                AsyncImage(
+                    model = resolvedFile,
+                    contentDescription = photo.displayName,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(photo.id) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                val nextScale = (scale * zoom).coerceIn(1f, 8f)
+                                scale = nextScale
+                                offset = if (nextScale > 1.01f) {
+                                    Offset(offset.x + pan.x, offset.y + pan.y)
+                                } else {
+                                    Offset.Zero
+                                }
+                            }
+                        }
+                        .pointerInput(photo.id) {
+                            detectTapGestures(
+                                onDoubleTap = {
+                                    if (scale < 2.2f) {
+                                        scale = 2.8f
+                                    } else {
+                                        scale = 1f
+                                        offset = Offset.Zero
+                                    }
+                                }
+                            )
+                        }
+                        .graphicsLayer(
+                            scaleX = scale,
+                            scaleY = scale,
+                            translationX = offset.x,
+                            translationY = offset.y
+                        )
+                )
+            }
+
+            Surface(
+                color = cloudTokens.cloudSurface.copy(alpha = 0.94f),
+                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = photo.displayName,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = VaultPhotoStorage.formatFileSize(photo.sizeBytes),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (onDelete != null) {
+                            IconButton(
+                                onClick = { showDeleteConfirm = true },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("vault_photo_preview_delete_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = "حذف تصویر",
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("vault_photo_preview_close_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "بستن پیش‌نمایش"
+                            )
+                        }
+                    }
                 }
             }
         }

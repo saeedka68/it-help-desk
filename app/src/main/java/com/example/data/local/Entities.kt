@@ -126,7 +126,8 @@ data class VaultEntryEntity(
     val updatedAt: Long = System.currentTimeMillis(),
     val ipsJson: String = "[]",
     val credentialsMetaJson: String = "[]",
-    val encryptedCredentialsJson: String = ""
+    val encryptedCredentialsJson: String = "",
+    val attachmentsJson: String = "[]"
 )
 
 @Entity(

@@ -431,6 +431,8 @@ fun ITCommandsApp(
         context.startActivity(Intent.createChooser(intent, "اشتراک‌گذاری دستور"))
     }
 
+    var pendingVaultReplacePhotoId by remember { mutableStateOf<String?>(null) }
+
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -443,6 +445,27 @@ fun ITCommandsApp(
             ) { res ->
                 res.onSuccess { showToastMessage("تصویر «${it.fileName}» با موفقیت آپلود و ذخیره شد") }
                     .onFailure { showToastMessage("خطا در آپلود تصویر: ${it.localizedMessage}") }
+            }
+        }
+    }
+
+    val vaultPhotoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        vaultViewModel.awaitingExternalPicker = false
+        viewModel.awaitingExternalPicker = false
+        val replaceId = pendingVaultReplacePhotoId
+        pendingVaultReplacePhotoId = null
+        if (uri != null) {
+            vaultViewModel.importVaultPhotoFromUri(uri, replacePhotoId = replaceId) { res ->
+                res.onSuccess { added ->
+                    showToastMessage(
+                        if (replaceId != null) "تصویر «${added.displayName}» جایگزین شد"
+                        else "تصویر «${added.displayName}» پیوست شد"
+                    )
+                }.onFailure { err ->
+                    showToastMessage(err.localizedMessage ?: "خطا در ذخیره تصویر")
+                }
             }
         }
     }
@@ -1548,7 +1571,16 @@ fun ITCommandsApp(
                                         },
                                         onSelectDuplicateGroupForMerge = vaultViewModel::selectDuplicateGroupForMerge,
                                         onOpenExportDialog = { showVaultExportDialog = true },
-                                        onSearchFocusChanged = { focused -> isVaultSearchFocused = focused }
+                                        onSearchFocusChanged = { focused -> isVaultSearchFocused = focused },
+                                        onDeleteEntryPhoto = { entry, photo ->
+                                            vaultViewModel.deletePhotoFromSavedEntry(entry, photo.id) { res ->
+                                                res.onSuccess {
+                                                    showToastMessage("تصویر «${photo.displayName}» حذف شد")
+                                                }.onFailure { err ->
+                                                    showToastMessage(err.localizedMessage ?: "خطا در حذف تصویر")
+                                                }
+                                            }
+                                        }
                                     )
                                 }
 
@@ -2070,15 +2102,36 @@ fun ITCommandsApp(
             initialPlainPassword = session.initialPlainPassword,
             initialIps = session.initialIps,
             initialCredentialPairs = session.initialCredentialPairs,
+            initialAttachments = session.initialAttachments,
+            attachments = session.currentAttachments,
+            isPickingPhoto = session.isPickingPhoto,
+            onAddPhotoClick = {
+                pendingVaultReplacePhotoId = null
+                vaultViewModel.awaitingExternalPicker = true
+                vaultPhotoPickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            },
+            onReplacePhotoClick = { photo ->
+                pendingVaultReplacePhotoId = photo.id
+                vaultViewModel.awaitingExternalPicker = true
+                vaultPhotoPickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            },
+            onRemovePhotoClick = { photo ->
+                vaultViewModel.removeEditorPhoto(photo.id)
+            },
             onDismiss = { vaultViewModel.closeVaultEditor() },
-            onSaveStructured = { existingId, title, category, ips, credentialPairs, notes ->
+            onSaveStructuredWithAttachments = { existingId, title, category, ips, credentialPairs, notes, attachments ->
                 vaultViewModel.saveVaultEntry(
                     existingId = existingId,
                     title = title,
                     category = category,
                     ips = ips,
                     credentialPairs = credentialPairs,
-                    notes = notes
+                    notes = notes,
+                    attachments = attachments
                 ) { res ->
                     res.onSuccess {
                         vaultViewModel.closeVaultEditor()

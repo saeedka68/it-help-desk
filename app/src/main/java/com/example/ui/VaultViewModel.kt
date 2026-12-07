@@ -26,6 +26,9 @@ import com.example.data.local.VaultEntryCodec
 import com.example.data.local.VaultEntryEntity
 import com.example.data.local.VaultImportPreparedRow
 import com.example.data.local.VaultJsonImportSummary
+import com.example.data.local.VaultPhotoAttachment
+import com.example.data.local.VaultPhotoAttachmentCodec
+import com.example.data.local.VaultPhotoStorage
 import com.example.data.local.VaultSnapshotStorage
 import com.example.data.local.WorkspaceCsvJsonExchange
 import com.example.data.local.WorkspaceImportApplySummary
@@ -52,7 +55,11 @@ data class VaultEditorSession(
     val editingEntry: VaultEntryEntity? = null,
     val initialIps: List<String> = listOf(""),
     val initialCredentialPairs: List<VaultCredentialPair> = listOf(VaultCredentialPair()),
-    val initialPlainPassword: String = ""
+    val initialPlainPassword: String = "",
+    val initialAttachments: List<VaultPhotoAttachment> = emptyList(),
+    val currentAttachments: List<VaultPhotoAttachment> = initialAttachments,
+    val stagedNewAttachmentIds: Set<String> = emptySet(),
+    val isPickingPhoto: Boolean = false
 )
 
 data class VaultUiState(
@@ -214,22 +221,33 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     )
 
     fun openNewVaultEditor() {
+        cleanUpUnsavedStagedPhotos(editorSession.value)
         editorSession.value = VaultEditorSession(
             editingEntry = null,
             initialIps = listOf(""),
             initialCredentialPairs = listOf(VaultCredentialPair()),
-            initialPlainPassword = ""
+            initialPlainPassword = "",
+            initialAttachments = emptyList(),
+            currentAttachments = emptyList(),
+            stagedNewAttachmentIds = emptySet(),
+            isPickingPhoto = false
         )
     }
 
     fun openEditVaultEditor(entry: VaultEntryEntity, plainPassword: String) {
+        cleanUpUnsavedStagedPhotos(editorSession.value)
         val ips = VaultEntryCodec.extractIps(entry).ifEmpty { listOf("") }
         val pairs = listOf(VaultCredentialPair(username = entry.username, password = plainPassword))
+        val initPhotos = VaultPhotoAttachmentCodec.extractAttachments(entry)
         editorSession.value = VaultEditorSession(
             editingEntry = entry,
             initialIps = ips,
             initialCredentialPairs = pairs,
-            initialPlainPassword = plainPassword
+            initialPlainPassword = plainPassword,
+            initialAttachments = initPhotos,
+            currentAttachments = initPhotos,
+            stagedNewAttachmentIds = emptySet(),
+            isPickingPhoto = false
         )
     }
 
@@ -238,16 +256,112 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         ips: List<String>,
         credentialPairs: List<VaultCredentialPair>
     ) {
+        cleanUpUnsavedStagedPhotos(editorSession.value)
+        val initPhotos = VaultPhotoAttachmentCodec.extractAttachments(entry)
         editorSession.value = VaultEditorSession(
             editingEntry = entry,
             initialIps = ips.ifEmpty { listOf("") },
             initialCredentialPairs = credentialPairs.ifEmpty { listOf(VaultCredentialPair()) },
-            initialPlainPassword = credentialPairs.firstOrNull()?.password.orEmpty()
+            initialPlainPassword = credentialPairs.firstOrNull()?.password.orEmpty(),
+            initialAttachments = initPhotos,
+            currentAttachments = initPhotos,
+            stagedNewAttachmentIds = emptySet(),
+            isPickingPhoto = false
         )
     }
 
     fun closeVaultEditor() {
+        cleanUpUnsavedStagedPhotos(editorSession.value)
         editorSession.value = null
+    }
+
+    fun importVaultPhotoFromUri(
+        uri: Uri,
+        replacePhotoId: String? = null,
+        onResult: (Result<VaultPhotoAttachment>) -> Unit
+    ) {
+        val currentSession = editorSession.value ?: run {
+            onResult(Result.failure(IllegalStateException("فرم ویرایش حساب باز نیست.")))
+            return
+        }
+        if (currentSession.isPickingPhoto) return
+
+        editorSession.value = currentSession.copy(isPickingPhoto = true)
+        viewModelScope.launch {
+            val copyRes = VaultPhotoStorage.copyUriToInternalStorage(getApplication(), uri)
+            val latestSession = editorSession.value
+            if (latestSession == null) {
+                copyRes.onSuccess { added ->
+                    withContext(Dispatchers.IO) {
+                        VaultPhotoStorage.deletePhotoFile(getApplication(), added)
+                    }
+                }
+                onResult(Result.failure(IllegalStateException("فرم قبل از تکمیل انتخاب تصویر بسته شد.")))
+                return@launch
+            }
+
+            copyRes.onSuccess { newPhoto ->
+                val updatedList = if (replacePhotoId != null) {
+                    val oldIdx = latestSession.currentAttachments.indexOfFirst { it.id == replacePhotoId }
+                    if (oldIdx >= 0) {
+                        val oldPhoto = latestSession.currentAttachments[oldIdx]
+                        if (replacePhotoId in latestSession.stagedNewAttachmentIds) {
+                            withContext(Dispatchers.IO) {
+                                VaultPhotoStorage.deletePhotoFile(getApplication(), oldPhoto)
+                            }
+                        }
+                        latestSession.currentAttachments.toMutableList().apply {
+                            this[oldIdx] = newPhoto
+                        }
+                    } else {
+                        latestSession.currentAttachments + newPhoto
+                    }
+                } else {
+                    latestSession.currentAttachments + newPhoto
+                }
+
+                val updatedStaged = (
+                    if (replacePhotoId != null) latestSession.stagedNewAttachmentIds - replacePhotoId
+                    else latestSession.stagedNewAttachmentIds
+                ) + newPhoto.id
+
+                editorSession.value = latestSession.copy(
+                    currentAttachments = updatedList,
+                    stagedNewAttachmentIds = updatedStaged,
+                    isPickingPhoto = false
+                )
+            }.onFailure {
+                editorSession.value = latestSession.copy(isPickingPhoto = false)
+            }
+            onResult(copyRes)
+        }
+    }
+
+    fun removeEditorPhoto(photoId: String) {
+        val currentSession = editorSession.value ?: return
+        val target = currentSession.currentAttachments.find { it.id == photoId } ?: return
+        val remaining = currentSession.currentAttachments.filterNot { it.id == photoId }
+        val updatedStaged = if (photoId in currentSession.stagedNewAttachmentIds) {
+            viewModelScope.launch(Dispatchers.IO) {
+                VaultPhotoStorage.deletePhotoFile(getApplication(), target)
+            }
+            currentSession.stagedNewAttachmentIds - photoId
+        } else {
+            currentSession.stagedNewAttachmentIds
+        }
+        editorSession.value = currentSession.copy(
+            currentAttachments = remaining,
+            stagedNewAttachmentIds = updatedStaged
+        )
+    }
+
+    private fun cleanUpUnsavedStagedPhotos(session: VaultEditorSession?) {
+        if (session == null || session.stagedNewAttachmentIds.isEmpty()) return
+        val toDelete = session.currentAttachments.filter { it.id in session.stagedNewAttachmentIds }
+        if (toDelete.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            VaultPhotoStorage.deletePhotoFiles(getApplication(), toDelete)
+        }
     }
 
     fun onUnlockSucceeded() {
@@ -262,6 +376,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun lockVault() {
+        cleanUpUnsavedStagedPhotos(editorSession.value)
         isUnlocked.value = false
         revealedPasswords.value = emptyMap()
         revealedPairPasswords.value = emptyMap()
@@ -474,8 +589,11 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         ips: List<String>,
         credentialPairs: List<VaultCredentialPair>,
         notes: String,
+        attachments: List<VaultPhotoAttachment>? = editorSession.value?.currentAttachments,
         onResult: (Result<String>) -> Unit
     ) {
+        val sessionSnapshot = editorSession.value
+        val encodedAttachmentsJson = attachments?.let { VaultPhotoAttachmentCodec.encode(it) }
         viewModelScope.launch {
             val res = repository.saveVaultEntry(
                 existingId = existingId,
@@ -483,8 +601,26 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                 category = category,
                 ips = ips,
                 credentialPairs = credentialPairs,
-                notes = notes
+                notes = notes,
+                attachmentsJson = encodedAttachmentsJson
             )
+            if (res.isSuccess) {
+                val finalIds = attachments.orEmpty().map { it.id }.toSet()
+                val removedInitialPhotos = sessionSnapshot?.initialAttachments
+                    .orEmpty()
+                    .filter { it.id !in finalIds }
+                if (removedInitialPhotos.isNotEmpty()) {
+                    withContext(Dispatchers.IO) {
+                        VaultPhotoStorage.deletePhotoFiles(getApplication(), removedInitialPhotos)
+                    }
+                }
+                editorSession.value?.let { latest ->
+                    editorSession.value = latest.copy(
+                        initialAttachments = attachments ?: latest.currentAttachments,
+                        stagedNewAttachmentIds = emptySet()
+                    )
+                }
+            }
             if (existingId != null) {
                 revealedPasswords.value = revealedPasswords.value - existingId
                 revealedPairPasswords.value = revealedPairPasswords.value - existingId
@@ -493,9 +629,38 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun deletePhotoFromSavedEntry(
+        entry: VaultEntryEntity,
+        photoId: String,
+        onResult: (Result<Unit>) -> Unit
+    ) {
+        val currentPhotos = VaultPhotoAttachmentCodec.extractAttachments(entry)
+        val removed = currentPhotos.find { it.id == photoId }
+        val updatedPhotos = currentPhotos.filterNot { it.id == photoId }
+        val encoded = VaultPhotoAttachmentCodec.encode(updatedPhotos)
+        viewModelScope.launch {
+            val res = repository.updateEntryAttachments(entry.id, encoded)
+            if (res.isSuccess && removed != null) {
+                withContext(Dispatchers.IO) {
+                    VaultPhotoStorage.deletePhotoFile(getApplication(), removed)
+                }
+            }
+            onResult(res)
+        }
+    }
+
     fun deleteVaultEntry(entryId: String) {
+        val photosToDelete = uiState.value.entries
+            .find { it.id == entryId }
+            ?.let { VaultPhotoAttachmentCodec.extractAttachments(it) }
+            .orEmpty()
         viewModelScope.launch {
             repository.deleteVaultEntry(entryId)
+            if (photosToDelete.isNotEmpty()) {
+                withContext(Dispatchers.IO) {
+                    VaultPhotoStorage.deletePhotoFiles(getApplication(), photosToDelete)
+                }
+            }
             revealedPasswords.value = revealedPasswords.value - entryId
             revealedPairPasswords.value = revealedPairPasswords.value - entryId
             selectedEntryIds.value = selectedEntryIds.value - entryId
@@ -565,9 +730,17 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             onResult(Result.success(0))
             return
         }
+        val photosToDelete = uiState.value.entries
+            .filter { it.id in ids }
+            .flatMap { VaultPhotoAttachmentCodec.extractAttachments(it) }
         viewModelScope.launch {
             val res = repository.deleteVaultEntries(ids)
             res.onSuccess {
+                if (photosToDelete.isNotEmpty()) {
+                    withContext(Dispatchers.IO) {
+                        VaultPhotoStorage.deletePhotoFiles(getApplication(), photosToDelete)
+                    }
+                }
                 revealedPasswords.value = revealedPasswords.value.filterKeys { it !in ids }
                 revealedPairPasswords.value = revealedPairPasswords.value.filterKeys { it !in ids }
                 selectedEntryIds.value = emptySet()
@@ -581,6 +754,9 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val res = repository.deleteAllVaultEntries()
             res.onSuccess {
+                withContext(Dispatchers.IO) {
+                    VaultPhotoStorage.deleteAllVaultPhotoFiles(getApplication())
+                }
                 revealedPasswords.value = emptyMap()
                 revealedPairPasswords.value = emptyMap()
                 selectedEntryIds.value = emptySet()
