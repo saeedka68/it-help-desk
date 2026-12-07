@@ -40,6 +40,10 @@
 -keep class com.example.data.local.AppChangelog** { *; }
 -keep class com.example.data.local.ChecklistAttachment** { *; }
 -keep class com.example.data.local.WorkspaceCsvJsonExchange** { *; }
+-keep class com.example.data.local.Project** { *; }
+-keep class com.example.data.local.Task** { *; }
+-keep class com.example.data.local.BackupProject** { *; }
+-keep class com.example.ui.ProjectsTasksViewModel { *; }
 
 # ---------------------------------------------------------------------------
 # Moshi Codegen & Reflection Serialization

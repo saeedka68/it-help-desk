@@ -57,6 +57,7 @@ data class CloudThemeTokens(
     val navChecklistsAccent: Color,
     val navContactsAccent: Color,
     val navUtilitiesAccent: Color,
+    val navProjectsAccent: Color,
     val menuStyle: Soft3DSectionStyle,
     val favoritesStyle: Soft3DSectionStyle,
     val notesStyle: Soft3DSectionStyle,
@@ -69,6 +70,7 @@ data class CloudThemeTokens(
     val checklistsStyle: Soft3DSectionStyle,
     val contactsStyle: Soft3DSectionStyle,
     val utilitiesStyle: Soft3DSectionStyle,
+    val projectsStyle: Soft3DSectionStyle,
     val notePinBg: Color,
     val notePinText: Color,
     val contractSpectrum: ContractSpectrumTokens
@@ -96,6 +98,7 @@ private val LightCloudTokens = CloudThemeTokens(
     navChecklistsAccent = NavChecklistsLight,
     navContactsAccent = NavContactsLight,
     navUtilitiesAccent = NavUtilitiesLight,
+    navProjectsAccent = NavProjectsLight,
     menuStyle = Soft3DSectionStyle(NavMenuLight, NavMenuGradientStartLight, NavMenuGradientEndLight),
     favoritesStyle = Soft3DSectionStyle(NavFavoritesLight, NavFavoritesGradientStartLight, NavFavoritesGradientEndLight),
     notesStyle = Soft3DSectionStyle(NavNotesLight, NavNotesGradientStartLight, NavNotesGradientEndLight),
@@ -108,6 +111,7 @@ private val LightCloudTokens = CloudThemeTokens(
     checklistsStyle = Soft3DSectionStyle(NavChecklistsLight, NavChecklistsGradientStartLight, NavChecklistsGradientEndLight),
     contactsStyle = Soft3DSectionStyle(NavContactsLight, NavContactsGradientStartLight, NavContactsGradientEndLight),
     utilitiesStyle = Soft3DSectionStyle(NavUtilitiesLight, NavUtilitiesGradientStartLight, NavUtilitiesGradientEndLight),
+    projectsStyle = Soft3DSectionStyle(NavProjectsLight, NavProjectsGradientStartLight, NavProjectsGradientEndLight),
     notePinBg = NotesPinBgLight,
     notePinText = NotesPinLight,
     contractSpectrum = ContractSpectrumTokens(
@@ -141,6 +145,7 @@ private val DarkCloudTokens = CloudThemeTokens(
     navChecklistsAccent = NavChecklistsDark,
     navContactsAccent = NavContactsDark,
     navUtilitiesAccent = NavUtilitiesDark,
+    navProjectsAccent = NavProjectsDark,
     menuStyle = Soft3DSectionStyle(NavMenuDark, NavMenuGradientStartDark, NavMenuGradientEndDark),
     favoritesStyle = Soft3DSectionStyle(NavFavoritesDark, NavFavoritesGradientStartDark, NavFavoritesGradientEndDark),
     notesStyle = Soft3DSectionStyle(NavNotesDark, NavNotesGradientStartDark, NavNotesGradientEndDark),
@@ -153,6 +158,7 @@ private val DarkCloudTokens = CloudThemeTokens(
     checklistsStyle = Soft3DSectionStyle(NavChecklistsDark, NavChecklistsGradientStartDark, NavChecklistsGradientEndDark),
     contactsStyle = Soft3DSectionStyle(NavContactsDark, NavContactsGradientStartDark, NavContactsGradientEndDark),
     utilitiesStyle = Soft3DSectionStyle(NavUtilitiesDark, NavUtilitiesGradientStartDark, NavUtilitiesGradientEndDark),
+    projectsStyle = Soft3DSectionStyle(NavProjectsDark, NavProjectsGradientStartDark, NavProjectsGradientEndDark),
     notePinBg = NotesPinBgDark,
     notePinText = NotesPinDark,
     contractSpectrum = ContractSpectrumTokens(

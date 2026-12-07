@@ -39,6 +39,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.EventNote
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.rounded.AssignmentTurnedIn
 import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CalendarToday
@@ -111,6 +112,8 @@ import com.example.data.local.CommandItemEntity
 import com.example.data.local.NavigationDisplayMode
 import com.example.data.local.NoteEntity
 import com.example.data.local.PersianCalendarUtils
+import com.example.data.local.ProjectTaskCalculator
+import com.example.data.local.ProjectTaskEntity
 import com.example.data.local.TodayDateBadgeInfo
 import com.example.ui.components.DeveloperTelegramChip
 import com.example.ui.components.HubSectionCard
@@ -150,8 +153,11 @@ fun HubDashboardScreen(
     onChangeNavigationDisplayMode: ((NavigationDisplayMode) -> Unit)? = null,
     recentCommands: List<CommandItemEntity> = emptyList(),
     pinnedNotes: List<NoteEntity> = emptyList(),
+    activeTasks: List<ProjectTaskEntity> = emptyList(),
+    projectNamesById: Map<String, String> = emptyMap(),
     onOpenRecentCommand: (CommandItemEntity) -> Unit = {},
-    onOpenPinnedNote: (NoteEntity) -> Unit = {}
+    onOpenPinnedNote: (NoteEntity) -> Unit = {},
+    onOpenProjectTask: (ProjectTaskEntity) -> Unit = {}
 ) {
     val cloudTokens = LocalCloudTokens.current
     val vaultTitle = stringResource(R.string.vault_header_title)
@@ -502,6 +508,15 @@ fun HubDashboardScreen(
                         testTag = "hub_card_checklists"
                     ),
                     HubTileItem(
+                        route = "projects",
+                        titleFa = "مدیریت پروژه و وظایف",
+                        subtitleFa = "پروژه‌ها، وظایف اولویت‌دار، زیرکارها و پایش پیشرفت آفلاین",
+                        badgeFa = "آفلاین",
+                        icon = Icons.Rounded.AssignmentTurnedIn,
+                        style = cloudTokens.projectsStyle,
+                        testTag = "hub_card_projects"
+                    ),
+                    HubTileItem(
                         route = "contacts",
                         titleFa = "ارتباط با پشتیبان‌ها",
                         subtitleFa = "شماره ISP، دیتاسنتر و تیم‌های داخلی با تماس و کپی یک‌لمسی",
@@ -535,6 +550,7 @@ fun HubDashboardScreen(
 
     val topPinnedNotes = remember(pinnedNotes) { pinnedNotes.take(3) }
     val topRecentCommands = remember(recentCommands) { recentCommands.take(3) }
+    val topActiveTasks = remember(activeTasks) { activeTasks.take(3) }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -915,7 +931,7 @@ fun HubDashboardScreen(
                                 exit = fadeOut(animationSpec = tween(150))
                             ) {
                                 Text(
-                                    text = "${topPinnedNotes.size} یادداشت پین‌شده • ${topRecentCommands.size} دستور اخیر",
+                                    text = "${topPinnedNotes.size} یادداشت پین‌شده • ${topRecentCommands.size} دستور اخیر • ${topActiveTasks.size} وظیفه فعال",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.testTag("hub_recent_pinned_collapsed_status")
@@ -932,7 +948,7 @@ fun HubDashboardScreen(
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     AnimatedVisibility(
-                                        visible = topPinnedNotes.isEmpty() && topRecentCommands.isEmpty(),
+                                        visible = topPinnedNotes.isEmpty() && topRecentCommands.isEmpty() && topActiveTasks.isEmpty(),
                                         enter = fadeIn(animationSpec = tween(200)),
                                         exit = fadeOut(animationSpec = tween(150))
                                     ) {
@@ -944,12 +960,64 @@ fun HubDashboardScreen(
                                         )
                                     }
 
-                                    if (topPinnedNotes.isNotEmpty() || topRecentCommands.isNotEmpty()) {
+                                    if (topPinnedNotes.isNotEmpty() || topRecentCommands.isNotEmpty() || topActiveTasks.isNotEmpty()) {
                                         FlowRow(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             verticalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
+                                            topActiveTasks.forEach { task ->
+                                                val taskInteraction = remember { MutableInteractionSource() }
+                                                val taskScale = rememberPressScaleState(taskInteraction)
+                                                val isOverdue = ProjectTaskCalculator.isTaskOverdue(task)
+                                                val isToday = ProjectTaskCalculator.isTaskDueToday(task)
+                                                val projectPrefix = task.projectId?.let { projectNamesById[it] }
+                                                val suffix = when {
+                                                    isOverdue -> " (معوق)"
+                                                    isToday -> " (امروز)"
+                                                    projectPrefix != null -> " • $projectPrefix"
+                                                    else -> ""
+                                                }
+                                                AssistChip(
+                                                    onClick = { onOpenProjectTask(task) },
+                                                    interactionSource = taskInteraction,
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.AssignmentTurnedIn,
+                                                            contentDescription = null,
+                                                            tint = when {
+                                                                isOverdue -> MaterialTheme.colorScheme.error
+                                                                isToday -> MaterialTheme.colorScheme.primary
+                                                                else -> cloudTokens.navProjectsAccent
+                                                            },
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                    },
+                                                    label = {
+                                                        Text(
+                                                            text = "${task.title}$suffix",
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    },
+                                                    colors = AssistChipDefaults.assistChipColors(
+                                                        containerColor = if (isOverdue) {
+                                                            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)
+                                                        } else {
+                                                            MaterialTheme.colorScheme.surfaceContainerHigh
+                                                        }
+                                                    ),
+                                                    modifier = Modifier
+                                                        .minimumInteractiveComponentSize()
+                                                        .graphicsLayer {
+                                                            val s = taskScale.value
+                                                            scaleX = s
+                                                            scaleY = s
+                                                        }
+                                                        .testTag("hub_active_task_${task.id}")
+                                                )
+                                            }
                                             topPinnedNotes.forEach { note ->
                                                 val chipInteraction = remember { MutableInteractionSource() }
                                                 val chipScale = rememberPressScaleState(chipInteraction)

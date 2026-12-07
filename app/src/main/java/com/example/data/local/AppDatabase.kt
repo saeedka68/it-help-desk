@@ -23,9 +23,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         DirectoryContactEntity::class,
         ParameterProfileEntity::class,
         CustomReferenceEntryEntity::class,
-        SavedTargetDeviceEntity::class
+        SavedTargetDeviceEntity::class,
+        ProjectEntity::class,
+        ProjectTaskEntity::class
     ],
-    version = 18,
+    version = 19,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -417,6 +419,49 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_18_19 = object : Migration(18, 19) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `projects` (
+                        `id` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `description` TEXT NOT NULL DEFAULT '',
+                        `category` TEXT NOT NULL DEFAULT '',
+                        `status` TEXT NOT NULL DEFAULT 'ACTIVE',
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_projects_status` ON `projects` (`status`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_projects_updatedAt` ON `projects` (`updatedAt`)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `project_tasks` (
+                        `id` TEXT NOT NULL,
+                        `projectId` TEXT DEFAULT NULL,
+                        `title` TEXT NOT NULL,
+                        `priority` TEXT NOT NULL DEFAULT 'MEDIUM',
+                        `dueDateMillis` INTEGER DEFAULT NULL,
+                        `status` TEXT NOT NULL DEFAULT 'TODO',
+                        `notes` TEXT NOT NULL DEFAULT '',
+                        `subtasksJson` TEXT NOT NULL DEFAULT '[]',
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_project_tasks_projectId` ON `project_tasks` (`projectId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_project_tasks_status` ON `project_tasks` (`status`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_project_tasks_dueDateMillis` ON `project_tasks` (`dueDateMillis`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_project_tasks_updatedAt` ON `project_tasks` (`updatedAt`)")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -441,7 +486,8 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_14_15,
                         MIGRATION_15_16,
                         MIGRATION_16_17,
-                        MIGRATION_17_18
+                        MIGRATION_17_18,
+                        MIGRATION_18_19
                     )
                     .build()
                 INSTANCE = instance

@@ -341,3 +341,43 @@ data class SavedTargetDeviceEntity(
     val updatedAt: Long = System.currentTimeMillis()
 )
 
+@Entity(
+    tableName = "projects",
+    indices = [
+        Index(value = ["status"]),
+        Index(value = ["updatedAt"])
+    ]
+)
+data class ProjectEntity(
+    @PrimaryKey val id: String,
+    val title: String,
+    val description: String = "",
+    val category: String = "",
+    val status: String = ProjectStatus.ACTIVE,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "project_tasks",
+    indices = [
+        Index(value = ["projectId"]),
+        Index(value = ["status"]),
+        Index(value = ["dueDateMillis"]),
+        Index(value = ["updatedAt"])
+    ]
+)
+data class ProjectTaskEntity(
+    @PrimaryKey val id: String,
+    val projectId: String? = null,
+    val title: String,
+    val priority: String = TaskPriority.MEDIUM,
+    val dueDateMillis: Long? = null,
+    val status: String = TaskStatus.TODO,
+    val notes: String = "",
+    val subtasksJson: String = "[]",
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+

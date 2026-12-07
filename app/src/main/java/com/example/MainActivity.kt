@@ -109,6 +109,8 @@ import com.example.ui.ContractViewModel
 import com.example.ui.ContractsUiState
 import com.example.ui.FullBackupUiState
 import com.example.ui.MainViewModel
+import com.example.ui.ProjectsTasksUiState
+import com.example.ui.ProjectsTasksViewModel
 import com.example.ui.RemoteUiState
 import com.example.ui.RemoteViewModel
 import com.example.ui.SelectiveSyncUiState
@@ -151,7 +153,10 @@ import com.example.ui.screens.JsonImportSummaryDialog
 import com.example.ui.screens.NoteEditorScreen
 import com.example.ui.screens.NotesScreen
 import com.example.ui.screens.ParameterBuilderSheet
+import com.example.ui.screens.ProjectEditorSheet
+import com.example.ui.screens.ProjectsTasksScreen
 import com.example.ui.screens.SshRdpScreen
+import com.example.ui.screens.TaskEditorSheet
 import com.example.ui.screens.TopologyEditorDialog
 import com.example.ui.screens.TopologyScreen
 import com.example.ui.screens.UpdateAndManageScreen
@@ -174,6 +179,7 @@ const val ROUTE_FAVORITES = "favorites"
 const val ROUTE_NOTES = "notes"
 const val ROUTE_CONTRACTS = "contracts"
 const val ROUTE_CHECKLISTS = "checklists"
+const val ROUTE_PROJECTS = "projects"
 const val ROUTE_CONTACTS = "contacts"
 const val ROUTE_TOPOLOGY = "topology"
 const val ROUTE_VAULT = "vault"
@@ -207,6 +213,7 @@ class MainActivity : FragmentActivity() {
             val checklistViewModel: ChecklistViewModel = viewModel()
             val contactsViewModel: ContactsDirectoryViewModel = viewModel()
             val utilitiesViewModel: UtilitiesViewModel = viewModel()
+            val projectsTasksViewModel: ProjectsTasksViewModel = viewModel()
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val vaultUiState by vaultViewModel.uiState.collectAsStateWithLifecycle()
             val remoteUiState by remoteViewModel.uiState.collectAsStateWithLifecycle()
@@ -215,6 +222,7 @@ class MainActivity : FragmentActivity() {
             val checklistUiState by checklistViewModel.uiState.collectAsStateWithLifecycle()
             val contactsUiState by contactsViewModel.uiState.collectAsStateWithLifecycle()
             val utilitiesUiState by utilitiesViewModel.uiState.collectAsStateWithLifecycle()
+            val projectsUiState by projectsTasksViewModel.uiState.collectAsStateWithLifecycle()
             val ipToolsState by viewModel.ipToolsState.collectAsStateWithLifecycle()
             val updateState by viewModel.updateUiState.collectAsStateWithLifecycle()
             val selectiveSyncState by viewModel.selectiveSyncUiState.collectAsStateWithLifecycle()
@@ -233,6 +241,7 @@ class MainActivity : FragmentActivity() {
                     checklistViewModel = checklistViewModel,
                     contactsViewModel = contactsViewModel,
                     utilitiesViewModel = utilitiesViewModel,
+                    projectsTasksViewModel = projectsTasksViewModel,
                     uiState = uiState,
                     vaultUiState = vaultUiState,
                     remoteUiState = remoteUiState,
@@ -241,6 +250,7 @@ class MainActivity : FragmentActivity() {
                     checklistUiState = checklistUiState,
                     contactsUiState = contactsUiState,
                     utilitiesUiState = utilitiesUiState,
+                    projectsUiState = projectsUiState,
                     ipToolsState = ipToolsState,
                     updateState = updateState,
                     selectiveSyncState = selectiveSyncState,
@@ -272,6 +282,7 @@ fun ITCommandsApp(
     checklistViewModel: ChecklistViewModel,
     contactsViewModel: ContactsDirectoryViewModel,
     utilitiesViewModel: UtilitiesViewModel,
+    projectsTasksViewModel: ProjectsTasksViewModel,
     uiState: com.example.ui.MainUiState,
     vaultUiState: VaultUiState,
     remoteUiState: RemoteUiState,
@@ -280,6 +291,7 @@ fun ITCommandsApp(
     checklistUiState: ChecklistsUiState,
     contactsUiState: ContactsDirectoryUiState,
     utilitiesUiState: UtilitiesUiState,
+    projectsUiState: ProjectsTasksUiState,
     ipToolsState: com.example.ui.IpToolsUiState,
     updateState: com.example.ui.UpdateUiState,
     selectiveSyncState: SelectiveSyncUiState,
@@ -679,6 +691,7 @@ fun ITCommandsApp(
     val showAddContractFab = currentRoute == ROUTE_CONTRACTS
     val showAddTopologyFab = currentRoute == ROUTE_TOPOLOGY
     val showAddChecklistFab = currentRoute == ROUTE_CHECKLISTS
+    val showAddProjectsTaskFab = currentRoute == ROUTE_PROJECTS && !isImeVisible
     val showAddContactFab = currentRoute == ROUTE_CONTACTS
 
     fun triggerAppUnlock() {
@@ -1000,6 +1013,23 @@ fun ITCommandsApp(
                             .shadow(10.dp, RoundedCornerShape(50))
                             .testTag("fab_add_checklist")
                     )
+                } else if (showAddProjectsTaskFab) {
+                    ExtendedFloatingActionButton(
+                        onClick = { projectsTasksViewModel.openNewTaskEditor(projectsUiState.selectedProjectIdFilter) },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "افزودن وظیفه جدید"
+                            )
+                        },
+                        text = { Text("وظیفه جدید") },
+                        shape = RoundedCornerShape(50),
+                        containerColor = cloudTokens.navProjectsAccent,
+                        contentColor = Color.White,
+                        modifier = Modifier
+                            .shadow(10.dp, RoundedCornerShape(50))
+                            .testTag("fab_add_project_task")
+                    )
                 } else if (showAddContactFab) {
                     ExtendedFloatingActionButton(
                         onClick = { contactsViewModel.openNewContactEditor() },
@@ -1070,6 +1100,8 @@ fun ITCommandsApp(
                                     onChangeNavigationDisplayMode = viewModel::setNavigationDisplayMode,
                                     recentCommands = dashboardRecentCommands,
                                     pinnedNotes = dashboardPinnedNotes,
+                                    activeTasks = projectsUiState.dashboardActiveTasks,
+                                    projectNamesById = projectsUiState.projectNamesById,
                                     onOpenRecentCommand = { cmd ->
                                         viewModel.setHighlightedCommand(cmd.id)
                                         navController.navigate("category_detail/${cmd.categoryId}") {
@@ -1078,6 +1110,9 @@ fun ITCommandsApp(
                                     },
                                     onOpenPinnedNote = { note ->
                                         openEditNote(note)
+                                    },
+                                    onOpenProjectTask = { _ ->
+                                        navigateToSection(ROUTE_PROJECTS)
                                     }
                                 )
                             }
@@ -1411,6 +1446,32 @@ fun ITCommandsApp(
                                         }
                                     },
                                     onOpenAttachment = ::handleOpenChecklistAttachment
+                                )
+                            }
+
+                            composable(ROUTE_PROJECTS) {
+                                ProjectsTasksScreen(
+                                    uiState = projectsUiState,
+                                    onSearchQueryChange = projectsTasksViewModel::updateSearchQuery,
+                                    onSelectStatusFilter = projectsTasksViewModel::selectStatusFilter,
+                                    onSelectPriorityFilter = projectsTasksViewModel::selectPriorityFilter,
+                                    onSelectProjectFilter = projectsTasksViewModel::selectProjectFilter,
+                                    onAddProject = projectsTasksViewModel::openNewProjectEditor,
+                                    onEditProject = projectsTasksViewModel::openEditProjectEditor,
+                                    onDeleteProject = { project ->
+                                        projectsTasksViewModel.deleteProject(project.id) {
+                                            showToastMessage("پروژه «${project.title}» حذف شد")
+                                        }
+                                    },
+                                    onAddTask = projectsTasksViewModel::openNewTaskEditor,
+                                    onEditTask = projectsTasksViewModel::openEditTaskEditor,
+                                    onCycleTaskStatus = projectsTasksViewModel::cycleTaskStatus,
+                                    onToggleSubtask = projectsTasksViewModel::toggleSubtask,
+                                    onDeleteTask = { task ->
+                                        projectsTasksViewModel.deleteTask(task.id) {
+                                            showToastMessage("وظیفه «${task.title}» حذف شد")
+                                        }
+                                    }
                                 )
                             }
 
@@ -1993,6 +2054,46 @@ fun ITCommandsApp(
                         showToastMessage(if (isNew) "چک‌لیست جدید با موفقیت ذخیره شد" else "تغییرات چک‌لیست ذخیره شد")
                     }.onFailure { err ->
                         showToastMessage(err.localizedMessage ?: "خطا در ذخیره چک‌لیست")
+                    }
+                }
+            }
+        )
+    }
+
+    projectsUiState.projectEditorForm?.let { form ->
+        ProjectEditorSheet(
+            form = form,
+            isSaving = projectsUiState.isSaving,
+            onUpdateForm = projectsTasksViewModel::updateProjectEditorForm,
+            onDismiss = projectsTasksViewModel::closeProjectEditor,
+            onSave = {
+                projectsTasksViewModel.saveProject { res ->
+                    res.onSuccess { isNew ->
+                        showToastMessage(if (isNew) "پروژه جدید ایجاد شد" else "تغییرات پروژه ذخیره شد")
+                    }.onFailure { err ->
+                        showToastMessage(err.localizedMessage ?: "خطا در ذخیره پروژه")
+                    }
+                }
+            }
+        )
+    }
+
+    projectsUiState.taskEditorForm?.let { form ->
+        TaskEditorSheet(
+            form = form,
+            projects = projectsUiState.projects.map { it.project },
+            isSaving = projectsUiState.isSaving,
+            onUpdateForm = projectsTasksViewModel::updateTaskEditorForm,
+            onAddSubtask = projectsTasksViewModel::addSubtaskDraft,
+            onToggleSubtask = projectsTasksViewModel::toggleDraftSubtask,
+            onRemoveSubtask = projectsTasksViewModel::removeDraftSubtask,
+            onDismiss = projectsTasksViewModel::closeTaskEditor,
+            onSave = {
+                projectsTasksViewModel.saveTask { res ->
+                    res.onSuccess { isNew ->
+                        showToastMessage(if (isNew) "وظیفه جدید ذخیره شد" else "تغییرات وظیفه ذخیره شد")
+                    }.onFailure { err ->
+                        showToastMessage(err.localizedMessage ?: "خطا در ذخیره وظیفه")
                     }
                 }
             }

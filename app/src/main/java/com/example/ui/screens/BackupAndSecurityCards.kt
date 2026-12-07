@@ -889,6 +889,12 @@ fun EncryptedFullBackupCard(
                         testTag = "backup_restore_cb_references"
                     )
                     RestoreCheckboxRow(
+                        label = "پروژه‌ها و وظایف (${summary.projectCount} پروژه، ${summary.projectTaskCount} وظیفه)",
+                        checked = selection.projectsAndTasks,
+                        onCheckedChange = { selection = selection.copy(projectsAndTasks = it) },
+                        testTag = "backup_restore_cb_projects"
+                    )
+                    RestoreCheckboxRow(
                         label = "تنظیمات برنامه (${if (summary.includesAppSettings) "موجود در بکاپ" else "موجود نیست"})",
                         checked = selection.appSettings && summary.includesAppSettings,
                         enabled = summary.includesAppSettings,

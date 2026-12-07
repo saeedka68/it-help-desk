@@ -234,6 +234,31 @@ data class BackupCustomReferenceEntryDto(
     val updatedAt: Long = 0L
 )
 
+@JsonClass(generateAdapter = true)
+data class BackupProjectDto(
+    val id: String,
+    val title: String,
+    val description: String = "",
+    val category: String = "",
+    val status: String = ProjectStatus.ACTIVE,
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L
+)
+
+@JsonClass(generateAdapter = true)
+data class BackupProjectTaskDto(
+    val id: String,
+    val projectId: String? = null,
+    val title: String,
+    val priority: String = TaskPriority.MEDIUM,
+    val dueDateMillis: Long? = null,
+    val status: String = TaskStatus.TODO,
+    val notes: String = "",
+    val subtasksJson: String = "[]",
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L
+)
+
 /**
  * Non-secret application configuration persisted inside encrypted local backups.
  * Never stores GitHub PAT tokens or raw credentials.
@@ -275,6 +300,8 @@ data class FullBackupArchiveDto(
     val directoryContacts: List<BackupDirectoryContactDto> = emptyList(),
     val parameterProfiles: List<BackupParameterProfileDto> = emptyList(),
     val customReferenceEntries: List<BackupCustomReferenceEntryDto> = emptyList(),
+    val projects: List<BackupProjectDto> = emptyList(),
+    val projectTasks: List<BackupProjectTaskDto> = emptyList(),
     val appSettings: BackupAppSettingsDto? = null
 )
 
@@ -295,6 +322,8 @@ data class BackupPreviewSummary(
     val remoteProfileCount: Int,
     val parameterProfileCount: Int = 0,
     val customReferenceCount: Int = 0,
+    val projectCount: Int = 0,
+    val projectTaskCount: Int = 0,
     val attachmentFileCount: Int = 0,
     val checklistAttachmentFileCount: Int = 0,
     val includesAppSettings: Boolean = false,
@@ -332,6 +361,7 @@ data class BackupRestoreSelection(
     val topologies: Boolean = true,
     val remoteProfiles: Boolean = true,
     val customReferences: Boolean = true,
+    val projectsAndTasks: Boolean = true,
     val appSettings: Boolean = true
 ) {
     val allSelected: Boolean
@@ -344,6 +374,7 @@ data class BackupRestoreSelection(
             topologies &&
             remoteProfiles &&
             customReferences &&
+            projectsAndTasks &&
             appSettings
 
     val hasAnySelected: Boolean
@@ -356,6 +387,7 @@ data class BackupRestoreSelection(
             topologies ||
             remoteProfiles ||
             customReferences ||
+            projectsAndTasks ||
             appSettings
 
     companion object {
@@ -369,6 +401,7 @@ data class BackupRestoreSelection(
             topologies = selected,
             remoteProfiles = selected,
             customReferences = selected,
+            projectsAndTasks = selected,
             appSettings = selected
         )
     }
@@ -389,6 +422,8 @@ private data class LiveDatabaseSnapshot(
     val directoryContacts: List<DirectoryContactEntity>,
     val parameterProfiles: List<ParameterProfileEntity>,
     val customReferenceEntries: List<CustomReferenceEntryEntity>,
+    val projects: List<ProjectEntity> = emptyList(),
+    val projectTasks: List<ProjectTaskEntity> = emptyList(),
     val settings: AppSettings?
 )
 
@@ -600,6 +635,8 @@ object FullBackupManager {
                 remoteProfileCount = payload.remoteProfiles.size,
                 parameterProfileCount = payload.parameterProfiles.size,
                 customReferenceCount = payload.customReferenceEntries.size,
+                projectCount = payload.projects.size,
+                projectTaskCount = payload.projectTasks.size,
                 attachmentFileCount = extracted.attachmentFileNames.size,
                 checklistAttachmentFileCount = extracted.checklistAttachmentFileNames.size,
                 includesAppSettings = payload.appSettings != null,
@@ -953,6 +990,39 @@ object FullBackupManager {
                 } else {
                     snapshot.customReferenceEntries
                 }
+                val projectsToCommit = if (selection.projectsAndTasks) {
+                    payload.projects.map {
+                        ProjectEntity(
+                            id = it.id,
+                            title = it.title,
+                            description = it.description,
+                            category = it.category,
+                            status = ProjectStatus.normalize(it.status),
+                            createdAt = it.createdAt,
+                            updatedAt = it.updatedAt
+                        )
+                    }
+                } else {
+                    snapshot.projects
+                }
+                val projectTasksToCommit = if (selection.projectsAndTasks) {
+                    payload.projectTasks.map {
+                        ProjectTaskEntity(
+                            id = it.id,
+                            projectId = it.projectId?.takeIf { pid -> pid.isNotBlank() },
+                            title = it.title,
+                            priority = TaskPriority.normalize(it.priority),
+                            dueDateMillis = it.dueDateMillis,
+                            status = TaskStatus.normalize(it.status),
+                            notes = it.notes,
+                            subtasksJson = TaskSubtaskCodec.encode(TaskSubtaskCodec.decode(it.subtasksJson)),
+                            createdAt = it.createdAt,
+                            updatedAt = it.updatedAt
+                        )
+                    }
+                } else {
+                    snapshot.projectTasks
+                }
 
                 // 4. Commit all Room tables atomically inside a @Transaction
                 dao.restoreFullDatabaseBackup(
@@ -969,7 +1039,9 @@ object FullBackupManager {
                     checklistSteps = checklistStepsToCommit,
                     directoryContacts = contactsToCommit,
                     parameterProfiles = parameterProfilesToCommit,
-                    customReferenceEntries = customReferencesToCommit
+                    customReferenceEntries = customReferencesToCommit,
+                    projects = projectsToCommit,
+                    projectTasks = projectTasksToCommit
                 )
 
                 var missingChecklistAttachmentFilesCount = 0
@@ -1024,7 +1096,8 @@ object FullBackupManager {
                         (if (selection.topologies) payload.topologyMaps.size else 0) +
                         (if (selection.checklists) payload.checklists.size + payload.checklistSteps.size else 0) +
                         (if (selection.contacts) payload.directoryContacts.size else 0) +
-                        (if (selection.customReferences) payload.customReferenceEntries.size else 0)
+                        (if (selection.customReferences) payload.customReferenceEntries.size else 0) +
+                        (if (selection.projectsAndTasks) payload.projects.size + payload.projectTasks.size else 0)
 
                 BackupRestoreSummary(
                     totalRecords = restoredRecordsCount,
@@ -1271,6 +1344,31 @@ object FullBackupManager {
                     updatedAt = it.updatedAt
                 )
             },
+            projects = dao.getAllProjectsSync().map {
+                BackupProjectDto(
+                    id = it.id,
+                    title = it.title,
+                    description = it.description,
+                    category = it.category,
+                    status = it.status,
+                    createdAt = it.createdAt,
+                    updatedAt = it.updatedAt
+                )
+            },
+            projectTasks = dao.getAllProjectTasksSync().map {
+                BackupProjectTaskDto(
+                    id = it.id,
+                    projectId = it.projectId,
+                    title = it.title,
+                    priority = it.priority,
+                    dueDateMillis = it.dueDateMillis,
+                    status = it.status,
+                    notes = it.notes,
+                    subtasksJson = it.subtasksJson,
+                    createdAt = it.createdAt,
+                    updatedAt = it.updatedAt
+                )
+            },
             appSettings = safeSettings
         )
     }
@@ -1289,7 +1387,9 @@ object FullBackupManager {
             payload.checklistSteps.size +
             payload.directoryContacts.size +
             payload.parameterProfiles.size +
-            payload.customReferenceEntries.size
+            payload.customReferenceEntries.size +
+            payload.projects.size +
+            payload.projectTasks.size
     }
 
     private suspend fun captureLiveSnapshot(
@@ -1311,6 +1411,8 @@ object FullBackupManager {
             directoryContacts = dao.getAllDirectoryContactsOnce(),
             parameterProfiles = dao.getAllParameterProfilesOnce(),
             customReferenceEntries = dao.getAllCustomReferenceEntriesOnce(),
+            projects = dao.getAllProjectsSync(),
+            projectTasks = dao.getAllProjectTasksSync(),
             settings = preferences?.settingsFlow?.first()
         )
     }
@@ -1352,7 +1454,9 @@ object FullBackupManager {
                 checklistSteps = snapshot.checklistSteps,
                 directoryContacts = snapshot.directoryContacts,
                 parameterProfiles = snapshot.parameterProfiles,
-                customReferenceEntries = snapshot.customReferenceEntries
+                customReferenceEntries = snapshot.customReferenceEntries,
+                projects = snapshot.projects,
+                projectTasks = snapshot.projectTasks
             )
         }
         runCatching {

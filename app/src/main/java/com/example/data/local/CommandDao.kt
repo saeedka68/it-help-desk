@@ -559,7 +559,9 @@ interface CommandDao {
         checklistSteps: List<ChecklistStepEntity>,
         directoryContacts: List<DirectoryContactEntity>,
         parameterProfiles: List<ParameterProfileEntity> = emptyList(),
-        customReferenceEntries: List<CustomReferenceEntryEntity> = emptyList()
+        customReferenceEntries: List<CustomReferenceEntryEntity> = emptyList(),
+        projects: List<ProjectEntity> = emptyList(),
+        projectTasks: List<ProjectTaskEntity> = emptyList()
     ) {
         deleteAllCommands()
         deleteAllCategories()
@@ -575,6 +577,8 @@ interface CommandDao {
         deleteAllDirectoryContacts()
         deleteAllParameterProfiles()
         deleteAllCustomReferenceEntries()
+        deleteAllProjectTasks()
+        deleteAllProjects()
 
         if (categories.isNotEmpty()) upsertCategories(categories)
         if (commands.isNotEmpty()) upsertCommands(commands)
@@ -590,6 +594,8 @@ interface CommandDao {
         if (directoryContacts.isNotEmpty()) upsertDirectoryContacts(directoryContacts)
         if (parameterProfiles.isNotEmpty()) upsertParameterProfiles(parameterProfiles)
         if (customReferenceEntries.isNotEmpty()) upsertCustomReferenceEntries(customReferenceEntries)
+        if (projects.isNotEmpty()) upsertProjects(projects)
+        if (projectTasks.isNotEmpty()) upsertProjectTasks(projectTasks)
     }
 
     /**
@@ -763,6 +769,58 @@ interface CommandDao {
 
     @Query("DELETE FROM saved_target_devices WHERE id = :id")
     suspend fun deleteSavedTargetDeviceById(id: String)
+
+    // Projects & Tasks (100% Offline Module)
+    @Query("SELECT * FROM projects ORDER BY updatedAt DESC, title ASC")
+    fun getAllProjectsFlow(): Flow<List<ProjectEntity>>
+
+    @Query("SELECT * FROM projects ORDER BY updatedAt DESC, title ASC")
+    suspend fun getAllProjectsSync(): List<ProjectEntity>
+
+    @Query("SELECT * FROM projects WHERE id = :id LIMIT 1")
+    suspend fun getProjectByIdSync(id: String): ProjectEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertProject(project: ProjectEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertProjects(projects: List<ProjectEntity>)
+
+    @Query("DELETE FROM projects WHERE id = :id")
+    suspend fun deleteProjectById(id: String)
+
+    @Query("DELETE FROM projects")
+    suspend fun deleteAllProjects()
+
+    @Query("SELECT * FROM project_tasks ORDER BY updatedAt DESC, title ASC")
+    fun getAllProjectTasksFlow(): Flow<List<ProjectTaskEntity>>
+
+    @Query("SELECT * FROM project_tasks ORDER BY updatedAt DESC, title ASC")
+    suspend fun getAllProjectTasksSync(): List<ProjectTaskEntity>
+
+    @Query("SELECT * FROM project_tasks WHERE id = :id LIMIT 1")
+    suspend fun getProjectTaskByIdSync(id: String): ProjectTaskEntity?
+
+    @Query("UPDATE project_tasks SET projectId = NULL, updatedAt = :updatedAt WHERE projectId = :projectId")
+    suspend fun unlinkTasksFromProject(projectId: String, updatedAt: Long)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertProjectTask(task: ProjectTaskEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertProjectTasks(tasks: List<ProjectTaskEntity>)
+
+    @Query("DELETE FROM project_tasks WHERE id = :id")
+    suspend fun deleteProjectTaskById(id: String)
+
+    @Query("DELETE FROM project_tasks")
+    suspend fun deleteAllProjectTasks()
+
+    @Transaction
+    suspend fun deleteProjectUnlinkingTasks(projectId: String, updatedAt: Long) {
+        unlinkTasksFromProject(projectId, updatedAt)
+        deleteProjectById(projectId)
+    }
 }
 
 
