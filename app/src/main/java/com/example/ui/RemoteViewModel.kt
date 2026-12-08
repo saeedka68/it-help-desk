@@ -20,19 +20,28 @@ import com.example.data.network.SshConnectConfig
 import com.example.data.network.SshEngine
 import com.example.data.network.SshHostKeyChallenge
 import com.example.data.network.SshHostKeyHandler
+import com.example.data.network.SshPromptKind
+import com.example.data.network.SshTerminalBuffer
+import com.example.data.network.SshTerminalLineKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.text.SimpleDateFormat
@@ -62,7 +71,8 @@ enum class TerminalLineKind {
 data class SshTerminalEntry(
     val text: String,
     val kind: TerminalLineKind,
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val id: Long = 0L
 )
 
 data class RdpResolutionPreset(
@@ -99,11 +109,18 @@ data class RemoteUiState(
     val sshSaveSecret: Boolean = false,
     val sshNotes: String = "",
 
-    // SSH Session & Terminal
+    // SSH Session & Interactive Terminal
     val sshStatus: SshConnectionStatus = SshConnectionStatus.DISCONNECTED,
     val sshConnectedLabel: String = "",
     val sshCommandInput: String = "",
     val sshIsRunningCommand: Boolean = false,
+    val sshShellActive: Boolean = false,
+    val sshShellExited: Boolean = false,
+    val sshPromptKind: SshPromptKind = SshPromptKind.NONE,
+    val sshPromptHint: String? = null,
+    val sshSecretInputMode: Boolean = false,
+    val sshAutoScroll: Boolean = true,
+    val sshRecentCommands: List<String> = emptyList(),
     val sshTerminalEntries: List<SshTerminalEntry> = emptyList(),
     val sshStatusMessage: String? = null,
     val sshErrorMessage: String? = null,
@@ -144,6 +161,20 @@ data class RemoteUiState(
         }
 }
 
+private sealed interface TerminalStreamEvent {
+    data class RawBytes(
+        val bytes: ByteArray,
+        val kind: SshTerminalLineKind = SshTerminalLineKind.STDOUT
+    ) : TerminalStreamEvent
+
+    data class SystemLine(
+        val text: String,
+        val kind: SshTerminalLineKind
+    ) : TerminalStreamEvent
+
+    data object Clear : TerminalStreamEvent
+}
+
 class RemoteViewModel(application: Application) : AndroidViewModel(application) {
     private val dao = AppDatabase.getInstance(application).commandDao()
     private val repository = RemoteRepository(dao)
@@ -168,9 +199,114 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
 
     private var activeSshSession: SshActiveSession? = null
     private var sshConnectJob: Job? = null
+    private var sshShellJob: Job? = null
     private var sshCommandJob: Job? = null
     private var hostKeyApprovalDeferred: CompletableDeferred<Boolean>? = null
     private var rdpPortCheckJob: Job? = null
+
+    private val terminalBuffer = SshTerminalBuffer(maxLines = 500, maxLineLength = 2000)
+    private val terminalChannel = Channel<TerminalStreamEvent>(
+        capacity = 512,
+        onBufferOverflow = BufferOverflow.SUSPEND
+    )
+    private var terminalConsumerJob: Job? = null
+
+    init {
+        startTerminalConsumer()
+    }
+
+    private fun startTerminalConsumer() {
+        terminalConsumerJob?.cancel()
+        terminalConsumerJob = viewModelScope.launch(Dispatchers.Default) {
+            var pendingFlush = false
+            var batchStartNs = 0L
+            while (isActive) {
+                val event = if (!pendingFlush) {
+                    terminalChannel.receive()
+                } else {
+                    val elapsedMs = (System.nanoTime() - batchStartNs) / 1_000_000L
+                    val remainingMs = (28L - elapsedMs).coerceAtLeast(1L)
+                    withTimeoutOrNull(remainingMs) { terminalChannel.receive() }
+                }
+
+                if (event == null) {
+                    flushTerminalBufferToState()
+                    pendingFlush = false
+                } else {
+                    if (!pendingFlush) {
+                        batchStartNs = System.nanoTime()
+                    }
+                    applyTerminalEvent(event)
+                    var drained = 0
+                    while (drained < 64 && (System.nanoTime() - batchStartNs) < 28_000_000L) {
+                        val next = terminalChannel.tryReceive().getOrNull() ?: break
+                        applyTerminalEvent(next)
+                        drained++
+                    }
+                    val forceImmediate = event is TerminalStreamEvent.SystemLine ||
+                        event is TerminalStreamEvent.Clear ||
+                        (System.nanoTime() - batchStartNs) >= 28_000_000L
+                    if (forceImmediate) {
+                        flushTerminalBufferToState()
+                        pendingFlush = false
+                    } else {
+                        pendingFlush = true
+                    }
+                }
+            }
+        }
+    }
+
+    private fun applyTerminalEvent(event: TerminalStreamEvent) {
+        when (event) {
+            is TerminalStreamEvent.RawBytes -> {
+                terminalBuffer.appendBytes(event.bytes, event.bytes.size, event.kind)
+            }
+            is TerminalStreamEvent.SystemLine -> {
+                terminalBuffer.appendSystemLine(event.text, event.kind)
+            }
+            TerminalStreamEvent.Clear -> {
+                terminalBuffer.clear()
+            }
+        }
+    }
+
+    private fun flushTerminalBufferToState() {
+        val rawLines = terminalBuffer.snapshot()
+        val entries = rawLines.map { line ->
+            val safeText = if (line.text.contains("PRIVATE KEY")) {
+                SshEngine.redactSensitiveText(line.text)
+            } else {
+                line.text
+            }
+            SshTerminalEntry(
+                text = safeText,
+                kind = when (line.kind) {
+                    SshTerminalLineKind.INFO -> TerminalLineKind.INFO
+                    SshTerminalLineKind.COMMAND -> TerminalLineKind.COMMAND
+                    SshTerminalLineKind.STDOUT -> TerminalLineKind.STDOUT
+                    SshTerminalLineKind.STDERR -> TerminalLineKind.STDERR
+                    SshTerminalLineKind.ERROR -> TerminalLineKind.ERROR
+                },
+                timestamp = line.timestamp,
+                id = line.id
+            )
+        }
+        val promptState = terminalBuffer.detectPromptState()
+        localState.update { state ->
+            val nextSecretMode = when {
+                promptState.kind == SshPromptKind.PASSWORD -> true
+                state.sshPromptKind == SshPromptKind.PASSWORD && promptState.kind != SshPromptKind.PASSWORD -> false
+                else -> state.sshSecretInputMode
+            }
+            state.copy(
+                sshTerminalEntries = entries,
+                sshPromptKind = promptState.kind,
+                sshPromptHint = promptState.promptLine.takeIf { it.isNotBlank() },
+                sshSecretInputMode = nextSecretMode
+            )
+        }
+    }
 
     fun selectTab(tab: RemoteTab) {
         localState.update { it.copy(selectedTab = tab) }
@@ -445,19 +581,26 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                     it.copy(
                         sshStatus = SshConnectionStatus.CONNECTED,
                         sshConnectedLabel = "${session.username}@${session.host}:${session.port}",
+                        sshShellExited = false,
+                        sshPromptKind = SshPromptKind.NONE,
+                        sshPromptHint = null,
+                        sshSecretInputMode = false,
                         sshErrorMessage = null,
-                        sshStatusMessage = "اتصال امن SSH برقرار شد."
+                        sshStatusMessage = "اتصال امن SSH برقرار شد (پوسته تعاملی فعال)."
                     )
                 }
                 appendTerminal(
                     "اتصال به ${session.username}@${session.host}:${session.port} برقرار شد (Host Key تایید شده).",
                     TerminalLineKind.INFO
                 )
+                startInteractiveShellInternal(session)
             } catch (ce: CancellationException) {
                 localState.update {
                     it.copy(
                         sshStatus = SshConnectionStatus.DISCONNECTED,
                         sshConnectedLabel = "",
+                        sshShellActive = false,
+                        sshShellExited = false,
                         sshStatusMessage = "اتصال SSH توسط کاربر لغو شد."
                     )
                 }
@@ -469,6 +612,8 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                     it.copy(
                         sshStatus = SshConnectionStatus.DISCONNECTED,
                         sshConnectedLabel = "",
+                        sshShellActive = false,
+                        sshShellExited = false,
                         sshErrorMessage = msg,
                         sshStatusMessage = null
                     )
@@ -476,6 +621,103 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 appendTerminal(msg, TerminalLineKind.ERROR)
             }
         }
+    }
+
+    private fun startInteractiveShellInternal(session: SshActiveSession) {
+        sshShellJob?.cancel()
+        sshShellJob = viewModelScope.launch(Dispatchers.IO) {
+            localState.update {
+                it.copy(
+                    sshShellActive = true,
+                    sshShellExited = false,
+                    sshPromptKind = SshPromptKind.NONE,
+                    sshPromptHint = null
+                )
+            }
+            try {
+                session.runInteractiveShell(
+                    onOutputBytes = { buf, len ->
+                        terminalChannel.send(TerminalStreamEvent.RawBytes(buf.copyOf(len)))
+                    },
+                    onShellClosed = { exitStatus ->
+                        val stillConnected = session.isConnected && activeSshSession === session
+                        localState.update {
+                            it.copy(
+                                sshShellActive = false,
+                                sshShellExited = stillConnected,
+                                sshPromptKind = SshPromptKind.NONE,
+                                sshPromptHint = null,
+                                sshSecretInputMode = false,
+                                sshStatus = if (stillConnected) SshConnectionStatus.CONNECTED else SshConnectionStatus.DISCONNECTED,
+                                sshConnectedLabel = if (stillConnected) it.sshConnectedLabel else ""
+                            )
+                        }
+                        if (stillConnected) {
+                            appendTerminal(
+                                "پوسته تعاملی بسته شد (کد خروج: $exitStatus). برای ادامه «شروع مجدد Shell» را بزنید.",
+                                TerminalLineKind.INFO
+                            )
+                        } else if (activeSshSession === session) {
+                            activeSshSession = null
+                            appendTerminal("ارتباط نشست SSH توسط سرور بسته شد.", TerminalLineKind.INFO)
+                        }
+                    }
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                val stillConnected = session.isConnected && activeSshSession === session
+                localState.update {
+                    it.copy(
+                        sshShellActive = false,
+                        sshShellExited = stillConnected,
+                        sshPromptKind = SshPromptKind.NONE,
+                        sshPromptHint = null,
+                        sshSecretInputMode = false,
+                        sshStatus = if (stillConnected) SshConnectionStatus.CONNECTED else SshConnectionStatus.DISCONNECTED,
+                        sshConnectedLabel = if (stillConnected) it.sshConnectedLabel else ""
+                    )
+                }
+                if (stillConnected) {
+                    appendTerminal(
+                        "پوسته تعاملی باز نشد؛ می‌توانید دستورات را در حالت تک‌دستور اجرا کنید.",
+                        TerminalLineKind.INFO
+                    )
+                } else {
+                    val msg = SshEngine.mapFriendlySshError(e)
+                    localState.update { it.copy(sshErrorMessage = msg) }
+                    appendTerminal(msg, TerminalLineKind.ERROR)
+                }
+            }
+        }
+    }
+
+    fun restartSshShell() {
+        val session = activeSshSession
+        if (session == null || !session.isConnected) {
+            localState.update {
+                it.copy(
+                    sshStatus = SshConnectionStatus.DISCONNECTED,
+                    sshShellActive = false,
+                    sshErrorMessage = "نشست SSH متصل نیست. ابتدا به سرور متصل شوید."
+                )
+            }
+            return
+        }
+        appendTerminal("در حال باز کردن مجدد پوسته تعاملی...", TerminalLineKind.INFO)
+        startInteractiveShellInternal(session)
+    }
+
+    fun toggleSshSecretInputMode() {
+        localState.update { it.copy(sshSecretInputMode = !it.sshSecretInputMode, sshErrorMessage = null) }
+    }
+
+    fun toggleSshAutoScroll(enabled: Boolean) {
+        localState.update { it.copy(sshAutoScroll = enabled) }
+    }
+
+    fun fillCommandFromRecent(cmd: String) {
+        localState.update { it.copy(sshCommandInput = cmd, sshErrorMessage = null) }
     }
 
     fun respondToHostKeyChallenge(trust: Boolean) {
@@ -496,39 +738,99 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 it.copy(
                     sshStatus = SshConnectionStatus.DISCONNECTED,
                     sshConnectedLabel = "",
+                    sshShellActive = false,
                     sshErrorMessage = "نشست SSH فعال نیست. ابتدا دکمه «اتصال» را بزنید."
                 )
             }
             return
         }
-        val cmd = (overrideCommand ?: localState.value.sshCommandInput).trim()
+
+        val state = localState.value
+        val rawInput = overrideCommand ?: state.sshCommandInput
+        val isSecret = state.sshSecretInputMode || state.sshPromptKind == SshPromptKind.PASSWORD
+
+        if (session.isShellConnected) {
+            if (isSecret) {
+                localState.update {
+                    it.copy(
+                        sshCommandInput = "",
+                        sshSecretInputMode = false,
+                        sshPromptKind = SshPromptKind.NONE,
+                        sshPromptHint = null,
+                        sshErrorMessage = null
+                    )
+                }
+                appendTerminal("•••••••• (ورودی امن ارسال شد)", TerminalLineKind.INFO)
+                viewModelScope.launch(Dispatchers.IO) {
+                    runCatching { session.sendShellLine(rawInput) }.onFailure { err ->
+                        val msg = err.localizedMessage ?: "خطا در ارسال ورودی امن به پوسته."
+                        localState.update { it.copy(sshErrorMessage = msg) }
+                        appendTerminal(msg, TerminalLineKind.ERROR)
+                    }
+                }
+                return
+            }
+
+            val cmd = rawInput.trim()
+            if (cmd.isEmpty()) {
+                if (state.sshPromptKind == SshPromptKind.CONFIRMATION) {
+                    sendSshQuickInput("", sensitive = false)
+                } else {
+                    localState.update { it.copy(sshErrorMessage = "متن دستور را وارد کنید یا از دکمه Enter ↵ استفاده کنید.") }
+                }
+                return
+            }
+
+            localState.update { current ->
+                current.copy(
+                    sshCommandInput = "",
+                    sshRecentCommands = (listOf(cmd) + current.sshRecentCommands.filterNot { it == cmd }).take(10),
+                    sshPromptKind = SshPromptKind.NONE,
+                    sshPromptHint = null,
+                    sshErrorMessage = null
+                )
+            }
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { session.sendShellLine(cmd) }.onFailure { err ->
+                    val msg = err.localizedMessage ?: "خطا در ارسال دستور به پوسته SSH."
+                    localState.update { it.copy(sshErrorMessage = msg) }
+                    appendTerminal(msg, TerminalLineKind.ERROR)
+                }
+            }
+            return
+        }
+
+        // Fallback: non-shell exec mode (with PTY enabled)
+        val cmd = rawInput.trim()
         if (cmd.isEmpty()) {
             localState.update { it.copy(sshErrorMessage = "متن دستور را برای اجرا وارد کنید.") }
             return
         }
-        if (localState.value.sshIsRunningCommand) {
+        if (state.sshIsRunningCommand) {
             localState.update { it.copy(sshErrorMessage = "یک دستور در حال اجراست. ابتدا صبر کنید یا آن را متوقف نمایید.") }
             return
         }
 
         sshCommandJob = viewModelScope.launch {
-            localState.update {
-                it.copy(
+            localState.update { current ->
+                current.copy(
                     sshIsRunningCommand = true,
+                    sshCommandInput = "",
+                    sshRecentCommands = (listOf(cmd) + current.sshRecentCommands.filterNot { it == cmd }).take(10),
                     sshErrorMessage = null
                 )
             }
             appendTerminal(cmd, TerminalLineKind.COMMAND)
 
             try {
-                val result = session.executeCommand(cmd) { chunk, isErr ->
-                    val cleaned = SshEngine.redactSensitiveText(chunk.trimEnd('\r', '\n'))
-                    if (cleaned.isNotEmpty()) {
-                        appendTerminal(
-                            cleaned,
-                            if (isErr) TerminalLineKind.STDERR else TerminalLineKind.STDOUT
+                val result = session.executeCommand(cmd, usePty = true) { chunk, isErr ->
+                    val bytes = chunk.toByteArray(Charsets.UTF_8)
+                    terminalChannel.send(
+                        TerminalStreamEvent.RawBytes(
+                            bytes = bytes,
+                            kind = if (isErr) SshTerminalLineKind.STDERR else SshTerminalLineKind.STDOUT
                         )
-                    }
+                    )
                 }
                 appendTerminal("کد خروج (Exit Code): ${result.exitCode}", TerminalLineKind.INFO)
                 localState.update {
@@ -555,10 +857,66 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun sendSshQuickInput(input: String, sensitive: Boolean = false) {
+        val session = activeSshSession
+        if (session == null || !session.isConnected || !session.isShellConnected) {
+            localState.update { it.copy(sshErrorMessage = "پوسته تعاملی SSH فعال نیست.") }
+            return
+        }
+        localState.update {
+            it.copy(
+                sshPromptKind = SshPromptKind.NONE,
+                sshPromptHint = null,
+                sshSecretInputMode = false,
+                sshErrorMessage = null
+            )
+        }
+        if (sensitive) {
+            appendTerminal("•••••••• (ورودی امن ارسال شد)", TerminalLineKind.INFO)
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { session.sendShellLine(input) }.onFailure { err ->
+                val msg = err.localizedMessage ?: "خطا در ارسال ورودی به پوسته."
+                localState.update { it.copy(sshErrorMessage = msg) }
+                appendTerminal(msg, TerminalLineKind.ERROR)
+            }
+        }
+    }
+
+    fun sendSshControlC() {
+        val session = activeSshSession
+        if (session != null && session.isConnected && session.isShellConnected) {
+            localState.update {
+                it.copy(
+                    sshPromptKind = SshPromptKind.NONE,
+                    sshPromptHint = null,
+                    sshSecretInputMode = false,
+                    sshErrorMessage = null
+                )
+            }
+            viewModelScope.launch(Dispatchers.IO) {
+                runCatching { session.sendControlChar(0x03.toByte()) }.onFailure { err ->
+                    val msg = err.localizedMessage ?: "خطا در ارسال سیگنال توقف (Ctrl+C)."
+                    localState.update { it.copy(sshErrorMessage = msg) }
+                }
+            }
+            appendTerminal("^C (سیگنال توقف ارسال شد)", TerminalLineKind.INFO)
+        } else {
+            cancelRunningSshCommand()
+        }
+    }
+
     fun cancelRunningSshCommand() {
-        activeSshSession?.cancelRunningCommand()
-        sshCommandJob?.cancel()
-        localState.update { it.copy(sshIsRunningCommand = false) }
+        val session = activeSshSession
+        if (session?.isShellConnected == true) {
+            sendSshControlC()
+        } else {
+            viewModelScope.launch(Dispatchers.IO) {
+                session?.cancelRunningCommand()
+            }
+            sshCommandJob?.cancel()
+            localState.update { it.copy(sshIsRunningCommand = false) }
+        }
     }
 
     fun disconnectSsh(silent: Boolean = false) {
@@ -566,6 +924,8 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         hostKeyApprovalDeferred = null
         sshConnectJob?.cancel()
         sshConnectJob = null
+        sshShellJob?.cancel()
+        sshShellJob = null
         sshCommandJob?.cancel()
         sshCommandJob = null
         val old = activeSshSession
@@ -578,6 +938,11 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
                 sshStatus = SshConnectionStatus.DISCONNECTED,
                 sshConnectedLabel = "",
                 sshIsRunningCommand = false,
+                sshShellActive = false,
+                sshShellExited = false,
+                sshPromptKind = SshPromptKind.NONE,
+                sshPromptHint = null,
+                sshSecretInputMode = false,
                 pendingHostKeyChallenge = null,
                 sshStatusMessage = if (silent) it.sshStatusMessage else "اتصال SSH قطع شد."
             )
@@ -588,7 +953,15 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun clearSshOutput() {
-        localState.update { it.copy(sshTerminalEntries = emptyList(), sshErrorMessage = null) }
+        localState.update {
+            it.copy(
+                sshTerminalEntries = emptyList(),
+                sshPromptKind = SshPromptKind.NONE,
+                sshPromptHint = null,
+                sshErrorMessage = null
+            )
+        }
+        terminalChannel.trySend(TerminalStreamEvent.Clear)
     }
 
     fun injectCatalogCommand(commandText: String, runImmediately: Boolean = false) {
@@ -605,10 +978,14 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun appendTerminal(text: String, kind: TerminalLineKind) {
-        localState.update { state ->
-            val next = (state.sshTerminalEntries + SshTerminalEntry(text = text, kind = kind)).takeLast(400)
-            state.copy(sshTerminalEntries = next)
+        val mappedKind = when (kind) {
+            TerminalLineKind.INFO -> SshTerminalLineKind.INFO
+            TerminalLineKind.COMMAND -> SshTerminalLineKind.COMMAND
+            TerminalLineKind.STDOUT -> SshTerminalLineKind.STDOUT
+            TerminalLineKind.STDERR -> SshTerminalLineKind.STDERR
+            TerminalLineKind.ERROR -> SshTerminalLineKind.ERROR
         }
+        terminalChannel.trySend(TerminalStreamEvent.SystemLine(text, mappedKind))
     }
 
     // --- Known Hosts Management ---
@@ -858,9 +1235,17 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     override fun onCleared() {
         super.onCleared()
         hostKeyApprovalDeferred?.complete(false)
+        terminalConsumerJob?.cancel()
         sshConnectJob?.cancel()
+        sshShellJob?.cancel()
         sshCommandJob?.cancel()
         rdpPortCheckJob?.cancel()
-        activeSshSession?.disconnect()
+        val old = activeSshSession
+        activeSshSession = null
+        if (old != null) {
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                old.disconnect()
+            }
+        }
     }
 }

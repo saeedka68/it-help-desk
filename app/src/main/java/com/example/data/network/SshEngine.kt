@@ -3,6 +3,7 @@ package com.example.data.network
 import android.util.Base64
 import com.example.data.SshAuthType
 import com.jcraft.jsch.ChannelExec
+import com.jcraft.jsch.ChannelShell
 import com.jcraft.jsch.HostKey
 import com.jcraft.jsch.HostKeyRepository
 import com.jcraft.jsch.JSch
@@ -11,11 +12,20 @@ import com.jcraft.jsch.Session
 import com.jcraft.jsch.UserInfo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.OutputStream
 import java.net.ConnectException
 import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
@@ -72,12 +82,122 @@ class SshActiveSession(
     val isConnected: Boolean
         get() = jschSession.isConnected
 
+    val isShellConnected: Boolean
+        get() = shellChannel?.isConnected == true
+
     @Volatile
     private var activeChannel: ChannelExec? = null
+
+    @Volatile
+    private var shellChannel: ChannelShell? = null
+
+    @Volatile
+    private var shellStdin: OutputStream? = null
+
+    private val shellWriteMutex = Mutex()
+
+    /**
+     * Opens and maintains a persistent interactive PTY shell (ChannelShell) on Dispatchers.IO.
+     * Supports stateful sessions (`cd`, `sudo su`, `su -`), interactive prompts, and Ctrl+C.
+     */
+    suspend fun runInteractiveShell(
+        onOutputBytes: suspend (bytes: ByteArray, length: Int) -> Unit,
+        onShellClosed: suspend (exitStatus: Int) -> Unit
+    ) = withContext(Dispatchers.IO) {
+        if (!jschSession.isConnected) {
+            throw IllegalStateException("نشست SSH متصل نیست. ابتدا به سرور متصل شوید.")
+        }
+        closeInteractiveShell()
+
+        val channel = jschSession.openChannel("shell") as ChannelShell
+        channel.setPty(true)
+        channel.setPtyType("xterm")
+        channel.setPtySize(120, 40, 960, 640)
+
+        val stdout = channel.inputStream
+        val stdin = channel.outputStream
+        shellChannel = channel
+        shellStdin = stdin
+
+        channel.connect(15_000)
+
+        val buf = ByteArray(8192)
+        var wasCancelled = false
+        try {
+            while (currentCoroutineContext().isActive && channel.isConnected) {
+                val read = try {
+                    stdout.read(buf)
+                } catch (ioe: IOException) {
+                    if (!currentCoroutineContext().isActive || !channel.isConnected || channel.isClosed) {
+                        -1
+                    } else {
+                        throw ioe
+                    }
+                }
+                if (read < 0) break
+                if (read > 0) {
+                    onOutputBytes(buf, read)
+                }
+            }
+            currentCoroutineContext().ensureActive()
+        } catch (ce: CancellationException) {
+            wasCancelled = true
+            throw ce
+        } finally {
+            val exitStatus = runCatching { channel.exitStatus }.getOrDefault(-1)
+            shellChannel = null
+            shellStdin = null
+            runCatching { stdin.close() }
+            runCatching { stdout.close() }
+            runCatching { if (channel.isConnected) channel.disconnect() }
+            buf.fill(0)
+            if (!wasCancelled) {
+                runCatching { onShellClosed(exitStatus) }
+            }
+        }
+    }
+
+    suspend fun sendShellBytes(bytes: ByteArray) = withContext(Dispatchers.IO) {
+        if (!jschSession.isConnected) {
+            throw IllegalStateException("نشست SSH قطع شده است.")
+        }
+        shellWriteMutex.withLock {
+            val ch = shellChannel
+            val stdin = shellStdin
+            if (ch == null || !ch.isConnected || stdin == null) {
+                throw IllegalStateException("پوسته تعاملی فعال نیست. از «شروع مجدد Shell» استفاده کنید.")
+            }
+            stdin.write(bytes)
+            stdin.flush()
+        }
+    }
+
+    suspend fun sendShellLine(line: String) {
+        val payload = (line + "\n").toByteArray(Charsets.UTF_8)
+        try {
+            sendShellBytes(payload)
+        } finally {
+            payload.fill(0)
+        }
+    }
+
+    suspend fun sendControlChar(ctrlByte: Byte) {
+        sendShellBytes(byteArrayOf(ctrlByte))
+    }
+
+    fun closeInteractiveShell() {
+        val stdin = shellStdin
+        val ch = shellChannel
+        shellStdin = null
+        shellChannel = null
+        runCatching { stdin?.close() }
+        runCatching { ch?.disconnect() }
+    }
 
     suspend fun executeCommand(
         command: String,
         timeoutMs: Int = 60_000,
+        usePty: Boolean = false,
         onOutputChunk: suspend (text: String, isError: Boolean) -> Unit
     ): SshCommandResult = withContext(Dispatchers.IO) {
         val cleanCmd = command.trim()
@@ -88,6 +208,11 @@ class SshActiveSession(
 
         val channel = jschSession.openChannel("exec") as ChannelExec
         activeChannel = channel
+        channel.setPty(usePty)
+        if (usePty) {
+            channel.setPtyType("xterm")
+            channel.setPtySize(120, 40, 960, 640)
+        }
         channel.setCommand(cleanCmd)
         channel.inputStream = null
 
@@ -97,59 +222,61 @@ class SshActiveSession(
 
         val outBuf = ByteArray(4096)
         val errBuf = ByteArray(4096)
-        val startMs = System.currentTimeMillis()
+        val emitMutex = Mutex()
         var cancelled = false
 
         try {
-            while (currentCoroutineContext().isActive) {
-                var hadData = false
-                while (stdout.available() > 0) {
-                    val read = stdout.read(outBuf, 0, outBuf.size)
-                    if (read <= 0) break
-                    hadData = true
-                    onOutputChunk(String(outBuf, 0, read, Charsets.UTF_8), false)
-                }
-                while (stderr.available() > 0) {
-                    val read = stderr.read(errBuf, 0, errBuf.size)
-                    if (read <= 0) break
-                    hadData = true
-                    onOutputChunk(String(errBuf, 0, read, Charsets.UTF_8), true)
-                }
-
-                if (channel.isClosed) {
-                    // Drain any trailing bytes after close
-                    while (stdout.available() > 0) {
-                        val read = stdout.read(outBuf, 0, outBuf.size)
-                        if (read <= 0) break
-                        onOutputChunk(String(outBuf, 0, read, Charsets.UTF_8), false)
+            withTimeout(timeoutMs.toLong()) {
+                coroutineScope {
+                    val outJob = launch(Dispatchers.IO) {
+                        while (isActive) {
+                            val read = try {
+                                stdout.read(outBuf)
+                            } catch (_: IOException) {
+                                -1
+                            }
+                            if (read < 0) break
+                            if (read > 0) {
+                                val text = String(outBuf, 0, read, Charsets.UTF_8)
+                                emitMutex.withLock { onOutputChunk(text, false) }
+                            }
+                        }
                     }
-                    while (stderr.available() > 0) {
-                        val read = stderr.read(errBuf, 0, errBuf.size)
-                        if (read <= 0) break
-                        onOutputChunk(String(errBuf, 0, read, Charsets.UTF_8), true)
+                    val errJob = launch(Dispatchers.IO) {
+                        while (isActive) {
+                            val read = try {
+                                stderr.read(errBuf)
+                            } catch (_: IOException) {
+                                -1
+                            }
+                            if (read < 0) break
+                            if (read > 0) {
+                                val text = String(errBuf, 0, read, Charsets.UTF_8)
+                                emitMutex.withLock { onOutputChunk(text, true) }
+                            }
+                        }
                     }
-                    break
-                }
-
-                if (System.currentTimeMillis() - startMs > timeoutMs) {
-                    throw SocketTimeoutException("زمان اجرای دستور از حد مجاز (${timeoutMs / 1000} ثانیه) گذشت.")
-                }
-
-                if (!hadData) {
-                    Thread.sleep(60)
+                    outJob.join()
+                    errJob.join()
+                    while (isActive && !channel.isClosed) {
+                        delay(15)
+                    }
                 }
             }
             currentCoroutineContext().ensureActive()
             SshCommandResult(exitCode = channel.exitStatus, wasCancelled = false)
+        } catch (_: TimeoutCancellationException) {
+            runCatching { channel.disconnect() }
+            throw SocketTimeoutException("زمان اجرای دستور از حد مجاز (${timeoutMs / 1000} ثانیه) گذشت.")
         } catch (ce: CancellationException) {
             cancelled = true
             runCatching { channel.disconnect() }
             throw ce
         } finally {
             activeChannel = null
-            runCatching {
-                if (channel.isConnected) channel.disconnect()
-            }
+            runCatching { stdout.close() }
+            runCatching { stderr.close() }
+            runCatching { if (channel.isConnected) channel.disconnect() }
             if (cancelled) {
                 runCatching { outBuf.fill(0) }
                 runCatching { errBuf.fill(0) }
@@ -162,6 +289,7 @@ class SshActiveSession(
     }
 
     fun disconnect() {
+        closeInteractiveShell()
         runCatching { activeChannel?.disconnect() }
         runCatching { jschSession.disconnect() }
     }
@@ -259,6 +387,9 @@ object SshEngine {
                 put("MaxAuthTries", "2")
             }
             created.setConfig(props)
+            created.setDaemonThread(true)
+            created.setServerAliveInterval(15_000)
+            created.setServerAliveCountMax(3)
             created.userInfo = object : UserInfo {
                 override fun getPassphrase(): String? = null
                 override fun getPassword(): String? =

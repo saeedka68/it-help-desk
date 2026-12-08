@@ -1,5 +1,11 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,30 +21,39 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ClearAll
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DesktopWindows
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.LinkOff
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Password
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
-import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SettingsRemote
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Terminal
@@ -47,6 +62,7 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -60,9 +76,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,6 +96,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.data.SshAuthType
@@ -84,6 +104,7 @@ import com.example.data.local.CommandCategoryEntity
 import com.example.data.local.CommandItemEntity
 import com.example.data.local.RemoteProfileEntity
 import com.example.data.network.RdpHelper
+import com.example.data.network.SshPromptKind
 import com.example.ui.RdpResolutionPreset
 import com.example.ui.RemoteTab
 import com.example.ui.RemoteUiState
@@ -128,6 +149,12 @@ fun SshRdpScreen(
     onCancelSshCommand: () -> Unit,
     onClearSshOutput: () -> Unit,
     onInjectCatalogCommand: (String, Boolean) -> Unit,
+    onSendSshQuickInput: (String, Boolean) -> Unit = { _, _ -> },
+    onSendSshControlC: () -> Unit = {},
+    onRestartSshShell: () -> Unit = {},
+    onToggleSshSecretInput: () -> Unit = {},
+    onToggleSshAutoScroll: (Boolean) -> Unit = {},
+    onFillSshRecentCommand: (String) -> Unit = {},
     onRevokeKnownHost: (String) -> Unit,
     onClearAllKnownHosts: () -> Unit,
     // RDP actions
@@ -210,7 +237,9 @@ fun SshRdpScreen(
     }
 
     LazyColumn(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .imePadding(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -318,6 +347,12 @@ fun SshRdpScreen(
                     onCommandInputChange = onSshCommandInputChange,
                     onExecuteCommand = onExecuteSshCommand,
                     onCancelCommand = onCancelSshCommand,
+                    onSendQuickInput = onSendSshQuickInput,
+                    onSendControlC = onSendSshControlC,
+                    onRestartShell = onRestartSshShell,
+                    onToggleSecretInput = onToggleSshSecretInput,
+                    onToggleAutoScroll = onToggleSshAutoScroll,
+                    onFillRecentCommand = onFillSshRecentCommand,
                     onOpenCatalogPicker = { showCatalogSheet = true },
                     onClearOutput = onClearSshOutput,
                     onCopyOutput = {
@@ -433,17 +468,34 @@ private fun SshTabContent(
     onCommandInputChange: (String) -> Unit,
     onExecuteCommand: (String?) -> Unit,
     onCancelCommand: () -> Unit,
+    onSendQuickInput: (String, Boolean) -> Unit,
+    onSendControlC: () -> Unit,
+    onRestartShell: () -> Unit,
+    onToggleSecretInput: () -> Unit,
+    onToggleAutoScroll: (Boolean) -> Unit,
+    onFillRecentCommand: (String) -> Unit,
     onOpenCatalogPicker: () -> Unit,
     onClearOutput: () -> Unit,
     onCopyOutput: () -> Unit
 ) {
     val focusManager = LocalFocusManager.current
+    val cloudTokens = LocalCloudTokens.current
     var showPassword by remember { mutableStateOf(false) }
     var showPassphrase by remember { mutableStateOf(false) }
+    var revealSecretInput by remember { mutableStateOf(false) }
+    var connectionFormExpanded by rememberSaveable { mutableStateOf(true) }
 
     val isConnected = uiState.sshStatus == SshConnectionStatus.CONNECTED
     val isConnecting = uiState.sshStatus == SshConnectionStatus.CONNECTING ||
         uiState.sshStatus == SshConnectionStatus.AWAITING_HOST_KEY
+
+    LaunchedEffect(uiState.sshStatus) {
+        when (uiState.sshStatus) {
+            SshConnectionStatus.CONNECTED -> connectionFormExpanded = false
+            SshConnectionStatus.DISCONNECTED -> connectionFormExpanded = true
+            else -> Unit
+        }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // Saved SSH Profiles
@@ -465,7 +517,10 @@ private fun SshTabContent(
                         fontWeight = FontWeight.Bold
                     )
                     if (uiState.sshSelectedProfileId != null) {
-                        IconButton(onClick = { onDeleteProfile(uiState.sshSelectedProfileId) }) {
+                        IconButton(
+                            onClick = { onDeleteProfile(uiState.sshSelectedProfileId) },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
                             Icon(
                                 imageVector = Icons.Rounded.DeleteOutline,
                                 contentDescription = "حذف پروفایل SSH",
@@ -504,7 +559,7 @@ private fun SshTabContent(
             }
         }
 
-        // Connection Form
+        // Connection Form (auto-collapses when connected for maximum terminal workspace)
         CloudSurfaceCard(cornerRadius = 22.dp, elevation = 8.dp) {
             Column(
                 modifier = Modifier
@@ -512,10 +567,9 @@ private fun SshTabContent(
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Status indicator pill
                 val statusColor = when (uiState.sshStatus) {
-                    SshConnectionStatus.CONNECTED -> Color(0xFF047857)
-                    SshConnectionStatus.CONNECTING, SshConnectionStatus.AWAITING_HOST_KEY -> Color(0xFFD97706)
+                    SshConnectionStatus.CONNECTED -> cloudTokens.navVaultAccent
+                    SshConnectionStatus.CONNECTING, SshConnectionStatus.AWAITING_HOST_KEY -> MaterialTheme.colorScheme.tertiary
                     SshConnectionStatus.DISCONNECTED -> MaterialTheme.colorScheme.onSurfaceVariant
                 }
                 Row(
@@ -525,7 +579,8 @@ private fun SshTabContent(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
                         Box(
                             modifier = Modifier
@@ -542,13 +597,38 @@ private fun SshTabContent(
                             },
                             style = MaterialTheme.typography.labelLarge,
                             color = statusColor,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    if (isConnecting) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (isConnecting) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(6.dp))
+                        }
+                        if (isConnected) {
+                            IconButton(
+                                onClick = { connectionFormExpanded = !connectionFormExpanded },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("btn_ssh_toggle_form")
+                            ) {
+                                Icon(
+                                    imageVector = if (connectionFormExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                    contentDescription = if (connectionFormExpanded) "جمع کردن تنظیمات اتصال" else "نمایش تنظیمات اتصال"
+                                )
+                            }
+                        }
                     }
                 }
+
+                AnimatedVisibility(
+                    visible = connectionFormExpanded || !isConnected,
+                    enter = fadeIn(tween(180)) + expandVertically(tween(200)),
+                    exit = fadeOut(tween(150)) + shrinkVertically(tween(180))
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
 
                 OutlinedTextField(
                     value = uiState.sshTitle,
@@ -726,14 +806,16 @@ private fun SshTabContent(
                     )
                 }
 
-                OutlinedTextField(
-                    value = uiState.sshNotes,
-                    onValueChange = onNotesChange,
-                    label = { Text("یادداشت سرور (اختیاری)") },
-                    maxLines = 2,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp)
-                )
+                    OutlinedTextField(
+                        value = uiState.sshNotes,
+                        onValueChange = onNotesChange,
+                        label = { Text("یادداشت سرور (اختیاری)") },
+                        maxLines = 2,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp)
+                    )
+                    }
+                }
 
                 uiState.sshErrorMessage?.let { err ->
                     Text(
@@ -799,7 +881,33 @@ private fun SshTabContent(
             }
         }
 
-        // Command Execution & Live Output Terminal Card
+        // Interactive PTY Terminal & Command Execution Card
+        val terminalListState = rememberLazyListState()
+        val entries = uiState.sshTerminalEntries
+        val lastEntryId = entries.lastOrNull()?.id
+        val lastEntryLen = entries.lastOrNull()?.text?.length ?: 0
+        val isScrolledAwayFromBottom by remember {
+            derivedStateOf {
+                val layoutInfo = terminalListState.layoutInfo
+                val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                layoutInfo.totalItemsCount > 0 && lastVisible < layoutInfo.totalItemsCount - 2
+            }
+        }
+
+        LaunchedEffect(terminalListState.isScrollInProgress) {
+            if (!terminalListState.isScrollInProgress && isScrolledAwayFromBottom && uiState.sshAutoScroll) {
+                onToggleAutoScroll(false)
+            }
+        }
+
+        LaunchedEffect(lastEntryId, lastEntryLen, uiState.sshAutoScroll) {
+            if (uiState.sshAutoScroll && entries.isNotEmpty()) {
+                terminalListState.scrollToItem(entries.lastIndex)
+            }
+        }
+
+        val isSecretMode = uiState.sshSecretInputMode || uiState.sshPromptKind == SshPromptKind.PASSWORD
+
         CloudSurfaceCard(cornerRadius = 22.dp, elevation = 8.dp) {
             Column(
                 modifier = Modifier
@@ -812,35 +920,319 @@ private fun SshTabContent(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "اجرای دستور و خروجی نشست SSH",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    TextButton(
-                        onClick = onOpenCatalogPicker,
-                        modifier = Modifier.testTag("btn_ssh_pick_catalog")
-                    ) {
-                        Icon(Icons.Rounded.Terminal, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("از کاتالوگ")
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "ترمینال تعاملی و اجرای دستور SSH",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        val shellSubtitle = when {
+                            !isConnected -> "آماده اتصال"
+                            uiState.sshPromptKind == SshPromptKind.PASSWORD -> "در انتظار ورود رمز (حالت مخفی)"
+                            uiState.sshPromptKind == SshPromptKind.CONFIRMATION -> "در انتظار تایید تعاملی"
+                            uiState.sshShellActive -> "پوسته PTY تعاملی فعال (sudo / root)"
+                            uiState.sshShellExited -> "پوسته بسته شد — می‌توانید دوباره باز کنید"
+                            else -> "حالت اجرای تک‌دستور"
+                        }
+                        Text(
+                            text = shellSubtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = when {
+                                uiState.sshPromptKind == SshPromptKind.PASSWORD -> MaterialTheme.colorScheme.tertiary
+                                uiState.sshShellActive -> cloudTokens.navVaultAccent
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (isConnected && uiState.sshShellExited) {
+                            TextButton(
+                                onClick = onRestartShell,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("btn_ssh_restart_shell")
+                            ) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("شروع مجدد Shell")
+                            }
+                        }
+                        TextButton(
+                            onClick = onOpenCatalogPicker,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("btn_ssh_pick_catalog")
+                        ) {
+                            Icon(Icons.Rounded.Terminal, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("از کاتالوگ")
+                        }
                     }
                 }
 
+                // 60fps Bounded LazyColumn Terminal Viewport
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 190.dp, max = 330.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(TerminalBg)
+                            .border(1.dp, TerminalBorder, RoundedCornerShape(16.dp))
+                    ) {
+                        if (entries.isEmpty()) {
+                            Text(
+                                text = "$ ready — پس از اتصال، ترمینال تعاملی PTY (با پشتیبانی از sudo و رمز عبور) باز می‌شود.",
+                                style = CodeTextStyle,
+                                color = TerminalText.copy(alpha = 0.65f),
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        } else {
+                            LazyColumn(
+                                state = terminalListState,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 190.dp, max = 330.dp)
+                                    .testTag("ssh_terminal_output_list"),
+                                contentPadding = PaddingValues(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                items(entries, key = { it.id }) { entry ->
+                                    val color = when (entry.kind) {
+                                        TerminalLineKind.COMMAND -> TerminalAccent
+                                        TerminalLineKind.STDOUT -> TerminalText
+                                        TerminalLineKind.STDERR -> Color(0xFFFBBF24)
+                                        TerminalLineKind.ERROR -> Color(0xFFF87171)
+                                        TerminalLineKind.INFO -> Color(0xFF93C5FD)
+                                    }
+                                    val prefix = when (entry.kind) {
+                                        TerminalLineKind.COMMAND -> "$ "
+                                        TerminalLineKind.STDERR -> "[stderr] "
+                                        TerminalLineKind.ERROR -> "[error] "
+                                        TerminalLineKind.INFO -> "• "
+                                        TerminalLineKind.STDOUT -> ""
+                                    }
+                                    Text(
+                                        text = "$prefix${entry.text}",
+                                        style = CodeTextStyle,
+                                        color = color
+                                    )
+                                }
+                            }
+                        }
+
+                        if (isScrolledAwayFromBottom || !uiState.sshAutoScroll) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = TerminalAccent.copy(alpha = 0.9f),
+                                onClick = { onToggleAutoScroll(true) },
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(8.dp)
+                                    .testTag("btn_ssh_scroll_bottom")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ArrowDownward,
+                                        contentDescription = "اسکرول خودکار به انتها",
+                                        tint = Color.Black,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "انتها",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.Black,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Interactive Password / Confirmation Prompt Banner
+                AnimatedVisibility(
+                    visible = isConnected && uiState.sshShellActive && uiState.sshPromptKind != SshPromptKind.NONE,
+                    enter = fadeIn(tween(180)),
+                    exit = fadeOut(tween(140))
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (uiState.sshPromptKind == SshPromptKind.PASSWORD) {
+                            MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f)
+                        } else {
+                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (uiState.sshPromptKind == SshPromptKind.PASSWORD) {
+                                MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f)
+                            } else {
+                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
+                            }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ssh_interactive_prompt_banner")
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (uiState.sshPromptKind == SshPromptKind.PASSWORD) {
+                                        Icons.Rounded.Lock
+                                    } else {
+                                        Icons.Rounded.Terminal
+                                    },
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp),
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                                Text(
+                                    text = if (uiState.sshPromptKind == SshPromptKind.PASSWORD) {
+                                        "سرور منتظر رمز عبور (sudo / root) است"
+                                    } else {
+                                        "سرور منتظر پاسخ تایید است"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+
+                            uiState.sshPromptHint?.let { hint ->
+                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                    Text(
+                                        text = hint,
+                                        style = CodeTextStyle,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (uiState.sshPromptKind == SshPromptKind.PASSWORD) {
+                                    if (uiState.sshPassword.isNotEmpty()) {
+                                        FilledTonalButton(
+                                            onClick = { onSendQuickInput(uiState.sshPassword, true) },
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("btn_ssh_send_profile_password")
+                                        ) {
+                                            Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("ارسال رمز پروفایل")
+                                        }
+                                    }
+                                    OutlinedButton(
+                                        onClick = onSendControlC,
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Text("لغو (^C)")
+                                    }
+                                } else {
+                                    FilledTonalButton(
+                                        onClick = { onSendQuickInput("y", false) },
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Text("y (بله)")
+                                    }
+                                    OutlinedButton(
+                                        onClick = { onSendQuickInput("n", false) },
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Text("n (خیر)")
+                                    }
+                                    OutlinedButton(
+                                        onClick = { onSendQuickInput("", false) },
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Text("Enter ↵")
+                                    }
+                                    OutlinedButton(
+                                        onClick = onSendControlC,
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Text("^C")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Command / Interactive Input Field
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     OutlinedTextField(
                         value = uiState.sshCommandInput,
                         onValueChange = onCommandInputChange,
-                        placeholder = { Text("uname -a && uptime") },
+                        placeholder = {
+                            Text(
+                                if (isSecretMode) "رمز sudo / ورودی مخفی..."
+                                else "sudo su  |  uname -a  |  ورودی تعاملی..."
+                            )
+                        },
                         textStyle = CodeTextStyle,
                         singleLine = true,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        visualTransformation = if (isSecretMode && !revealSecretInput) {
+                            PasswordVisualTransformation()
+                        } else {
+                            VisualTransformation.None
+                        },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = if (isSecretMode) KeyboardType.Password else KeyboardType.Ascii,
+                            imeAction = ImeAction.Send
+                        ),
                         keyboardActions = KeyboardActions(
                             onSend = {
-                                focusManager.clearFocus()
+                                if (!isConnected) focusManager.clearFocus()
                                 onExecuteCommand(null)
                             }
                         ),
+                        trailingIcon = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (isSecretMode) {
+                                    IconButton(
+                                        onClick = { revealSecretInput = !revealSecretInput },
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Icon(
+                                            imageVector = if (revealSecretInput) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                            contentDescription = if (revealSecretInput) "پنهان کردن ورودی" else "نمایش ورودی"
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = onToggleSecretInput,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("btn_ssh_toggle_secret")
+                                ) {
+                                    Icon(
+                                        imageVector = if (isSecretMode) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                                        contentDescription = if (isSecretMode) "حالت ورودی مخفی فعال است" else "فعال‌سازی حالت ورودی مخفی (رمز)",
+                                        tint = if (isSecretMode) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("ssh_command_input"),
@@ -848,50 +1240,73 @@ private fun SshTabContent(
                     )
                 }
 
+                // Primary Actions Row
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (uiState.sshIsRunningCommand) {
-                        CloudPillButton(
-                            text = "توقف اجرا",
-                            icon = Icons.Rounded.Stop,
-                            containerColor = MaterialTheme.colorScheme.error,
-                            contentColor = Color.White,
-                            isCompact = true,
-                            onClick = onCancelCommand,
+                    CloudPillButton(
+                        text = if (isSecretMode) "ارسال رمز" else "ارسال / اجرا",
+                        icon = if (isSecretMode) Icons.Rounded.Lock else Icons.AutoMirrored.Rounded.Send,
+                        containerColor = if (isSecretMode) MaterialTheme.colorScheme.tertiary else accentColor,
+                        contentColor = Color.White,
+                        enabled = isConnected && (!uiState.sshIsRunningCommand || uiState.sshShellActive),
+                        isCompact = true,
+                        onClick = { onExecuteCommand(null) },
+                        modifier = Modifier
+                            .weight(1.2f)
+                            .testTag("btn_ssh_run_cmd")
+                    )
+
+                    if (uiState.sshIsRunningCommand || (isConnected && uiState.sshShellActive)) {
+                        OutlinedButton(
+                            onClick = if (uiState.sshShellActive) onSendControlC else onCancelCommand,
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
                             modifier = Modifier
-                                .weight(1.2f)
+                                .height(48.dp)
                                 .testTag("btn_ssh_cancel_cmd")
-                        )
-                    } else {
-                        CloudPillButton(
-                            text = "اجرای دستور",
-                            icon = Icons.Rounded.PlayArrow,
-                            containerColor = accentColor,
-                            contentColor = Color.White,
-                            enabled = isConnected,
-                            isCompact = true,
-                            onClick = {
-                                focusManager.clearFocus()
-                                onExecuteCommand(null)
-                            },
-                            modifier = Modifier
-                                .weight(1.2f)
-                                .testTag("btn_ssh_run_cmd")
-                        )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Stop,
+                                contentDescription = "توقف / Ctrl+C",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = if (uiState.sshShellActive) "^C" else "توقف",
+                                color = MaterialTheme.colorScheme.error,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
 
-                    OutlinedButton(
+                    if (isConnected && uiState.sshShellActive) {
+                        IconButton(
+                            onClick = { onSendQuickInput("", false) },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("btn_ssh_send_enter")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardReturn,
+                                contentDescription = "ارسال Enter"
+                            )
+                        }
+                    }
+
+                    IconButton(
                         onClick = onCopyOutput,
-                        shape = RoundedCornerShape(50),
                         modifier = Modifier
-                            .height(48.dp)
+                            .minimumInteractiveComponentSize()
                             .testTag("btn_ssh_copy_output")
                     ) {
-                        Icon(Icons.Rounded.ContentCopy, contentDescription = "کپی خروجی", modifier = Modifier.size(17.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("کپی")
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = "کپی خروجی"
+                        )
                     }
 
                     IconButton(
@@ -907,46 +1322,30 @@ private fun SshTabContent(
                     }
                 }
 
-                // Terminal Output Box
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 140.dp, max = 300.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(TerminalBg)
-                            .border(1.dp, TerminalBorder, RoundedCornerShape(16.dp))
-                            .verticalScroll(rememberScrollState())
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        if (uiState.sshTerminalEntries.isEmpty()) {
-                            Text(
-                                text = "$ ready — ابتدا اتصال SSH را برقرار کنید یا دستور را از کاتالوگ انتخاب نمایید.",
-                                style = CodeTextStyle,
-                                color = TerminalText.copy(alpha = 0.65f)
-                            )
-                        } else {
-                            uiState.sshTerminalEntries.forEach { entry ->
-                                val color = when (entry.kind) {
-                                    TerminalLineKind.COMMAND -> TerminalAccent
-                                    TerminalLineKind.STDOUT -> TerminalText
-                                    TerminalLineKind.STDERR -> Color(0xFFFBBF24)
-                                    TerminalLineKind.ERROR -> Color(0xFFF87171)
-                                    TerminalLineKind.INFO -> Color(0xFF93C5FD)
+                // Recent Commands Quick Chips
+                if (uiState.sshRecentCommands.isNotEmpty()) {
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            uiState.sshRecentCommands.forEach { recent ->
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                                    onClick = { onFillRecentCommand(recent) }
+                                ) {
+                                    Text(
+                                        text = recent,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
                                 }
-                                val prefix = when (entry.kind) {
-                                    TerminalLineKind.COMMAND -> "$ "
-                                    TerminalLineKind.STDERR -> "[stderr] "
-                                    TerminalLineKind.ERROR -> "[error] "
-                                    TerminalLineKind.INFO -> "• "
-                                    TerminalLineKind.STDOUT -> ""
-                                }
-                                Text(
-                                    text = "$prefix${entry.text}",
-                                    style = CodeTextStyle,
-                                    color = color
-                                )
                             }
                         }
                     }
