@@ -73,6 +73,7 @@ import com.example.data.local.JalaliDate
 import com.example.data.local.PersianCalendarUtils
 import com.example.ui.ContractEditorFormState
 import com.example.ui.ContractPriorityEngine
+import com.example.ui.components.CloudFormHeaderBar
 import com.example.ui.theme.LocalCloudTokens
 import kotlinx.coroutines.launch
 
@@ -212,69 +213,20 @@ fun ContractEditorDialog(
                 shadowElevation = 16.dp
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    // 1. Pinned Top Header
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = if (form.isEditing) "ویرایش قرارداد" else "ثبت قرارداد جدید",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            val greenTone = cloudTokens.contractSpectrum.safe
-                            Surface(
-                                shape = CircleShape,
-                                color = greenTone.containerColor,
-                                border = BorderStroke(1.2.dp, greenTone.borderColor)
-                            ) {
-                                IconButton(
-                                    onClick = { attemptSave() },
-                                    enabled = !isSaving,
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("contract_header_save_btn")
-                                ) {
-                                    if (isSaving) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(18.dp),
-                                            strokeWidth = 2.dp,
-                                            color = greenTone.contentColor
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = if (form.isEditing) "ذخیره تغییرات" else "ذخیره قرارداد",
-                                            tint = greenTone.contentColor,
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                    }
-                                }
-                            }
-                            IconButton(
-                                onClick = { if (!isSaving) requestClose() },
-                                enabled = !isSaving,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("contract_editor_close_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "بستن فرم قرارداد"
-                                )
-                            }
-                        }
-                    }
+                    // 1. Pinned Top Header with Reusable Green Checkmark + Close (X)
+                    CloudFormHeaderBar(
+                        title = if (form.isEditing) "ویرایش قرارداد" else "ثبت قرارداد جدید",
+                        onSave = { attemptSave() },
+                        onClose = { if (!isSaving) requestClose() },
+                        saveContentDescription = if (form.isEditing) "ذخیره تغییرات" else "ذخیره قرارداد",
+                        closeContentDescription = "بستن فرم قرارداد",
+                        isSaving = isSaving,
+                        saveEnabled = !isSaving,
+                        closeEnabled = !isSaving,
+                        saveTestTag = "contract_header_save_btn",
+                        closeTestTag = "contract_editor_close_btn",
+                        modifier = Modifier.padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 10.dp)
+                    )
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
 

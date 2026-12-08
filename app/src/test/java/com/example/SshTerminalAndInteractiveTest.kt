@@ -4,6 +4,12 @@ import com.example.data.network.SshPromptDetector
 import com.example.data.network.SshPromptKind
 import com.example.data.network.SshTerminalBuffer
 import com.example.data.network.SshTerminalLineKind
+import com.example.ui.RemoteUiState
+import com.example.ui.SSH_CONSOLE_DEFAULT_HEIGHT_DP
+import com.example.ui.SSH_CONSOLE_MAX_HEIGHT_DP
+import com.example.ui.SSH_CONSOLE_MIN_HEIGHT_DP
+import com.example.ui.SshConsoleWindowMode
+import com.example.ui.clampSshConsoleHeightDp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -86,5 +92,19 @@ class SshTerminalAndInteractiveTest {
         assertEquals(SshPromptKind.NONE, SshPromptDetector.detect("ubuntu@server:~$").kind)
         assertEquals(SshPromptKind.NONE, SshPromptDetector.detect("root@server:/etc#").kind)
         assertEquals(SshPromptKind.NONE, SshPromptDetector.detect("total 48").kind)
+    }
+
+    @Test
+    fun `ssh console window height clamps within min and max bounds and defaults cleanly`() {
+        assertEquals(SSH_CONSOLE_MIN_HEIGHT_DP, clampSshConsoleHeightDp(40f), 0.01f)
+        assertEquals(SSH_CONSOLE_MIN_HEIGHT_DP, clampSshConsoleHeightDp(SSH_CONSOLE_MIN_HEIGHT_DP), 0.01f)
+        assertEquals(320f, clampSshConsoleHeightDp(320f), 0.01f)
+        assertEquals(SSH_CONSOLE_MAX_HEIGHT_DP, clampSshConsoleHeightDp(SSH_CONSOLE_MAX_HEIGHT_DP), 0.01f)
+        assertEquals(SSH_CONSOLE_MAX_HEIGHT_DP, clampSshConsoleHeightDp(999f), 0.01f)
+
+        val defaultState = RemoteUiState()
+        assertEquals(SshConsoleWindowMode.STANDARD, defaultState.sshConsoleWindowMode)
+        assertEquals(SSH_CONSOLE_DEFAULT_HEIGHT_DP, defaultState.sshConsoleHeightDp, 0.01f)
+        assertEquals(3, SshConsoleWindowMode.entries.size)
     }
 }

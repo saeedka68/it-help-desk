@@ -61,6 +61,7 @@ import com.example.data.local.TaskPriority
 import com.example.data.local.TaskStatus
 import com.example.ui.ProjectEditorFormState
 import com.example.ui.TaskEditorFormState
+import com.example.ui.components.CloudFormHeaderBar
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -89,23 +90,18 @@ fun ProjectEditorSheet(
                 .testTag("project_editor_sheet"),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = if (form.isEditing) "ویرایش پروژه" else "پروژه جدید",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.minimumInteractiveComponentSize()
-                ) {
-                    Icon(Icons.Rounded.Close, contentDescription = "بستن")
-                }
-            }
+            CloudFormHeaderBar(
+                title = if (form.isEditing) "ویرایش پروژه" else "پروژه جدید",
+                onSave = onSave,
+                onClose = onDismiss,
+                saveContentDescription = if (form.isEditing) "ذخیره تغییرات" else "ایجاد پروژه",
+                closeContentDescription = "بستن",
+                isSaving = isSaving,
+                saveEnabled = !isSaving,
+                closeEnabled = !isSaving,
+                saveTestTag = "project_header_save_btn",
+                closeTestTag = "project_header_close_btn"
+            )
 
             OutlinedTextField(
                 value = form.title,
@@ -287,23 +283,26 @@ fun TaskEditorSheet(
                 .testTag("task_editor_sheet"),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = if (form.isEditing) "ویرایش وظیفه" else "وظیفه جدید",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.minimumInteractiveComponentSize()
-                ) {
-                    Icon(Icons.Rounded.Close, contentDescription = "بستن")
+            val submitTaskSave = {
+                if (newSubtaskInput.isNotBlank()) {
+                    onAddSubtask(newSubtaskInput)
+                    newSubtaskInput = ""
                 }
+                onSave()
             }
+
+            CloudFormHeaderBar(
+                title = if (form.isEditing) "ویرایش وظیفه" else "وظیفه جدید",
+                onSave = submitTaskSave,
+                onClose = onDismiss,
+                saveContentDescription = if (form.isEditing) "ذخیره تغییرات" else "ذخیره وظیفه",
+                closeContentDescription = "بستن",
+                isSaving = isSaving,
+                saveEnabled = !isSaving,
+                closeEnabled = !isSaving,
+                saveTestTag = "task_header_save_btn",
+                closeTestTag = "task_header_close_btn"
+            )
 
             OutlinedTextField(
                 value = form.title,
@@ -578,13 +577,7 @@ fun TaskEditorSheet(
                     Text("انصراف")
                 }
                 Button(
-                    onClick = {
-                        if (newSubtaskInput.isNotBlank()) {
-                            onAddSubtask(newSubtaskInput)
-                            newSubtaskInput = ""
-                        }
-                        onSave()
-                    },
+                    onClick = submitTaskSave,
                     enabled = !isSaving,
                     modifier = Modifier
                         .weight(1f)

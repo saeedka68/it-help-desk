@@ -63,6 +63,7 @@ import com.example.data.local.AttachmentStorage
 import com.example.data.local.TopologyMapEntity
 import com.example.ui.TopologyEditorFormState
 import com.example.ui.TopologyValidator
+import com.example.ui.components.CloudFormHeaderBar
 import com.example.ui.theme.LocalCloudTokens
 import kotlinx.coroutines.launch
 
@@ -167,69 +168,20 @@ fun TopologyEditorDialog(
                 shadowElevation = 16.dp
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    // 1. Pinned Top Header with Green Checkmark Save beside Close (X)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = if (form.isEditing) "ویرایش نقشه توپولوژی" else "افزودن نقشه توپولوژی",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            val greenTone = cloudTokens.contractSpectrum.safe
-                            Surface(
-                                shape = CircleShape,
-                                color = greenTone.containerColor,
-                                border = BorderStroke(1.2.dp, greenTone.borderColor)
-                            ) {
-                                IconButton(
-                                    onClick = { attemptSave() },
-                                    enabled = !isSaving && !isPickingFile,
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("topology_header_save_btn")
-                                ) {
-                                    if (isSaving) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(18.dp),
-                                            strokeWidth = 2.dp,
-                                            color = greenTone.contentColor
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = if (form.isEditing) "ذخیره تغییرات نقشه" else "ذخیره نقشه توپولوژی",
-                                            tint = greenTone.contentColor,
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                    }
-                                }
-                            }
-                            IconButton(
-                                onClick = { requestClose() },
-                                enabled = !isSaving && !isPickingFile,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("topology_editor_close_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "بستن فرم نقشه"
-                                )
-                            }
-                        }
-                    }
+                    // 1. Pinned Top Header with Reusable Green Checkmark Save beside Close (X)
+                    CloudFormHeaderBar(
+                        title = if (form.isEditing) "ویرایش نقشه توپولوژی" else "افزودن نقشه توپولوژی",
+                        onSave = { attemptSave() },
+                        onClose = { requestClose() },
+                        saveContentDescription = if (form.isEditing) "ذخیره تغییرات نقشه" else "ذخیره نقشه توپولوژی",
+                        closeContentDescription = "بستن فرم نقشه",
+                        isSaving = isSaving,
+                        saveEnabled = !isSaving && !isPickingFile,
+                        closeEnabled = !isSaving && !isPickingFile,
+                        saveTestTag = "topology_header_save_btn",
+                        closeTestTag = "topology_editor_close_btn",
+                        modifier = Modifier.padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 10.dp)
+                    )
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
 

@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.ui.ContactEditorFormState
+import com.example.ui.components.CloudFormHeaderBar
 import com.example.ui.theme.LocalCloudTokens
 
 @Composable
@@ -136,62 +137,18 @@ fun ContactEditorDialog(
                 shadowElevation = 16.dp
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = if (form.isEditing) "ویرایش اطلاعات پشتیبان" else "ثبت پشتیبان جدید",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        val greenTone = cloudTokens.contractSpectrum.safe
-                        Surface(
-                            shape = CircleShape,
-                            color = greenTone.containerColor,
-                            border = BorderStroke(1.2.dp, greenTone.borderColor)
-                        ) {
-                            IconButton(
-                                onClick = { if (!isSaving) onSave() },
-                                enabled = !isSaving,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("contact_header_save_btn")
-                            ) {
-                                if (isSaving) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                        color = greenTone.contentColor
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = if (form.isEditing) "ذخیره تغییرات" else "ذخیره پشتیبان",
-                                        tint = greenTone.contentColor,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                }
-                            }
-                        }
-                        IconButton(
-                            onClick = { requestClose() },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("contact_header_close_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "بستن فرم"
-                            )
-                        }
-                    }
+                    CloudFormHeaderBar(
+                        title = if (form.isEditing) "ویرایش اطلاعات پشتیبان" else "ثبت پشتیبان جدید",
+                        onSave = { if (!isSaving) onSave() },
+                        onClose = { requestClose() },
+                        saveContentDescription = if (form.isEditing) "ذخیره تغییرات" else "ذخیره پشتیبان",
+                        closeContentDescription = "بستن فرم",
+                        isSaving = isSaving,
+                        saveEnabled = !isSaving,
+                        saveTestTag = "contact_header_save_btn",
+                        closeTestTag = "contact_header_close_btn",
+                        modifier = Modifier.padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 10.dp)
+                    )
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 

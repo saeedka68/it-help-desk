@@ -53,6 +53,19 @@ enum class RemoteTab {
     RDP
 }
 
+enum class SshConsoleWindowMode {
+    COMPACT,
+    STANDARD,
+    MAXIMIZED
+}
+
+const val SSH_CONSOLE_MIN_HEIGHT_DP = 150f
+const val SSH_CONSOLE_DEFAULT_HEIGHT_DP = 250f
+const val SSH_CONSOLE_MAX_HEIGHT_DP = 540f
+
+fun clampSshConsoleHeightDp(heightDp: Float): Float =
+    heightDp.coerceIn(SSH_CONSOLE_MIN_HEIGHT_DP, SSH_CONSOLE_MAX_HEIGHT_DP)
+
 enum class SshConnectionStatus {
     DISCONNECTED,
     CONNECTING,
@@ -120,6 +133,8 @@ data class RemoteUiState(
     val sshPromptHint: String? = null,
     val sshSecretInputMode: Boolean = false,
     val sshAutoScroll: Boolean = true,
+    val sshConsoleWindowMode: SshConsoleWindowMode = SshConsoleWindowMode.STANDARD,
+    val sshConsoleHeightDp: Float = SSH_CONSOLE_DEFAULT_HEIGHT_DP,
     val sshRecentCommands: List<String> = emptyList(),
     val sshTerminalEntries: List<SshTerminalEntry> = emptyList(),
     val sshStatusMessage: String? = null,
@@ -962,6 +977,21 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
             )
         }
         terminalChannel.trySend(TerminalStreamEvent.Clear)
+    }
+
+    fun setSshConsoleWindowMode(mode: SshConsoleWindowMode) {
+        localState.update { it.copy(sshConsoleWindowMode = mode) }
+    }
+
+    fun updateSshConsoleHeightDp(heightDp: Float) {
+        val clamped = clampSshConsoleHeightDp(heightDp)
+        localState.update { it.copy(sshConsoleHeightDp = clamped) }
+    }
+
+    fun adjustSshConsoleHeightByDelta(deltaDp: Float) {
+        localState.update { state ->
+            state.copy(sshConsoleHeightDp = clampSshConsoleHeightDp(state.sshConsoleHeightDp + deltaDp))
+        }
     }
 
     fun injectCatalogCommand(commandText: String, runImmediately: Boolean = false) {

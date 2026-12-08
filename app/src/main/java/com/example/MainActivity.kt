@@ -1763,6 +1763,8 @@ fun ITCommandsApp(
                                         onToggleSshSecretInput = remoteViewModel::toggleSshSecretInputMode,
                                         onToggleSshAutoScroll = remoteViewModel::toggleSshAutoScroll,
                                         onFillSshRecentCommand = remoteViewModel::fillCommandFromRecent,
+                                        onSetSshConsoleWindowMode = remoteViewModel::setSshConsoleWindowMode,
+                                        onAdjustSshConsoleHeight = remoteViewModel::adjustSshConsoleHeightByDelta,
                                         onRevokeKnownHost = remoteViewModel::revokeKnownHost,
                                         onClearAllKnownHosts = remoteViewModel::clearAllKnownHosts,
                                         onNewRdpProfile = remoteViewModel::newRdpProfileForm,

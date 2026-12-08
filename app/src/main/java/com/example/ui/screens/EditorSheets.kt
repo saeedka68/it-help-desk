@@ -99,6 +99,9 @@ import com.example.data.local.ParameterProfileEntity
 import com.example.data.local.SavedAttachmentFile
 import com.example.ui.CommandEditorFormState
 import com.example.ui.components.AttachmentPreviewGallery
+import com.example.ui.components.CloudFormHeaderBar
+import com.example.ui.components.CloudHeaderCloseButton
+import com.example.ui.components.CloudHeaderSaveCheckButton
 import com.example.ui.components.CloudPillButton
 import com.example.ui.components.categoryAccentPalette
 import com.example.ui.components.categoryIconOptions
@@ -164,19 +167,44 @@ fun ParameterBuilderSheet(
     }
 
     if (showSaveProfileDialog) {
+        val submitSaveProfile = {
+            val clean = newProfileName.trim()
+            if (clean.isEmpty()) {
+                profileError = "نام پروفایل نمی‌تواند خالی باشد."
+            } else {
+                val json = org.json.JSONObject(values.toMap()).toString()
+                onSaveProfile(clean, json)
+                newProfileName = ""
+                profileError = null
+                showSaveProfileDialog = false
+            }
+        }
         AlertDialog(
             onDismissRequest = {
                 showSaveProfileDialog = false
                 profileError = null
             },
-            icon = {
-                Icon(
-                    imageVector = Icons.Rounded.BookmarkAdd,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
+            title = {
+                CloudFormHeaderBar(
+                    title = "ذخیره پروفایل پارامتر",
+                    onSave = submitSaveProfile,
+                    onClose = {
+                        showSaveProfileDialog = false
+                        profileError = null
+                    },
+                    saveContentDescription = "ذخیره پروفایل",
+                    closeContentDescription = "انصراف",
+                    saveTestTag = "param_profile_header_save_btn",
+                    closeTestTag = "param_profile_header_close_btn",
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Rounded.BookmarkAdd,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 )
             },
-            title = { Text("ذخیره پروفایل پارامتر") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -203,18 +231,7 @@ fun ParameterBuilderSheet(
             },
             confirmButton = {
                 Button(
-                    onClick = {
-                        val clean = newProfileName.trim()
-                        if (clean.isEmpty()) {
-                            profileError = "نام پروفایل نمی‌تواند خالی باشد."
-                        } else {
-                            val json = org.json.JSONObject(values.toMap()).toString()
-                            onSaveProfile(clean, json)
-                            newProfileName = ""
-                            profileError = null
-                            showSaveProfileDialog = false
-                        }
-                    },
+                    onClick = submitSaveProfile,
                     modifier = Modifier.testTag("confirm_save_param_profile_btn")
                 ) {
                     Text("ذخیره پروفایل")
@@ -615,23 +632,20 @@ fun CommandEditorScreen(
                         }
                     },
                     actions = {
-                        TextButton(
-                            onClick = { triggerSave() },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("command_editor_top_save")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(end = 6.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Save,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
+                            CloudHeaderSaveCheckButton(
+                                onClick = { triggerSave() },
+                                contentDescription = if (form.editingCommandId == null) "ذخیره دستور" else "ثبت تغییرات دستور",
+                                testTag = "command_editor_top_save"
                             )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "ذخیره",
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold
+                            CloudHeaderCloseButton(
+                                onClick = { requestExit() },
+                                contentDescription = "بستن",
+                                testTag = "command_editor_top_close"
                             )
                         }
                     }
@@ -1162,6 +1176,14 @@ fun CategoryEditorSheet(
         }
     }
 
+    fun submitCategorySave() {
+        if (titleFa.isBlank()) {
+            errorMsg = "نام دسته‌بندی را وارد کنید."
+        } else {
+            onSave(editingCategory?.id, titleFa, subtitleFa, selectedIconKey, selectedAccentHex)
+        }
+    }
+
     Dialog(
         onDismissRequest = { requestClose() },
         properties = DialogProperties(
@@ -1230,24 +1252,15 @@ fun CategoryEditorSheet(
                         .navigationBarsPadding(),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = if (editingCategory == null) "افزودن دسته‌بندی جدید" else "ویرایش دسته‌بندی",
-                            style = MaterialTheme.typography.titleLarge
-                        )
-                        IconButton(
-                            onClick = { requestClose() },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("category_editor_close_btn")
-                        ) {
-                            Icon(Icons.Rounded.Close, contentDescription = "بستن")
-                        }
-                    }
+                    CloudFormHeaderBar(
+                        title = if (editingCategory == null) "افزودن دسته‌بندی جدید" else "ویرایش دسته‌بندی",
+                        onSave = { submitCategorySave() },
+                        onClose = { requestClose() },
+                        saveContentDescription = if (editingCategory == null) "ایجاد دسته‌بندی" else "ذخیره دسته‌بندی",
+                        closeContentDescription = "بستن",
+                        saveTestTag = "category_header_save_btn",
+                        closeTestTag = "category_editor_close_btn"
+                    )
 
                     OutlinedTextField(
                         value = titleFa,
@@ -1372,13 +1385,7 @@ fun CategoryEditorSheet(
                         text = if (editingCategory == null) "ایجاد دسته‌بندی ابری" else "ذخیره دسته‌بندی",
                         icon = Icons.Rounded.Save,
                         containerColor = Color(selectedAccentHex),
-                        onClick = {
-                            if (titleFa.isBlank()) {
-                                errorMsg = "نام دسته‌بندی را وارد کنید."
-                            } else {
-                                onSave(editingCategory?.id, titleFa, subtitleFa, selectedIconKey, selectedAccentHex)
-                            }
-                        },
+                        onClick = { submitCategorySave() },
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("save_category_button")

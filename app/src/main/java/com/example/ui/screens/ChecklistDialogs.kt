@@ -71,6 +71,7 @@ import com.example.data.ChecklistWithSteps
 import com.example.data.local.ChecklistAttachmentItem
 import com.example.ui.ChecklistEditorFormState
 import com.example.ui.EditableChecklistStep
+import com.example.ui.components.CloudFormHeaderBar
 import com.example.ui.theme.LocalCloudTokens
 
 @Composable
@@ -404,63 +405,19 @@ fun ChecklistEditorDialog(
                 shadowElevation = 16.dp
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    // Pinned Top Header with Green Check + Close X
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = if (form.isEditing) "ویرایش چک‌لیست" else "چک‌لیست جدید",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        val greenTone = cloudTokens.contractSpectrum.safe
-                        Surface(
-                            shape = CircleShape,
-                            color = greenTone.containerColor,
-                            border = BorderStroke(1.2.dp, greenTone.borderColor)
-                        ) {
-                            IconButton(
-                                onClick = { if (!isSaving) onSave() },
-                                enabled = !isSaving,
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("checklist_header_save_btn")
-                            ) {
-                                if (isSaving) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp,
-                                        color = greenTone.contentColor
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = if (form.isEditing) "ذخیره تغییرات" else "ذخیره چک‌لیست",
-                                        tint = greenTone.contentColor,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                }
-                            }
-                        }
-                        IconButton(
-                            onClick = { requestClose() },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("checklist_header_close_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "بستن فرم"
-                            )
-                        }
-                    }
+                    // Pinned Top Header with Reusable Green Check + Close X
+                    CloudFormHeaderBar(
+                        title = if (form.isEditing) "ویرایش چک‌لیست" else "چک‌لیست جدید",
+                        onSave = { if (!isSaving) onSave() },
+                        onClose = { requestClose() },
+                        saveContentDescription = if (form.isEditing) "ذخیره تغییرات" else "ذخیره چک‌لیست",
+                        closeContentDescription = "بستن فرم",
+                        isSaving = isSaving,
+                        saveEnabled = !isSaving,
+                        saveTestTag = "checklist_header_save_btn",
+                        closeTestTag = "checklist_header_close_btn",
+                        modifier = Modifier.padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 10.dp)
+                    )
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 

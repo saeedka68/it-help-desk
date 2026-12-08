@@ -129,6 +129,7 @@ import com.example.data.local.VaultPhotoAttachment
 import com.example.data.local.VaultPhotoStorage
 import com.example.data.local.WorkspaceCsvJsonExchange
 import com.example.ui.VaultSyncUiState
+import com.example.ui.components.CloudFormHeaderBar
 import com.example.ui.components.CloudPillButton
 import com.example.ui.components.CloudSurfaceCard
 import com.example.ui.theme.LocalCloudTokens
@@ -400,47 +401,17 @@ fun VaultEntryEditorSheet(
                     ) { /* Consume inner clicks */ }
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    // Pinned Header
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = if (editingEntry == null) "افزودن حساب جدید" else "ویرایش حساب خزانه",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            IconButton(
-                                onClick = { submitSave() },
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("vault_editor_header_save_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = if (editingEntry == null) "ذخیره در خزانه" else "ثبت تغییرات",
-                                    tint = accent
-                                )
-                            }
-                            IconButton(
-                                onClick = { requestClose() },
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("vault_editor_close_btn")
-                            ) {
-                                Icon(imageVector = Icons.Rounded.Close, contentDescription = "بستن")
-                            }
-                        }
-                    }
+                    // Pinned Header with Reusable Green Checkmark + Close (X)
+                    CloudFormHeaderBar(
+                        title = if (editingEntry == null) "افزودن حساب جدید" else "ویرایش حساب خزانه",
+                        onSave = { submitSave() },
+                        onClose = { requestClose() },
+                        saveContentDescription = if (editingEntry == null) "ذخیره در خزانه" else "ثبت تغییرات",
+                        closeContentDescription = "بستن",
+                        saveTestTag = "vault_editor_header_save_btn",
+                        closeTestTag = "vault_editor_close_btn",
+                        modifier = Modifier.padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 10.dp)
+                    )
 
                     HorizontalDivider(
                         thickness = 0.8.dp,
@@ -2537,23 +2508,34 @@ fun VaultMergeDialog(
             elevation = 16.dp,
             accentBorderColor = accent.copy(alpha = 0.42f)
         ) {
+            val submitMerge = {
+                if (mergedTitle.trim().isEmpty()) {
+                    titleError = "عنوان حساب ادغام‌شده نمی‌تواند خالی باشد."
+                } else {
+                    onConfirmMerge(primaryId, mergedTitle.trim(), mergedCategory.trim())
+                }
+            }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp, vertical = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(imageVector = Icons.Rounded.CallMerge, contentDescription = null, tint = accent)
-                    Text(
-                        text = "ادغام ${selectedEntries.size} مورد انتخاب‌شده",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                CloudFormHeaderBar(
+                    title = "ادغام ${selectedEntries.size} مورد انتخاب‌شده",
+                    onSave = submitMerge,
+                    onClose = { if (!isMerging) onDismiss() },
+                    saveContentDescription = "تایید و ادغام",
+                    closeContentDescription = "انصراف",
+                    isSaving = isMerging,
+                    saveEnabled = !isMerging,
+                    closeEnabled = !isMerging,
+                    saveTestTag = "vault_merge_header_save_btn",
+                    closeTestTag = "vault_merge_header_close_btn",
+                    leadingContent = {
+                        Icon(imageVector = Icons.Rounded.CallMerge, contentDescription = null, tint = accent)
+                    }
+                )
 
                 Column(
                     modifier = Modifier
@@ -2716,13 +2698,7 @@ fun VaultMergeDialog(
                     Spacer(modifier = Modifier.width(8.dp))
                     TextButton(
                         enabled = !isMerging,
-                        onClick = {
-                            if (mergedTitle.trim().isEmpty()) {
-                                titleError = "عنوان حساب ادغام‌شده نمی‌تواند خالی باشد."
-                                return@TextButton
-                            }
-                            onConfirmMerge(primaryId, mergedTitle.trim(), mergedCategory.trim())
-                        },
+                        onClick = { submitMerge() },
                         modifier = Modifier.testTag("confirm_vault_merge_btn")
                     ) {
                         if (isMerging) {

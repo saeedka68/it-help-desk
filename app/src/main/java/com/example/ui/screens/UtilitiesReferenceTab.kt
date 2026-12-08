@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -53,6 +55,7 @@ import com.example.data.ReferenceItemUi
 import com.example.data.local.CustomReferenceKind
 import com.example.ui.ReferenceEntryEditorState
 import com.example.ui.ReferenceSectionUiState
+import com.example.ui.components.CloudFormHeaderBar
 import com.example.ui.components.CloudPillButton
 import com.example.ui.components.CloudSurfaceCard
 import com.example.ui.theme.LocalCloudTokens
@@ -393,6 +396,8 @@ fun ReferenceEntryEditorDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 540.dp)
+                .imePadding()
+                .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 24.dp)
         ) {
             Column(
@@ -401,10 +406,17 @@ fun ReferenceEntryEditorDialog(
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    text = if (form.isEditing) "ویرایش مورد سفارشی" else "افزودن پورت یا کد خطای جدید",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
+                CloudFormHeaderBar(
+                    title = if (form.isEditing) "ویرایش مورد سفارشی" else "افزودن پورت یا کد خطای جدید",
+                    onSave = onSave,
+                    onClose = onDismiss,
+                    saveContentDescription = if (form.isEditing) "ذخیره تغییرات" else "افزودن",
+                    closeContentDescription = "بستن",
+                    isSaving = isSaving,
+                    saveEnabled = !isSaving,
+                    closeEnabled = !isSaving,
+                    saveTestTag = "ref_editor_header_save_btn",
+                    closeTestTag = "ref_editor_close_btn"
                 )
 
                 Column(

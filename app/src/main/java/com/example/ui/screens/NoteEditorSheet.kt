@@ -96,6 +96,8 @@ import com.example.data.local.NoteRepeatInterval
 import com.example.data.local.PersianCalendarUtils
 import com.example.data.reminder.NoteReminderScheduler
 import com.example.ui.NoteEditorFormState
+import com.example.ui.components.CloudHeaderCloseButton
+import com.example.ui.components.CloudHeaderSaveCheckButton
 import com.example.ui.components.CloudPillButton
 import com.example.ui.components.extractSelectedText
 import com.example.ui.components.normalizeSelectedCommandText
@@ -321,23 +323,20 @@ fun NoteEditorScreen(
                         }
                     },
                     actions = {
-                        TextButton(
-                            onClick = { triggerSave() },
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("note_editor_top_save")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(end = 6.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Save,
-                                contentDescription = null,
-                                tint = cloudTokens.navNotesAccent,
-                                modifier = Modifier.size(18.dp)
+                            CloudHeaderSaveCheckButton(
+                                onClick = { triggerSave() },
+                                contentDescription = if (form.editingNoteId == null) "ذخیره یادداشت" else "ثبت تغییرات یادداشت",
+                                testTag = "note_editor_top_save"
                             )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "ذخیره",
-                                color = cloudTokens.navNotesAccent,
-                                fontWeight = FontWeight.Bold
+                            CloudHeaderCloseButton(
+                                onClick = { requestExit() },
+                                contentDescription = "بستن",
+                                testTag = "note_editor_top_close"
                             )
                         }
                     }

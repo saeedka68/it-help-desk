@@ -77,6 +77,7 @@ import com.example.data.VaultDeviceLinkOption
 import com.example.data.VaultLinkStatus
 import com.example.data.local.PersianCalendarUtils
 import com.example.data.network.IpToolsEngine
+import com.example.ui.components.CloudFormHeaderBar
 import com.example.ui.components.CloudPillButton
 import com.example.ui.components.CloudSurfaceCard
 import com.example.ui.theme.CodeTextStyle
@@ -653,12 +654,43 @@ private fun SavedTargetDeviceEditorDialog(
         linkedVaultId?.let { id -> vaultLinkOptions.find { it.id == id } }
     }
 
+    fun submitDeviceSave() {
+        val cleanName = name.trim()
+        val cleanHost = SavedTargetDeviceRepository.extractCleanHostCandidate(hostOrIp)
+        when {
+            cleanName.isEmpty() -> {
+                validationError = "نام دستگاه نمی‌تواند خالی باشد."
+            }
+            !IpToolsEngine.isValidHostOrIp(cleanHost) -> {
+                validationError = "آدرس Host یا IP معتبر وارد کنید (مثلاً 192.168.1.1 یا server.local)."
+            }
+            else -> {
+                onSave(
+                    cleanName,
+                    cleanHost,
+                    note.trim(),
+                    linkedVaultId,
+                    selectedVaultOption?.title ?: linkedVaultTitleSnapshot
+                ) { res ->
+                    res.onFailure { err ->
+                        validationError = err.localizedMessage ?: "خطا در ذخیره دستگاه"
+                    }
+                }
+            }
+        }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
-            Text(
-                text = if (editingItem == null) "افزودن دستگاه جدید" else "ویرایش دستگاه ذخیره‌شده",
-                style = MaterialTheme.typography.titleLarge
+            CloudFormHeaderBar(
+                title = if (editingItem == null) "افزودن دستگاه جدید" else "ویرایش دستگاه ذخیره‌شده",
+                onSave = { submitDeviceSave() },
+                onClose = onDismiss,
+                saveContentDescription = "ذخیره دستگاه",
+                closeContentDescription = "بستن",
+                saveTestTag = "saved_device_header_save_btn",
+                closeTestTag = "saved_device_header_close_btn"
             )
         },
         text = {
@@ -861,31 +893,7 @@ private fun SavedTargetDeviceEditorDialog(
         },
         confirmButton = {
             Button(
-                onClick = {
-                    val cleanName = name.trim()
-                    val cleanHost = SavedTargetDeviceRepository.extractCleanHostCandidate(hostOrIp)
-                    when {
-                        cleanName.isEmpty() -> {
-                            validationError = "نام دستگاه نمی‌تواند خالی باشد."
-                        }
-                        !IpToolsEngine.isValidHostOrIp(cleanHost) -> {
-                            validationError = "آدرس Host یا IP معتبر وارد کنید (مثلاً 192.168.1.1 یا server.local)."
-                        }
-                        else -> {
-                            onSave(
-                                cleanName,
-                                cleanHost,
-                                note.trim(),
-                                linkedVaultId,
-                                selectedVaultOption?.title ?: linkedVaultTitleSnapshot
-                            ) { res ->
-                                res.onFailure { err ->
-                                    validationError = err.localizedMessage ?: "خطا در ذخیره دستگاه"
-                                }
-                            }
-                        }
-                    }
-                },
+                onClick = { submitDeviceSave() },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = accentColor,
                     contentColor = Color.White
