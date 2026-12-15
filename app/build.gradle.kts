@@ -12,8 +12,8 @@ plugins {
   alias(libs.plugins.google.services)
 }
 
-val resolvedAppVersionCode = providers.gradleProperty("versionCode").orNull?.trim()?.toIntOrNull() ?: 4
-val resolvedAppVersionName = providers.gradleProperty("versionName").orNull?.trim()?.takeIf { it.isNotEmpty() } ?: "1.0.2"
+val resolvedAppVersionCode = providers.gradleProperty("versionCode").orNull?.trim()?.toIntOrNull() ?: 2
+val resolvedAppVersionName = providers.gradleProperty("versionName").orNull?.trim()?.takeIf { it.isNotEmpty() } ?: "1.0"
 val changelogReleaseDateFaProp = providers.gradleProperty("releaseDateFa")
 val changelogHeadlineFaProp = providers.gradleProperty("changelogHeadlineFa")
 
