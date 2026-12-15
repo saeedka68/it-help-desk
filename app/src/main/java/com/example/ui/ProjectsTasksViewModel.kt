@@ -122,7 +122,8 @@ data class ProjectsTasksUiState(
     val selectedProjectIdFilter: String? = null,
     val projectEditorForm: ProjectEditorFormState? = null,
     val taskEditorForm: TaskEditorFormState? = null,
-    val isSaving: Boolean = false
+    val isSaving: Boolean = false,
+    val isLoading: Boolean = true
 ) {
     companion object {
         const val UNASSIGNED_PROJECT_FILTER = "__unassigned__"
@@ -256,7 +257,8 @@ class ProjectsTasksViewModel(application: Application) : AndroidViewModel(applic
             selectedProjectIdFilter = validProjectFilter,
             projectEditorForm = editors.projectForm,
             taskEditorForm = editors.taskForm,
-            isSaving = editors.isSaving
+            isSaving = editors.isSaving,
+            isLoading = false
         )
     }.stateIn(
         scope = viewModelScope,
@@ -278,6 +280,13 @@ class ProjectsTasksViewModel(application: Application) : AndroidViewModel(applic
 
     fun selectProjectFilter(projectId: String?) {
         _projectFilter.value = if (_projectFilter.value == projectId) null else projectId
+    }
+
+    fun clearAllFiltersForDeepLink() {
+        _searchQuery.value = ""
+        _statusFilter.value = TaskStatusFilter.ALL
+        _priorityFilter.value = null
+        _projectFilter.value = null
     }
 
     fun openNewProjectEditor() {

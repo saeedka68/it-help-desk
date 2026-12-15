@@ -1,18 +1,15 @@
 package com.example.data.reminder
 
-import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
-import com.example.MainActivity
 import com.example.R
 import com.example.data.local.AppDatabase
 import com.example.data.local.NoteEntity
 import com.example.data.local.NoteRepeatInterval
 import com.example.data.local.PersianCalendarUtils
-import com.example.data.worker.ContractReminderWorker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -83,16 +80,11 @@ class NoteReminderReceiver : BroadcastReceiver() {
             if (!NoteReminderScheduler.hasNotificationPermission(context)) return
             NoteReminderScheduler.ensureChannel(context)
 
-            val openIntent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                putExtra(ContractReminderWorker.EXTRA_TARGET_ROUTE, NoteReminderScheduler.ROUTE_NOTES_TARGET)
-                putExtra(NoteReminderScheduler.EXTRA_OPEN_NOTE_ID, note.id)
-            }
-            val pendingIntent = PendingIntent.getActivity(
-                context,
-                NoteReminderScheduler.notificationIdForNote(note.id),
-                openIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            val pendingIntent = NotificationNavigationRouter.buildMainActivityPendingIntent(
+                context = context,
+                requestCode = NoteReminderScheduler.notificationIdForNote(note.id),
+                route = NoteReminderScheduler.ROUTE_NOTES_TARGET,
+                itemId = note.id
             )
 
             val noteTitle = note.title.trim().ifBlank { "یادداشت بدون عنوان" }

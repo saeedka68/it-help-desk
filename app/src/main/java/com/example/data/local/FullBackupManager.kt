@@ -159,7 +159,8 @@ data class BackupContractDto(
     val autoNotify: Boolean = true,
     val notes: String = "",
     val createdAt: Long = 0L,
-    val updatedAt: Long = 0L
+    val updatedAt: Long = 0L,
+    val attachmentsJson: String = "[]"
 )
 
 @JsonClass(generateAdapter = true)
@@ -326,6 +327,7 @@ data class BackupPreviewSummary(
     val projectTaskCount: Int = 0,
     val attachmentFileCount: Int = 0,
     val checklistAttachmentFileCount: Int = 0,
+    val contractAttachmentFileCount: Int = 0,
     val includesAppSettings: Boolean = false,
     val isEncrypted: Boolean = false
 )
@@ -337,6 +339,7 @@ data class BackupExportSummary(
     val archiveBytesCount: Long,
     val attachmentFileCount: Int = 0,
     val checklistAttachmentFileCount: Int = 0,
+    val contractAttachmentFileCount: Int = 0,
     val isEncrypted: Boolean = false
 )
 
@@ -348,6 +351,8 @@ data class BackupRestoreSummary(
     val missingAttachmentFilesCount: Int = 0,
     val restoredChecklistAttachmentFiles: Int = 0,
     val missingChecklistAttachmentFilesCount: Int = 0,
+    val restoredContractAttachmentFiles: Int = 0,
+    val missingContractAttachmentFilesCount: Int = 0,
     val isEncrypted: Boolean = false
 )
 
@@ -431,7 +436,8 @@ private data class ExtractedArchiveContent(
     val payload: FullBackupArchiveDto,
     val topologyFileNames: List<String>,
     val attachmentFileNames: List<String>,
-    val checklistAttachmentFileNames: List<String> = emptyList()
+    val checklistAttachmentFileNames: List<String> = emptyList(),
+    val contractAttachmentFileNames: List<String> = emptyList()
 )
 
 object FullBackupManager {
@@ -441,6 +447,7 @@ object FullBackupManager {
     private const val TOPOLOGIES_ENTRY_PREFIX = "topologies/"
     private const val ATTACHMENTS_ENTRY_PREFIX = "attachments/"
     private const val CHECKLIST_ATTACHMENTS_ENTRY_PREFIX = "checklist_attachments/"
+    private const val CONTRACT_ATTACHMENTS_ENTRY_PREFIX = "contract_attachments/"
     private const val MAX_JSON_ENTRY_BYTES = 24L * 1024L * 1024L // 24 MB
     private const val MAX_TOTAL_RESTORE_BYTES = 200L * 1024L * 1024L // 200 MB safety ceiling
 
@@ -473,9 +480,11 @@ object FullBackupManager {
             val topologiesDir = TopologyStorage.getTopologiesDir(context)
             val attachmentsDir = getAttachmentsDir(context)
             val checklistAttachmentsDir = ChecklistAttachmentStorage.getChecklistAttachmentsDir(context)
+            val contractAttachmentsDir = ContractAttachmentStorage.getContractAttachmentsDir(context)
             val topologyFiles = topologiesDir.listFiles()?.filter { it.isFile && it.length() > 0L }.orEmpty()
             val attachmentFiles = attachmentsDir.listFiles()?.filter { it.isFile && it.length() > 0L }.orEmpty()
             val checklistAttachmentFiles = checklistAttachmentsDir.listFiles()?.filter { it.isFile && it.length() > 0L }.orEmpty()
+            val contractAttachmentFiles = contractAttachmentsDir.listFiles()?.filter { it.isFile && it.length() > 0L }.orEmpty()
 
             var writtenBytes = 0L
             context.contentResolver.openOutputStream(outputUri)?.use { rawOut ->
@@ -494,7 +503,14 @@ object FullBackupManager {
                         rawOut.flush()
                     }
                 }
-                writeZipArchive(countingStream, payload, topologyFiles, attachmentFiles, checklistAttachmentFiles)
+                writeZipArchive(
+                    outStream = countingStream,
+                    payload = payload,
+                    topologyFiles = topologyFiles,
+                    attachmentFiles = attachmentFiles,
+                    checklistAttachmentFiles = checklistAttachmentFiles,
+                    contractAttachmentFiles = contractAttachmentFiles
+                )
             } ?: error("امکان نوشتن در فایل بکاپ انتخاب‌شده وجود ندارد.")
 
             BackupExportSummary(
@@ -504,6 +520,7 @@ object FullBackupManager {
                 archiveBytesCount = writtenBytes,
                 attachmentFileCount = attachmentFiles.size,
                 checklistAttachmentFileCount = checklistAttachmentFiles.size,
+                contractAttachmentFileCount = contractAttachmentFiles.size,
                 isEncrypted = false
             )
         }
@@ -532,12 +549,21 @@ object FullBackupManager {
             val topologiesDir = TopologyStorage.getTopologiesDir(context)
             val attachmentsDir = getAttachmentsDir(context)
             val checklistAttachmentsDir = ChecklistAttachmentStorage.getChecklistAttachmentsDir(context)
+            val contractAttachmentsDir = ContractAttachmentStorage.getContractAttachmentsDir(context)
             val topologyFiles = topologiesDir.listFiles()?.filter { it.isFile && it.length() > 0L }.orEmpty()
             val attachmentFiles = attachmentsDir.listFiles()?.filter { it.isFile && it.length() > 0L }.orEmpty()
             val checklistAttachmentFiles = checklistAttachmentsDir.listFiles()?.filter { it.isFile && it.length() > 0L }.orEmpty()
+            val contractAttachmentFiles = contractAttachmentsDir.listFiles()?.filter { it.isFile && it.length() > 0L }.orEmpty()
 
             val zipBaos = ByteArrayOutputStream(64 * 1024)
-            writeZipArchive(zipBaos, payload, topologyFiles, attachmentFiles, checklistAttachmentFiles)
+            writeZipArchive(
+                outStream = zipBaos,
+                payload = payload,
+                topologyFiles = topologyFiles,
+                attachmentFiles = attachmentFiles,
+                checklistAttachmentFiles = checklistAttachmentFiles,
+                contractAttachmentFiles = contractAttachmentFiles
+            )
             val plainZipBytes = zipBaos.toByteArray()
 
             val encryptedBytes = BackupCrypto.encryptLocalBackupArchive(
@@ -560,6 +586,7 @@ object FullBackupManager {
                 archiveBytesCount = encryptedBytes.size.toLong(),
                 attachmentFileCount = attachmentFiles.size,
                 checklistAttachmentFileCount = checklistAttachmentFiles.size,
+                contractAttachmentFileCount = contractAttachmentFiles.size,
                 isEncrypted = true
             )
         }
@@ -639,6 +666,7 @@ object FullBackupManager {
                 projectTaskCount = payload.projectTasks.size,
                 attachmentFileCount = extracted.attachmentFileNames.size,
                 checklistAttachmentFileCount = extracted.checklistAttachmentFileNames.size,
+                contractAttachmentFileCount = extracted.contractAttachmentFileNames.size,
                 includesAppSettings = payload.appSettings != null,
                 isEncrypted = isEncrypted
             )
@@ -658,9 +686,11 @@ object FullBackupManager {
         val stagingTopologiesDir = File(stagingRoot, "topologies").apply { mkdirs() }
         val stagingAttachmentsDir = File(stagingRoot, "attachments").apply { mkdirs() }
         val stagingChecklistAttachmentsDir = File(stagingRoot, "checklist_attachments").apply { mkdirs() }
+        val stagingContractAttachmentsDir = File(stagingRoot, "contract_attachments").apply { mkdirs() }
         val rollbackTopologiesDir = File(stagingRoot, "rollback_topologies").apply { mkdirs() }
         val rollbackAttachmentsDir = File(stagingRoot, "rollback_attachments").apply { mkdirs() }
         val rollbackChecklistAttachmentsDir = File(stagingRoot, "rollback_checklist_attachments").apply { mkdirs() }
+        val rollbackContractAttachmentsDir = File(stagingRoot, "rollback_contract_attachments").apply { mkdirs() }
 
         var liveSnapshot: LiveDatabaseSnapshot? = null
         var liveMutated = false
@@ -685,7 +715,8 @@ object FullBackupManager {
                                 stream = zipStream,
                                 topologiesStagingDir = if (selection.topologies) stagingTopologiesDir else null,
                                 attachmentsStagingDir = if (selection.commandsAndCatalog) stagingAttachmentsDir else null,
-                                checklistAttachmentsStagingDir = if (selection.checklists) stagingChecklistAttachmentsDir else null
+                                checklistAttachmentsStagingDir = if (selection.checklists) stagingChecklistAttachmentsDir else null,
+                                contractAttachmentsStagingDir = if (selection.contracts) stagingContractAttachmentsDir else null
                             )
                         }
                         parsed to true
@@ -696,7 +727,8 @@ object FullBackupManager {
                                 stream = zipStream,
                                 topologiesStagingDir = if (selection.topologies) stagingTopologiesDir else null,
                                 attachmentsStagingDir = if (selection.commandsAndCatalog) stagingAttachmentsDir else null,
-                                checklistAttachmentsStagingDir = if (selection.checklists) stagingChecklistAttachmentsDir else null
+                                checklistAttachmentsStagingDir = if (selection.checklists) stagingChecklistAttachmentsDir else null,
+                                contractAttachmentsStagingDir = if (selection.contracts) stagingContractAttachmentsDir else null
                             )
                         }
                         parsed to false
@@ -714,9 +746,11 @@ object FullBackupManager {
                 val targetTopologiesDir = TopologyStorage.getTopologiesDir(context)
                 val targetAttachmentsDir = getAttachmentsDir(context)
                 val targetChecklistAttachmentsDir = ChecklistAttachmentStorage.getChecklistAttachmentsDir(context)
+                val targetContractAttachmentsDir = ContractAttachmentStorage.getContractAttachmentsDir(context)
                 if (selection.topologies) copyDirectoryFiles(targetTopologiesDir, rollbackTopologiesDir)
                 if (selection.commandsAndCatalog) copyDirectoryFiles(targetAttachmentsDir, rollbackAttachmentsDir)
                 if (selection.checklists) copyDirectoryFiles(targetChecklistAttachmentsDir, rollbackChecklistAttachmentsDir)
+                if (selection.contracts) copyDirectoryFiles(targetContractAttachmentsDir, rollbackContractAttachmentsDir)
 
                 liveMutated = true
 
@@ -744,6 +778,15 @@ object FullBackupManager {
                         stagingDir = stagingChecklistAttachmentsDir,
                         fileNames = extracted.checklistAttachmentFileNames,
                         targetDir = targetChecklistAttachmentsDir
+                    )
+                } else {
+                    emptyMap()
+                }
+                val restoredContractAttachmentPaths = if (selection.contracts) {
+                    replaceDirectoryFiles(
+                        stagingDir = stagingContractAttachmentsDir,
+                        fileNames = extracted.contractAttachmentFileNames,
+                        targetDir = targetContractAttachmentsDir
                     )
                 } else {
                     emptyMap()
@@ -929,8 +972,30 @@ object FullBackupManager {
                     snapshot.sshKnownHosts
                 }
                 val contractsToCommit = if (selection.contracts) {
-                    payload.contracts.map {
-                        ContractEntity(it.id, it.title, it.partyOrVendor, it.category, it.contractCode, it.startDateMillis, it.endDateMillis, it.reminderDaysBefore, it.autoNotify, it.notes, it.createdAt, it.updatedAt)
+                    payload.contracts.map { ctrDto ->
+                        val decodedItems = ContractAttachmentCodec.decode(ctrDto.attachmentsJson)
+                        val normalizedItems = decodedItems.map { item ->
+                            val cleanLeaf = ContractAttachmentStorage.sanitizeLeafFileName(item.fileName)
+                            item.copy(
+                                fileName = cleanLeaf,
+                                relativePath = "${ContractAttachmentStorage.DIR_NAME}/$cleanLeaf"
+                            )
+                        }
+                        ContractEntity(
+                            id = ctrDto.id,
+                            title = ctrDto.title,
+                            partyOrVendor = ctrDto.partyOrVendor,
+                            category = ctrDto.category,
+                            contractCode = ctrDto.contractCode,
+                            startDateMillis = ctrDto.startDateMillis,
+                            endDateMillis = ctrDto.endDateMillis,
+                            reminderDaysBefore = ctrDto.reminderDaysBefore,
+                            autoNotify = ctrDto.autoNotify,
+                            notes = ctrDto.notes,
+                            createdAt = ctrDto.createdAt,
+                            updatedAt = ctrDto.updatedAt,
+                            attachmentsJson = ContractAttachmentCodec.encode(normalizedItems)
+                        )
                     }
                 } else {
                     snapshot.contracts
@@ -1056,6 +1121,18 @@ object FullBackupManager {
                     }
                 }
 
+                var missingContractAttachmentFilesCount = 0
+                if (selection.contracts) {
+                    payload.contracts.forEach { ctrDto ->
+                        ContractAttachmentCodec.decode(ctrDto.attachmentsJson).forEach { item ->
+                            val cleanLeaf = ContractAttachmentStorage.sanitizeLeafFileName(item.fileName)
+                            if (cleanLeaf.isBlank() || restoredContractAttachmentPaths[cleanLeaf] == null) {
+                                missingContractAttachmentFilesCount++
+                            }
+                        }
+                    }
+                }
+
                 // 5. Restore safe settings ONLY if selected (never overwriting GitHub PAT token)
                 val restoredSettings = payload.appSettings
                 if (selection.appSettings && preferences != null && restoredSettings != null) {
@@ -1107,6 +1184,8 @@ object FullBackupManager {
                     missingAttachmentFilesCount = missingAttachmentFilesCount,
                     restoredChecklistAttachmentFiles = restoredChecklistAttachmentPaths.size,
                     missingChecklistAttachmentFilesCount = missingChecklistAttachmentFilesCount,
+                    restoredContractAttachmentFiles = restoredContractAttachmentPaths.size,
+                    missingContractAttachmentFilesCount = missingContractAttachmentFilesCount,
                     isEncrypted = isEncrypted
                 )
             }.recoverCatching { err ->
@@ -1118,7 +1197,8 @@ object FullBackupManager {
                         snapshot = liveSnapshot!!,
                         rollbackTopologiesDir = rollbackTopologiesDir,
                         rollbackAttachmentsDir = rollbackAttachmentsDir,
-                        rollbackChecklistAttachmentsDir = rollbackChecklistAttachmentsDir
+                        rollbackChecklistAttachmentsDir = rollbackChecklistAttachmentsDir,
+                        rollbackContractAttachmentsDir = rollbackContractAttachmentsDir
                     )
                 }
                 throw err
@@ -1133,7 +1213,8 @@ object FullBackupManager {
         payload: FullBackupArchiveDto,
         topologyFiles: List<File>,
         attachmentFiles: List<File>,
-        checklistAttachmentFiles: List<File> = emptyList()
+        checklistAttachmentFiles: List<File> = emptyList(),
+        contractAttachmentFiles: List<File> = emptyList()
     ) {
         val jsonBytes = payloadAdapter.toJson(payload).toByteArray(Charsets.UTF_8)
         ZipOutputStream(outStream).use { zipOut ->
@@ -1167,6 +1248,17 @@ object FullBackupManager {
                 val cleanName = ChecklistAttachmentStorage.sanitizeLeafFileName(file.name)
                 if (cleanName.isNotBlank()) {
                     zipOut.putNextEntry(ZipEntry("$CHECKLIST_ATTACHMENTS_ENTRY_PREFIX$cleanName"))
+                    file.inputStream().use { input ->
+                        input.copyTo(zipOut, bufferSize = 16 * 1024)
+                    }
+                    zipOut.closeEntry()
+                }
+            }
+
+            contractAttachmentFiles.forEach { file ->
+                val cleanName = ContractAttachmentStorage.sanitizeLeafFileName(file.name)
+                if (cleanName.isNotBlank()) {
+                    zipOut.putNextEntry(ZipEntry("$CONTRACT_ATTACHMENTS_ENTRY_PREFIX$cleanName"))
                     file.inputStream().use { input ->
                         input.copyTo(zipOut, bufferSize = 16 * 1024)
                     }
@@ -1303,7 +1395,7 @@ object FullBackupManager {
                 BackupKnownHostDto(it.hostPortKey, it.host, it.port, it.keyType, it.fingerprintSha256, it.publicKeyBase64, it.firstTrustedAt, it.lastVerifiedAt)
             },
             contracts = dao.getAllContractsOnce().map {
-                BackupContractDto(it.id, it.title, it.partyOrVendor, it.category, it.contractCode, it.startDateMillis, it.endDateMillis, it.reminderDaysBefore, it.autoNotify, it.notes, it.createdAt, it.updatedAt)
+                BackupContractDto(it.id, it.title, it.partyOrVendor, it.category, it.contractCode, it.startDateMillis, it.endDateMillis, it.reminderDaysBefore, it.autoNotify, it.notes, it.createdAt, it.updatedAt, it.attachmentsJson)
             },
             topologyMaps = dao.getAllTopologyMapsOnce().map {
                 BackupTopologyMapDto(
@@ -1424,7 +1516,8 @@ object FullBackupManager {
         snapshot: LiveDatabaseSnapshot,
         rollbackTopologiesDir: File,
         rollbackAttachmentsDir: File,
-        rollbackChecklistAttachmentsDir: File
+        rollbackChecklistAttachmentsDir: File,
+        rollbackContractAttachmentsDir: File
     ) {
         runCatching {
             val targetTopologiesDir = TopologyStorage.getTopologiesDir(context)
@@ -1438,6 +1531,10 @@ object FullBackupManager {
             val targetChecklistAttachmentsDir = ChecklistAttachmentStorage.getChecklistAttachmentsDir(context)
             val chkAttNames = rollbackChecklistAttachmentsDir.listFiles()?.filter { it.isFile }?.map { it.name }.orEmpty()
             replaceDirectoryFiles(rollbackChecklistAttachmentsDir, chkAttNames, targetChecklistAttachmentsDir)
+
+            val targetContractAttachmentsDir = ContractAttachmentStorage.getContractAttachmentsDir(context)
+            val ctrAttNames = rollbackContractAttachmentsDir.listFiles()?.filter { it.isFile }?.map { it.name }.orEmpty()
+            replaceDirectoryFiles(rollbackContractAttachmentsDir, ctrAttNames, targetContractAttachmentsDir)
         }
         runCatching {
             dao.restoreFullDatabaseBackup(
@@ -1547,7 +1644,8 @@ object FullBackupManager {
         stream: InputStream,
         topologiesStagingDir: File?,
         attachmentsStagingDir: File?,
-        checklistAttachmentsStagingDir: File? = null
+        checklistAttachmentsStagingDir: File? = null,
+        contractAttachmentsStagingDir: File? = null
     ): ExtractedArchiveContent {
         val buffered = BufferedInputStream(stream, 16 * 1024)
         buffered.mark(4)
@@ -1562,6 +1660,7 @@ object FullBackupManager {
         val topologyFiles = mutableListOf<String>()
         val attachmentFiles = mutableListOf<String>()
         val checklistAttachmentFiles = mutableListOf<String>()
+        val contractAttachmentFiles = mutableListOf<String>()
         var totalExtractedBytes = 0L
 
         ZipInputStream(buffered).use { zipIn ->
@@ -1628,6 +1727,20 @@ object FullBackupManager {
                                 )
                             }
                         }
+                        name.startsWith(CONTRACT_ATTACHMENTS_ENTRY_PREFIX) -> {
+                            val rawLeaf = name.removePrefix(CONTRACT_ATTACHMENTS_ENTRY_PREFIX)
+                            val cleanLeaf = ContractAttachmentStorage.sanitizeLeafFileName(rawLeaf)
+                            if (cleanLeaf.isNotBlank() && !rawLeaf.contains("..")) {
+                                contractAttachmentFiles.add(cleanLeaf)
+                                totalExtractedBytes = extractOrMeasureZipEntry(
+                                    zipIn = zipIn,
+                                    buf = buf,
+                                    stagingDir = contractAttachmentsStagingDir,
+                                    cleanLeaf = cleanLeaf,
+                                    currentTotalBytes = totalExtractedBytes
+                                )
+                            }
+                        }
                     }
                 }
                 zipIn.closeEntry()
@@ -1652,6 +1765,7 @@ object FullBackupManager {
         }
         if (payload.commands.any { it.id.isBlank() } ||
             payload.categories.any { it.id.isBlank() } ||
+            payload.contracts.any { it.id.isBlank() } ||
             payload.checklists.any { it.id.isBlank() } ||
             payload.directoryContacts.any { it.id.isBlank() } ||
             payload.parameterProfiles.any { it.id.isBlank() } ||
@@ -1664,7 +1778,8 @@ object FullBackupManager {
             payload = payload,
             topologyFileNames = topologyFiles.distinct(),
             attachmentFileNames = attachmentFiles.distinct(),
-            checklistAttachmentFileNames = checklistAttachmentFiles.distinct()
+            checklistAttachmentFileNames = checklistAttachmentFiles.distinct(),
+            contractAttachmentFileNames = contractAttachmentFiles.distinct()
         )
     }
 

@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,17 +28,23 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Autorenew
+import androidx.compose.material.icons.rounded.Business
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -61,6 +69,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -69,10 +78,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.data.local.ContractAttachmentItem
 import com.example.data.local.JalaliDate
 import com.example.data.local.PersianCalendarUtils
+import com.example.ui.ContractDisplayItem
 import com.example.ui.ContractEditorFormState
 import com.example.ui.ContractPriorityEngine
+import com.example.ui.ContractUrgencyLevel
 import com.example.ui.components.CloudFormHeaderBar
 import com.example.ui.theme.LocalCloudTokens
 import kotlinx.coroutines.launch
@@ -82,7 +94,13 @@ import kotlinx.coroutines.launch
 fun ContractEditorDialog(
     form: ContractEditorFormState,
     isSaving: Boolean = false,
+    isPickingAttachment: Boolean = false,
     onUpdateForm: ((ContractEditorFormState) -> ContractEditorFormState) -> Unit,
+    onPickDocuments: () -> Unit = {},
+    onPickGalleryImages: () -> Unit = {},
+    onCaptureCamera: () -> Unit = {},
+    onOpenAttachment: (ContractAttachmentItem) -> Unit = {},
+    onRemoveAttachment: (ContractAttachmentItem) -> Unit = {},
     onDismiss: () -> Unit,
     onSave: () -> Unit
 ) {
@@ -556,6 +574,17 @@ fun ContractEditorDialog(
                             .fillMaxWidth()
                             .testTag("contract_input_notes")
                     )
+
+                    ContractAttachmentsSection(
+                        attachments = form.attachments,
+                        allowAddControls = true,
+                        isPickingAttachment = isPickingAttachment,
+                        onPickDocuments = onPickDocuments,
+                        onPickGalleryImages = onPickGalleryImages,
+                        onCaptureCamera = onCaptureCamera,
+                        onOpenAttachment = onOpenAttachment,
+                        onRemoveAttachment = onRemoveAttachment
+                    )
                     }
 
                     // 3. Pinned Sticky Bottom Bar (always accessible above keyboard & scroll)
@@ -641,6 +670,330 @@ fun ContractEditorDialog(
                                         )
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ContractDetailDialog(
+    item: ContractDisplayItem,
+    onDismiss: () -> Unit,
+    onEdit: () -> Unit,
+    onRenewOneYear: () -> Unit,
+    onOpenAttachment: (ContractAttachmentItem) -> Unit,
+    onRemoveAttachment: (ContractAttachmentItem) -> Unit
+) {
+    val cloudTokens = LocalCloudTokens.current
+    val spectrum = cloudTokens.contractSpectrum
+    val contract = item.contract
+    val tone = when (item.urgency) {
+        ContractUrgencyLevel.EXPIRED -> spectrum.expired
+        ContractUrgencyLevel.CRITICAL_RED -> spectrum.critical
+        ContractUrgencyLevel.WARNING_ORANGE -> spectrum.warning
+        ContractUrgencyLevel.CAUTION_YELLOW -> spectrum.caution
+        ContractUrgencyLevel.SAFE_GREEN -> spectrum.safe
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = true,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .navigationBarsPadding(),
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 640.dp)
+                    .testTag("contract_detail_dialog"),
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                color = cloudTokens.cloudSurface,
+                tonalElevation = 8.dp,
+                shadowElevation = 16.dp
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 20.dp, end = 12.dp, top = 14.dp, bottom = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = contract.title,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (contract.partyOrVendor.isNotBlank() || contract.contractCode.isNotBlank()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (contract.partyOrVendor.isNotBlank()) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Business,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = contract.partyOrVendor,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (contract.contractCode.isNotBlank()) {
+                                        Text(
+                                            text = "• کد: ${contract.contractCode}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = onEdit,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("contract_detail_edit_icon_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Edit,
+                                    contentDescription = "ویرایش قرارداد",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            IconButton(
+                                onClick = onDismiss,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("contract_detail_close_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "بستن جزئیات قرارداد"
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        if (contract.category.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Text(
+                                    text = "دسته‌بندی: ${contract.category}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = tone.containerColor,
+                            border = BorderStroke(1.dp, tone.borderColor),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Schedule,
+                                            contentDescription = null,
+                                            tint = tone.contentColor,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = item.remainingLabelFa,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = tone.contentColor
+                                        )
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CalendarToday,
+                                            contentDescription = null,
+                                            tint = tone.contentColor,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                        Text(
+                                            text = "اتمام: ${item.endJalaliNumeric}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = tone.contentColor
+                                        )
+                                    }
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(tone.contentColor.copy(alpha = 0.18f))
+                                ) {
+                                    val barFraction = item.progressSafetyFraction.coerceIn(0.06f, 1f)
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(barFraction)
+                                            .height(6.dp)
+                                            .clip(RoundedCornerShape(50))
+                                            .background(
+                                                brush = Brush.horizontalGradient(
+                                                    colors = listOf(tone.indicatorColor, tone.borderColor)
+                                                )
+                                            )
+                                    )
+                                }
+
+                                Text(
+                                    text = "شروع: ${PersianCalendarUtils.formatJalaliReadable(contract.startDateMillis)} (${item.startJalaliNumeric})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = tone.contentColor
+                                )
+                                Text(
+                                    text = "پایان: ${item.endJalaliReadable} (${item.endJalaliNumeric})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = tone.contentColor
+                                )
+                                Text(
+                                    text = if (contract.autoNotify) {
+                                        "یادآوری خودکار فعال: از ${contract.reminderDaysBefore} روز قبل"
+                                    } else {
+                                        "یادآوری خودکار غیرفعال"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = tone.contentColor.copy(alpha = 0.9f)
+                                )
+                            }
+                        }
+
+                        if (contract.notes.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = cloudTokens.cloudSurfaceElevated,
+                                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "توضیحات و شرایط تمدید",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = contract.notes,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+
+                        ContractAttachmentsSection(
+                            attachments = item.attachments,
+                            allowAddControls = false,
+                            onOpenAttachment = onOpenAttachment,
+                            onRemoveAttachment = onRemoveAttachment
+                        )
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                    Surface(
+                        color = cloudTokens.cloudSurfaceElevated,
+                        tonalElevation = 4.dp
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = onRenewOneYear,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("contract_detail_renew_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Autorenew,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("تمدید ۱ ساله")
+                            }
+
+                            Button(
+                                onClick = onEdit,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("contract_detail_edit_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Edit,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("ویرایش و افزودن ضمیمه")
                             }
                         }
                     }

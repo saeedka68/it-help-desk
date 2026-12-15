@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -66,6 +67,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -104,6 +106,7 @@ import com.example.ui.theme.TerminalBg
 import com.example.ui.theme.TerminalBorder
 import com.example.ui.theme.TerminalText
 import com.example.ui.theme.ThemeMode
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -155,11 +158,37 @@ fun UpdateAndManageScreen(
     onPickAutoLocalBackupFolder: () -> Unit = {},
     onClearAutoLocalBackupTargetFolder: () -> Unit = {},
     onClearAutoLocalBackupPassphrase: () -> Unit = {},
-    onRunAutoLocalBackupNow: () -> Unit = {}
+    onRunAutoLocalBackupNow: () -> Unit = {},
+    focusedSectionKey: String? = null,
+    focusedSectionTick: Int = 0
 ) {
     val context = LocalContext.current
+    val listState = rememberLazyListState()
+    var activeHighlightKey by remember { mutableStateOf<String?>(null) }
     var manifestUrlInput by remember(uiState.settings.remoteManifestUrl) {
         mutableStateOf(uiState.settings.remoteManifestUrl)
+    }
+
+    LaunchedEffect(focusedSectionKey, focusedSectionTick) {
+        val targetKey = focusedSectionKey?.trim()?.takeIf { it.isNotEmpty() } ?: return@LaunchedEffect
+        val itemIdx = when (targetKey) {
+            "online_update_card" -> 0
+            "github_sync_section_card" -> 1
+            "extensibility_backup_card" -> 2
+            "local_encrypted_backup_card" -> 3
+            "security_and_reminders_card" -> 4
+            "appearance_and_reset_card" -> 5
+            "about_software_card" -> 6
+            else -> -1
+        }
+        if (itemIdx >= 0) {
+            listState.animateScrollToItem(itemIdx)
+            activeHighlightKey = targetKey
+            delay(2500L)
+            if (activeHighlightKey == targetKey) {
+                activeHighlightKey = null
+            }
+        }
     }
 
     var showSchemaGuide by remember { mutableStateOf(false) }
@@ -328,6 +357,7 @@ fun UpdateAndManageScreen(
     }
 
     LazyColumn(
+        state = listState,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = modifier
@@ -335,7 +365,7 @@ fun UpdateAndManageScreen(
             .testTag("settings_lazy_list")
     ) {
         // 1. Online Update Section
-        item {
+        item(key = "online_update_card") {
             CloudSurfaceCard(
                 cornerRadius = 28.dp,
                 elevation = 10.dp
@@ -693,10 +723,11 @@ fun UpdateAndManageScreen(
         }
 
         // 1.5 Consolidated Two-Way GitHub Sync (Commands, Notes & Follow-ups, Contracts, Checklists, Support Contacts & Settings; excludes Password Manager & Network Topology)
-        item {
+        item(key = "github_sync_section_card") {
             CloudSurfaceCard(
                 cornerRadius = 28.dp,
                 elevation = 8.dp,
+                accentBorderColor = if (activeHighlightKey == "github_sync_section_card") MaterialTheme.colorScheme.primary else null,
                 modifier = Modifier.testTag("github_sync_section_card")
             ) {
                 Column(
@@ -753,7 +784,7 @@ fun UpdateAndManageScreen(
         }
 
         // 2. Extensibility & Backup (Import/Export)
-        item {
+        item(key = "extensibility_backup_card") {
             CloudSurfaceCard(
                 cornerRadius = 28.dp,
                 elevation = 8.dp
@@ -872,7 +903,7 @@ fun UpdateAndManageScreen(
         }
 
         // 2.5 Full Encrypted Local Backup & Restore (All Modules + Internal Topologies + Selective Restore + Auto Schedule)
-        item {
+        item(key = "local_encrypted_backup_card") {
             EncryptedFullBackupCard(
                 uiState = uiState,
                 fullBackupState = fullBackupState,
@@ -890,6 +921,15 @@ fun UpdateAndManageScreen(
                 onConfirmRestoreFullBackup = onConfirmRestoreFullBackup,
                 onDismissBackupPreview = onDismissBackupPreview,
                 onClearFullBackupState = onClearFullBackupState,
+                modifier = if (activeHighlightKey == "local_encrypted_backup_card") {
+                    Modifier.border(
+                        width = 2.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                        shape = RoundedCornerShape(28.dp)
+                    )
+                } else {
+                    Modifier
+                },
                 onSaveAutoLocalBackupConfig = onSaveAutoLocalBackupConfig,
                 onPickAutoLocalBackupFolder = onPickAutoLocalBackupFolder,
                 onClearAutoLocalBackupTargetFolder = onClearAutoLocalBackupTargetFolder,
@@ -899,7 +939,7 @@ fun UpdateAndManageScreen(
         }
 
         // 2.75 Security (Biometric App Lock) & Weekly Backup Reminder Settings
-        item {
+        item(key = "security_and_reminders_card") {
             SecurityAndRemindersCard(
                 uiState = uiState,
                 onToggleWeeklyBackupReminder = onToggleWeeklyBackupReminder,
@@ -910,7 +950,7 @@ fun UpdateAndManageScreen(
         }
 
         // 3. Appearance & Reset
-        item {
+        item(key = "appearance_and_reset_card") {
             CloudSurfaceCard(
                 cornerRadius = 28.dp,
                 elevation = 8.dp
@@ -1083,7 +1123,7 @@ fun UpdateAndManageScreen(
         }
 
         // 4. About Software Section (درباره نرم افزار)
-        item {
+        item(key = "about_software_card") {
             CloudSurfaceCard(
                 cornerRadius = 28.dp,
                 elevation = 8.dp

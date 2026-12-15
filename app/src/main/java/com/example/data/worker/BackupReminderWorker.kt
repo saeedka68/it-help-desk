@@ -63,15 +63,12 @@ class BackupReminderWorker(
                     "یادآوری دوره‌ای بکاپ هفتگی: از بخش تنظیمات و همگام‌سازی یک نسخه بکاپ رمزنگاری‌شده تهیه کنید."
             }
 
-            val intent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                putExtra(ContractReminderWorker.EXTRA_TARGET_ROUTE, ROUTE_MANAGE_TARGET)
-            }
-            val pendingIntent = PendingIntent.getActivity(
-                context,
-                NOTIFICATION_ID,
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            val pendingIntent = com.example.data.reminder.NotificationNavigationRouter.buildMainActivityPendingIntent(
+                context = context,
+                requestCode = NOTIFICATION_ID,
+                route = ROUTE_MANAGE_TARGET,
+                itemId = com.example.data.reminder.NotificationRouteParser.SUB_SECTION_LOCAL_BACKUP,
+                subSection = com.example.data.reminder.NotificationRouteParser.SUB_SECTION_LOCAL_BACKUP
             )
 
             val notification = NotificationCompat.Builder(context, CHANNEL_ID)

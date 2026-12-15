@@ -39,6 +39,7 @@
 -keep class com.example.data.local.Note** { *; }
 -keep class com.example.data.local.AppChangelog** { *; }
 -keep class com.example.data.local.ChecklistAttachment** { *; }
+-keep class com.example.data.local.ContractAttachment** { *; }
 -keep class com.example.data.local.WorkspaceCsvJsonExchange** { *; }
 -keep class com.example.data.local.Project** { *; }
 -keep class com.example.data.local.Task** { *; }

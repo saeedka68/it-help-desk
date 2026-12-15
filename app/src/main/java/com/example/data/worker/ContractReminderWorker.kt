@@ -61,15 +61,12 @@ class ContractReminderWorker(
             val statusText = PersianCalendarUtils.formatRemainingDaysFa(daysLeft)
             val partySuffix = contract.partyOrVendor.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
 
-            val intent = Intent(applicationContext, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                putExtra(EXTRA_TARGET_ROUTE, ROUTE_CONTRACTS_TARGET)
-            }
-            val pendingIntent = PendingIntent.getActivity(
-                applicationContext,
-                contract.id.hashCode(),
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            val requestCode = com.example.data.reminder.NotificationRouteParser.requestCodeForContract(contract.id)
+            val pendingIntent = com.example.data.reminder.NotificationNavigationRouter.buildMainActivityPendingIntent(
+                context = applicationContext,
+                requestCode = requestCode,
+                route = ROUTE_CONTRACTS_TARGET,
+                itemId = contract.id
             )
 
             val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
@@ -90,7 +87,7 @@ class ContractReminderWorker(
 
             if (hasNotificationPermission(applicationContext)) {
                 runCatching {
-                    manager.notify(contract.id.hashCode(), notification)
+                    manager.notify(requestCode, notification)
                     editor.putLong(prefKey(contract.id), todayEpochDay)
                 }
             }

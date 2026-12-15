@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,15 +30,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.EventNote
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Autorenew
 import androidx.compose.material.icons.rounded.Business
 import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -65,6 +71,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.local.ContractAttachmentItem
 import com.example.data.local.ContractEntity
 import com.example.data.worker.ContractReminderWorker
 import com.example.ui.ContractDisplayItem
@@ -76,6 +83,7 @@ import com.example.ui.components.CloudSurfaceCard
 import com.example.ui.theme.ContractSpectrumTokens
 import com.example.ui.theme.ContractToneStyle
 import com.example.ui.theme.LocalCloudTokens
+import kotlinx.coroutines.delay
 
 @Composable
 fun ContractsScreen(
@@ -85,14 +93,20 @@ fun ContractsScreen(
     onSelectFilterChip: (ContractFilterChip) -> Unit,
     onSelectCategoryFilter: (String) -> Unit,
     onAddContract: () -> Unit,
+    onViewContractDetails: (ContractDisplayItem) -> Unit = {},
+    onOpenAttachment: (ContractAttachmentItem) -> Unit = {},
     onEditContract: (ContractEntity) -> Unit,
     onRenewOneYear: (ContractDisplayItem) -> Unit,
     onDeleteContract: (ContractEntity) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    focusedContractId: String? = null,
+    focusedContractTick: Int = 0
 ) {
     val context = LocalContext.current
     val cloudTokens = LocalCloudTokens.current
+    val listState = rememberLazyListState()
     var deleteTarget by remember { mutableStateOf<ContractEntity?>(null) }
+    var activeHighlightContractId by remember { mutableStateOf<String?>(null) }
     var hasNotificationPermission by remember {
         mutableStateOf(ContractReminderWorker.hasNotificationPermission(context))
     }
@@ -106,6 +120,21 @@ fun ContractsScreen(
     LaunchedEffect(Unit) {
         onRefreshNow()
         hasNotificationPermission = ContractReminderWorker.hasNotificationPermission(context)
+    }
+
+    LaunchedEffect(focusedContractId, focusedContractTick, uiState.visibleItems) {
+        val targetId = focusedContractId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        val itemIdx = uiState.visibleItems.indexOfFirst { it.contract.id == targetId }
+        if (itemIdx >= 0) {
+            val showPermissionBanner = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission
+            val headerCount = if (showPermissionBanner) 3 else 2
+            listState.animateScrollToItem(headerCount + itemIdx)
+            activeHighlightContractId = targetId
+            delay(2600L)
+            if (activeHighlightContractId == targetId) {
+                activeHighlightContractId = null
+            }
+        }
     }
 
     deleteTarget?.let { target ->
@@ -133,6 +162,7 @@ fun ContractsScreen(
     }
 
     LazyColumn(
+        state = listState,
         modifier = modifier
             .fillMaxSize()
             .testTag("contracts_lazy_list"),
@@ -331,6 +361,9 @@ fun ContractsScreen(
                 ContractPriorityCard(
                     item = item,
                     spectrum = cloudTokens.contractSpectrum,
+                    isFocused = item.contract.id == activeHighlightContractId,
+                    onViewDetails = { onViewContractDetails(item) },
+                    onOpenAttachment = onOpenAttachment,
                     onRenewOneYear = { onRenewOneYear(item) },
                     onEdit = { onEditContract(item.contract) },
                     onDelete = { deleteTarget = item.contract },
@@ -481,6 +514,9 @@ private fun CounterStatTile(
 private fun ContractPriorityCard(
     item: ContractDisplayItem,
     spectrum: ContractSpectrumTokens,
+    isFocused: Boolean = false,
+    onViewDetails: () -> Unit,
+    onOpenAttachment: (ContractAttachmentItem) -> Unit,
     onRenewOneYear: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
@@ -500,11 +536,16 @@ private fun ContractPriorityCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
+            .clip(cardShape)
+            .clickable(onClick = onViewDetails)
             .testTag("contract_card_${contract.id}"),
         shape = cardShape,
         color = cloudTokens.cloudSurface,
-        border = BorderStroke(1.2.dp, tone.borderColor.copy(alpha = if (cloudTokens.isDark) 0.55f else 0.45f)),
-        shadowElevation = 6.dp
+        border = BorderStroke(
+            width = if (isFocused) 2.2.dp else 1.2.dp,
+            color = if (isFocused) MaterialTheme.colorScheme.primary else tone.borderColor.copy(alpha = if (cloudTokens.isDark) 0.55f else 0.45f)
+        ),
+        shadowElevation = if (isFocused) 12.dp else 6.dp
     ) {
         Column(
             modifier = Modifier
@@ -686,7 +727,71 @@ private fun ContractPriorityCard(
                 )
             }
 
-            // Action bar: "تمدید ۱ ساله" + Edit + Delete
+            if (item.attachments.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AttachFile,
+                            contentDescription = null,
+                            tint = cloudTokens.navContractsAccent,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "${item.attachments.size} فایل پیوست‌شده:",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        item.attachments.forEach { att ->
+                            val attIcon = when {
+                                att.isImage -> Icons.Rounded.Image
+                                att.isPdf -> Icons.Rounded.PictureAsPdf
+                                else -> Icons.Rounded.Description
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = cloudTokens.cloudSurfaceElevated,
+                                border = BorderStroke(0.8.dp, cloudTokens.navContractsAccent.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable { onOpenAttachment(att) }
+                                    .testTag("contract_card_attachment_chip_${att.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = attIcon,
+                                        contentDescription = null,
+                                        tint = cloudTokens.navContractsAccent,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = att.displayName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Action bar: "تمدید ۱ ساله" + Details + Edit + Delete
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -718,6 +823,18 @@ private fun ContractPriorityCard(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onViewDetails,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("contract_details_btn_${contract.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Visibility,
+                            contentDescription = "مشاهده جزئیات و ضمائم قرارداد ${contract.title}",
+                            tint = cloudTokens.navContractsAccent
+                        )
+                    }
                     IconButton(
                         onClick = onEdit,
                         modifier = Modifier

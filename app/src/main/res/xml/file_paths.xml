@@ -9,7 +9,13 @@
     <files-path
         name="checklist_attachments"
         path="checklist_attachments/" />
+    <files-path
+        name="contract_attachments"
+        path="contract_attachments/" />
     <cache-path
         name="rdp_exports"
         path="rdp_exports/" />
+    <cache-path
+        name="camera_captures"
+        path="camera_captures/" />
 </paths>

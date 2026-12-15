@@ -177,13 +177,15 @@ class ChangelogTest {
             )
         )
 
+        val nextVersionCode = BuildConfig.VERSION_CODE + 1
+        val futureVersionCode = BuildConfig.VERSION_CODE + 2
         prefs.markAppVersionChangelogSeen(BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME)
-        prefs.markUpdatePromptDismissed("app=3:1.1|cat=none", appVersionCode = 3)
+        prefs.markUpdatePromptDismissed("app=${nextVersionCode}:1.1|cat=none", appVersionCode = nextVersionCode)
         val savedSettings = prefs.settingsFlow.first()
         assertEquals(BuildConfig.VERSION_CODE, savedSettings.lastSeenAppVersionCode)
         assertEquals("${BuildConfig.VERSION_CODE}:${BuildConfig.VERSION_NAME}", savedSettings.lastSeenChangelogVersion)
-        assertEquals("app=3:1.1|cat=none", savedSettings.lastDismissedUpdateVersion)
-        assertEquals(3, savedSettings.lastDismissedAppVersionCode)
+        assertEquals("app=${nextVersionCode}:1.1|cat=none", savedSettings.lastDismissedUpdateVersion)
+        assertEquals(nextVersionCode, savedSettings.lastDismissedAppVersionCode)
         assertFalse(
             ChangelogRepository.shouldShowChangelogPrompt(
                 lastSeenVersionCode = savedSettings.lastSeenAppVersionCode,
@@ -217,7 +219,7 @@ class ChangelogTest {
         val newerRelease = OnlineUpdateResult.UpdateAvailable(
             manifest = RemoteManifestDto(
                 catalogVersion = "1.0.9",
-                latestAppVersionCode = 3,
+                latestAppVersionCode = nextVersionCode,
                 latestAppVersionName = "1.1",
                 apkDownloadUrl = "https://example.com/v1.1.apk"
             ),
@@ -231,7 +233,7 @@ class ChangelogTest {
         )
         assertTrue(initialPrompt?.hasNewAppBinary == true)
 
-        // 3) After persisting lastDismissedAppVersionCode = 3, restart or catalogVersion bump never re-triggers APK prompt
+        // 3) After persisting lastDismissedAppVersionCode = nextVersionCode, restart or catalogVersion bump never re-triggers APK prompt
         assertNull(
             ChangelogRepository.filterLaunchUpdatePrompt(
                 result = newerRelease,
@@ -240,9 +242,9 @@ class ChangelogTest {
             )
         )
 
-        // 4) Newer latestAppVersionCode (4) DOES trigger again
+        // 4) Newer latestAppVersionCode (futureVersionCode) DOES trigger again
         val evenNewerRelease = newerRelease.copy(
-            manifest = newerRelease.manifest.copy(latestAppVersionCode = 4, latestAppVersionName = "1.2")
+            manifest = newerRelease.manifest.copy(latestAppVersionCode = futureVersionCode, latestAppVersionName = "1.2")
         )
         assertTrue(
             ChangelogRepository.filterLaunchUpdatePrompt(

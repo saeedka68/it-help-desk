@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -59,6 +60,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -83,6 +85,7 @@ import com.example.ui.ProjectWithProgress
 import com.example.ui.ProjectsTasksUiState
 import com.example.ui.TaskDisplayItem
 import com.example.ui.TaskStatusFilter
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -100,10 +103,44 @@ fun ProjectsTasksScreen(
     onCycleTaskStatus: (ProjectTaskEntity) -> Unit,
     onToggleSubtask: (taskId: String, subtaskId: String, completed: Boolean) -> Unit,
     onDeleteTask: (ProjectTaskEntity) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    focusedTaskId: String? = null,
+    focusedProjectId: String? = null,
+    focusedTick: Int = 0
 ) {
+    val listState = rememberLazyListState()
+    val projectsRowState = rememberLazyListState()
+    var activeHighlightTaskId by remember { mutableStateOf<String?>(null) }
+    var activeHighlightProjectId by remember { mutableStateOf<String?>(null) }
     var pendingDeleteProject by remember { mutableStateOf<ProjectEntity?>(null) }
     var pendingDeleteTask by remember { mutableStateOf<ProjectTaskEntity?>(null) }
+
+    LaunchedEffect(focusedTaskId, focusedProjectId, focusedTick, uiState.filteredTasks, uiState.projects) {
+        val taskId = focusedTaskId?.takeIf { it.isNotBlank() }
+        val projectId = focusedProjectId?.takeIf { it.isNotBlank() }
+        if (taskId != null) {
+            val idx = uiState.filteredTasks.indexOfFirst { it.task.id == taskId }
+            if (idx >= 0) {
+                listState.animateScrollToItem(4 + idx)
+                activeHighlightTaskId = taskId
+                delay(2500L)
+                if (activeHighlightTaskId == taskId) {
+                    activeHighlightTaskId = null
+                }
+            }
+        } else if (projectId != null) {
+            val prjIdx = uiState.projects.indexOfFirst { it.project.id == projectId }
+            if (prjIdx >= 0) {
+                listState.animateScrollToItem(2)
+                projectsRowState.animateScrollToItem(prjIdx)
+                activeHighlightProjectId = projectId
+                delay(2500L)
+                if (activeHighlightProjectId == projectId) {
+                    activeHighlightProjectId = null
+                }
+            }
+        }
+    }
 
     pendingDeleteProject?.let { target ->
         AlertDialog(
@@ -158,6 +195,7 @@ fun ProjectsTasksScreen(
     }
 
     LazyColumn(
+        state = listState,
         modifier = modifier
             .fillMaxSize()
             .testTag("projects_tasks_screen_list"),
@@ -242,6 +280,7 @@ fun ProjectsTasksScreen(
                 }
             } else {
                 LazyRow(
+                    state = projectsRowState,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("projects_cards_row"),
@@ -254,6 +293,7 @@ fun ProjectsTasksScreen(
                         ProjectProgressCard(
                             item = item,
                             isSelected = uiState.selectedProjectIdFilter == item.project.id,
+                            isFocused = item.project.id == activeHighlightProjectId,
                             onSelect = { onSelectProjectFilter(item.project.id) },
                             onAddTaskToProject = { onAddTask(item.project.id) },
                             onEdit = { onEditProject(item.project) },
@@ -413,6 +453,7 @@ fun ProjectsTasksScreen(
             ) { displayItem ->
                 TaskControlCard(
                     item = displayItem,
+                    isFocused = displayItem.task.id == activeHighlightTaskId,
                     onCycleStatus = { onCycleTaskStatus(displayItem.task) },
                     onEdit = { onEditTask(displayItem.task) },
                     onDelete = { pendingDeleteTask = displayItem.task },
@@ -579,6 +620,7 @@ private fun MonitoringMetricTile(
 private fun ProjectProgressCard(
     item: ProjectWithProgress,
     isSelected: Boolean,
+    isFocused: Boolean = false,
     onSelect: () -> Unit,
     onAddTaskToProject: () -> Unit,
     onEdit: () -> Unit,
@@ -590,7 +632,7 @@ private fun ProjectProgressCard(
         onClick = onSelect,
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.elevatedCardColors(
-            containerColor = if (isSelected) {
+            containerColor = if (isSelected || isFocused) {
                 MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
             } else {
                 MaterialTheme.colorScheme.surfaceContainer
@@ -713,6 +755,7 @@ private fun ProjectProgressCard(
 @Composable
 private fun TaskControlCard(
     item: TaskDisplayItem,
+    isFocused: Boolean = false,
     onCycleStatus: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
@@ -744,8 +787,11 @@ private fun TaskControlCard(
 
     Card(
         shape = RoundedCornerShape(18.dp),
+        border = if (isFocused) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
         colors = CardDefaults.cardColors(
-            containerColor = if (item.isOverdue) {
+            containerColor = if (isFocused) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+            } else if (item.isOverdue) {
                 MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.22f)
             } else {
                 MaterialTheme.colorScheme.surfaceContainerLow
