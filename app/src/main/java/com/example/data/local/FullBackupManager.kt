@@ -218,7 +218,8 @@ data class BackupParameterProfileDto(
     val valuesJson: String = "{}",
     val notes: String = "",
     val createdAt: Long = 0L,
-    val updatedAt: Long = 0L
+    val updatedAt: Long = 0L,
+    val attachmentsJson: String = "[]"
 )
 
 @JsonClass(generateAdapter = true)
