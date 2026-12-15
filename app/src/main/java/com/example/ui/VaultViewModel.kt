@@ -396,11 +396,6 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         selectedCategory.value = if (selectedCategory.value.equals(category, ignoreCase = true)) "" else category
     }
 
-    fun clearFiltersForDeepLink() {
-        searchQuery.value = ""
-        selectedCategory.value = ""
-    }
-
     fun togglePasswordReveal(entry: VaultEntryEntity, onError: (String) -> Unit) {
         togglePairPasswordReveal(entry, 0, onError)
     }

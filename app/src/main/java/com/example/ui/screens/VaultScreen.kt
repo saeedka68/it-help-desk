@@ -166,9 +166,7 @@ fun VaultScreen(
     onOpenExportDialog: (() -> Unit)? = null,
     onSearchFocusChanged: (Boolean) -> Unit = {},
     onDeleteEntryPhoto: ((VaultEntryEntity, VaultPhotoAttachment) -> Unit)? = null,
-    modifier: Modifier = Modifier,
-    focusedEntryId: String? = null,
-    focusedTick: Int = 0
+    modifier: Modifier = Modifier
 ) {
     val cloudTokens = LocalCloudTokens.current
     val accent = cloudTokens.navVaultAccent
@@ -176,7 +174,6 @@ fun VaultScreen(
     val coroutineScope = rememberCoroutineScope()
     val searchBringIntoViewRequester = remember { BringIntoViewRequester() }
     val listState = rememberLazyListState()
-    var activeHighlightEntryId by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(uiState.isUnlocked) {
         if (!uiState.isUnlocked && uiState.authErrorMessage == null) {
@@ -1072,19 +1069,6 @@ fun VaultScreen(
                 }
             }
         } else {
-            LaunchedEffect(focusedEntryId, focusedTick, uiState.isUnlocked, displayed) {
-                val targetId = focusedEntryId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
-                if (!uiState.isUnlocked) return@LaunchedEffect
-                val idx = displayed.indexOfFirst { it.id == targetId }
-                if (idx >= 0) {
-                    listState.animateScrollToItem(idx)
-                    activeHighlightEntryId = targetId
-                    delay(2500L)
-                    if (activeHighlightEntryId == targetId) {
-                        activeHighlightEntryId = null
-                    }
-                }
-            }
             LazyColumn(
                 state = listState,
                 modifier = Modifier
@@ -1107,7 +1091,6 @@ fun VaultScreen(
                         accent = accent,
                         isMultiSelectMode = uiState.isMultiSelectMode,
                         isSelected = uiState.selectedEntryIds.contains(entry.id),
-                        isFocused = entry.id == activeHighlightEntryId,
                         onToggleSelect = { onToggleSelectEntry(entry.id) },
                         onLongPress = { onStartMultiSelectWithEntry(entry.id) },
                         onCopyIp = { ip -> onCopyIp(entry, ip) },
@@ -1262,7 +1245,6 @@ private fun VaultEntryCard(
     accent: Color,
     isMultiSelectMode: Boolean,
     isSelected: Boolean,
-    isFocused: Boolean = false,
     onToggleSelect: () -> Unit,
     onLongPress: () -> Unit,
     onCopyIp: (String) -> Unit,
@@ -1301,8 +1283,8 @@ private fun VaultEntryCard(
             )
             .testTag("vault_card_${entry.id}"),
         cornerRadius = 24.dp,
-        elevation = if (isFocused) 13.dp else if (isSelected) 12.dp else 8.dp,
-        accentBorderColor = if (isFocused || isSelected) accent else accent.copy(alpha = 0.25f)
+        elevation = if (isSelected) 12.dp else 8.dp,
+        accentBorderColor = if (isSelected) accent else accent.copy(alpha = 0.25f)
     ) {
         Column(
             modifier = Modifier

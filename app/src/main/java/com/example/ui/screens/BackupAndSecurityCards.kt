@@ -847,7 +847,7 @@ fun EncryptedFullBackupCard(
                         testTag = "backup_restore_cb_notes"
                     )
                     RestoreCheckboxRow(
-                        label = "قراردادها (${summary.contractCount} مورد، ${summary.contractAttachmentFileCount} ضمیمه)",
+                        label = "قراردادها (${summary.contractCount} مورد)",
                         checked = selection.contracts,
                         onCheckedChange = { selection = selection.copy(contracts = it) },
                         testTag = "backup_restore_cb_contracts"

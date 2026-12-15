@@ -1958,7 +1958,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             res.onSuccess { summary ->
                 val sizeKb = (summary.archiveBytesCount / 1024L).coerceAtLeast(1L)
                 _fullBackupUiState.value = FullBackupUiState.Success(
-                    "بکاپ کامل رمزنگاری‌شده با موفقیت ذخیره شد (${summary.totalRecords} رکورد، ${summary.topologyFileCount} فایل نقشه، ${summary.checklistAttachmentFileCount} ضمیمه چک‌لیست، ${summary.contractAttachmentFileCount} ضمیمه قرارداد، حدود $sizeKb کیلوبایت)."
+                    "بکاپ کامل رمزنگاری‌شده با موفقیت ذخیره شد (${summary.totalRecords} رکورد، ${summary.topologyFileCount} فایل نقشه، ${summary.checklistAttachmentFileCount} ضمیمه چک‌لیست، حدود $sizeKb کیلوبایت)."
                 )
                 ITToolkitWidgetUpdater.requestAsyncUpdate(getApplication())
             }.onFailure { err ->
@@ -1981,7 +1981,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             res.onSuccess { summary ->
                 val sizeKb = (summary.archiveBytesCount / 1024L).coerceAtLeast(1L)
                 _fullBackupUiState.value = FullBackupUiState.Success(
-                    "بکاپ کامل با موفقیت ذخیره شد (${summary.totalRecords} رکورد، ${summary.topologyFileCount} فایل نقشه، ${summary.checklistAttachmentFileCount} ضمیمه چک‌لیست، ${summary.contractAttachmentFileCount} ضمیمه قرارداد، حدود $sizeKb کیلوبایت)."
+                    "بکاپ کامل با موفقیت ذخیره شد (${summary.totalRecords} رکورد، ${summary.topologyFileCount} فایل نقشه، ${summary.checklistAttachmentFileCount} ضمیمه چک‌لیست، حدود $sizeKb کیلوبایت)."
                 )
                 ITToolkitWidgetUpdater.requestAsyncUpdate(getApplication())
             }.onFailure { err ->
@@ -2083,12 +2083,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val missingChkAtt = if (selection.checklists && summary.missingChecklistAttachmentFilesCount > 0) {
                     " (${summary.missingChecklistAttachmentFilesCount} ضمیمه چک‌لیست یافت نشد)"
                 } else ""
-                val missingCtrAtt = if (selection.contracts && summary.missingContractAttachmentFilesCount > 0) {
-                    " (${summary.missingContractAttachmentFilesCount} ضمیمه قرارداد یافت نشد)"
-                } else ""
                 val modeLabel = if (selection.allSelected) "بازیابی کامل" else "بازیابی انتخابی"
                 _fullBackupUiState.value = FullBackupUiState.Success(
-                    "$modeLabel با موفقیت انجام شد: ${summary.totalRecords} رکورد، ${summary.restoredTopologyFiles} فایل توپولوژی، ${summary.restoredChecklistAttachmentFiles} ضمیمه چک‌لیست و ${summary.restoredContractAttachmentFiles} ضمیمه قرارداد بازگردانی شدند.$missingTopo$missingChkAtt$missingCtrAtt"
+                    "$modeLabel با موفقیت انجام شد: ${summary.totalRecords} رکورد، ${summary.restoredTopologyFiles} فایل توپولوژی و ${summary.restoredChecklistAttachmentFiles} ضمیمه چک‌لیست بازگردانی شدند.$missingTopo$missingChkAtt"
                 )
                 ITToolkitWidgetUpdater.requestAsyncUpdate(getApplication())
             }.onFailure { err ->

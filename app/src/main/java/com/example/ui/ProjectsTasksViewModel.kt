@@ -282,13 +282,6 @@ class ProjectsTasksViewModel(application: Application) : AndroidViewModel(applic
         _projectFilter.value = if (_projectFilter.value == projectId) null else projectId
     }
 
-    fun clearAllFiltersForDeepLink() {
-        _searchQuery.value = ""
-        _statusFilter.value = TaskStatusFilter.ALL
-        _priorityFilter.value = null
-        _projectFilter.value = null
-    }
-
     fun openNewProjectEditor() {
         _projectEditorForm.value = ProjectEditorFormState.createNew()
     }

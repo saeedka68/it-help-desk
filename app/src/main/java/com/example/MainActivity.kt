@@ -1,13 +1,10 @@
 package com.example
 
-import android.Manifest
-import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.view.WindowManager
@@ -76,7 +73,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -96,14 +92,13 @@ import com.example.data.local.AttachmentStorage
 import com.example.data.local.ChecklistAttachmentItem
 import com.example.data.local.ChecklistAttachmentStorage
 import com.example.data.local.CommandItemEntity
-import com.example.data.local.ContractAttachmentItem
-import com.example.data.local.ContractAttachmentStorage
 import com.example.data.local.NoteEntity
 import com.example.data.local.PersianCalendarUtils
 import com.example.data.local.TopologyStorage
-import com.example.data.reminder.NotificationNavigationRouter
-import com.example.data.reminder.NotificationRouteParser
+import com.example.data.reminder.NoteReminderScheduler
+import com.example.data.worker.ContractReminderWorker
 import com.example.ui.AppLockHelper
+import com.example.widget.ITToolkitWidgetData
 import com.example.ui.AppLockScreenOverlay
 import com.example.ui.ChecklistViewModel
 import com.example.ui.ChecklistsUiState
@@ -116,7 +111,6 @@ import com.example.ui.MainViewModel
 import com.example.ui.ProjectsTasksUiState
 import com.example.ui.ProjectsTasksViewModel
 import com.example.ui.RemoteUiState
-import com.example.ui.RemoteTab
 import com.example.ui.RemoteViewModel
 import com.example.ui.SelectiveSyncUiState
 import com.example.ui.TopologyUiState
@@ -144,8 +138,6 @@ import com.example.ui.screens.ChecklistsScreen
 import com.example.ui.screens.CommandEditorScreen
 import com.example.ui.screens.ContactEditorDialog
 import com.example.ui.screens.ContactsDirectoryScreen
-import com.example.ui.screens.ContractAttachmentPreviewDialog
-import com.example.ui.screens.ContractDetailDialog
 import com.example.ui.screens.ContractEditorDialog
 import com.example.ui.screens.ContractsScreen
 import com.example.ui.screens.CsvImportMappingDialog
@@ -205,15 +197,8 @@ private tailrec fun Context.findFragmentActivity(): FragmentActivity? = when (th
 }
 
 class MainActivity : FragmentActivity() {
-    private var latestIntent by mutableStateOf<Intent?>(null)
-    private var latestIntentTick by mutableStateOf(0)
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        latestIntent = intent
-        if (intent != null) {
-            latestIntentTick++
-        }
         enableEdgeToEdge()
         setContent {
             val viewModel: MainViewModel = viewModel()
@@ -268,19 +253,10 @@ class MainActivity : FragmentActivity() {
                     fullBackupState = fullBackupState,
                     launchUpdatePrompt = launchUpdatePrompt,
                     allChangelogEntries = allChangelogEntries,
-                    whatsNewEntry = whatsNewEntry,
-                    latestIntent = latestIntent,
-                    latestIntentTick = latestIntentTick
+                    whatsNewEntry = whatsNewEntry
                 )
             }
         }
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        latestIntent = intent
-        latestIntentTick++
     }
 }
 
@@ -311,9 +287,7 @@ fun ITCommandsApp(
     fullBackupState: FullBackupUiState,
     launchUpdatePrompt: OnlineUpdateResult.UpdateAvailable?,
     allChangelogEntries: List<AppChangelogEntryDto>,
-    whatsNewEntry: AppChangelogEntryDto?,
-    latestIntent: Intent? = null,
-    latestIntentTick: Int = 0
+    whatsNewEntry: AppChangelogEntryDto?
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findFragmentActivity() }
@@ -363,32 +337,8 @@ fun ITCommandsApp(
     var pendingAttachCommandId by rememberSaveable { mutableStateOf(AttachmentEntity.GENERAL_LIBRARY_ID) }
     var viewingAttachment by remember { mutableStateOf<AttachmentEntity?>(null) }
     var viewingChecklistAttachment by remember { mutableStateOf<ChecklistAttachmentItem?>(null) }
-    var viewingContractDetailsId by rememberSaveable { mutableStateOf<String?>(null) }
-    var viewingContractAttachment by remember { mutableStateOf<ContractAttachmentItem?>(null) }
-    var pendingContractCameraTempFile by remember { mutableStateOf<java.io.File?>(null) }
     var viewingTopologyId by rememberSaveable { mutableStateOf<String?>(null) }
-    var pendingNavRoute by rememberSaveable { mutableStateOf<String?>(null) }
-    var pendingNavItemId by rememberSaveable { mutableStateOf<String?>(null) }
-    var pendingNavSubSection by rememberSaveable { mutableStateOf<String?>(null) }
-    var pendingNavTick by rememberSaveable { mutableStateOf(0) }
-
     var pendingReminderOpenNoteId by rememberSaveable { mutableStateOf<String?>(null) }
-    var pendingOpenContractId by rememberSaveable { mutableStateOf<String?>(null) }
-    var pendingOpenProjectTaskId by rememberSaveable { mutableStateOf<String?>(null) }
-    var pendingOpenProjectId by rememberSaveable { mutableStateOf<String?>(null) }
-    var pendingOpenVaultEntryId by rememberSaveable { mutableStateOf<String?>(null) }
-
-    var focusedNoteId by rememberSaveable { mutableStateOf<String?>(null) }
-    var focusedNoteTick by rememberSaveable { mutableStateOf(0) }
-    var focusedContractId by rememberSaveable { mutableStateOf<String?>(null) }
-    var focusedContractTick by rememberSaveable { mutableStateOf(0) }
-    var focusedProjectTaskId by rememberSaveable { mutableStateOf<String?>(null) }
-    var focusedProjectId by rememberSaveable { mutableStateOf<String?>(null) }
-    var focusedProjectTick by rememberSaveable { mutableStateOf(0) }
-    var focusedVaultEntryId by rememberSaveable { mutableStateOf<String?>(null) }
-    var focusedVaultTick by rememberSaveable { mutableStateOf(0) }
-    var focusedManageSectionKey by rememberSaveable { mutableStateOf<String?>(null) }
-    var focusedManageSectionTick by rememberSaveable { mutableStateOf(0) }
 
     fun safePopBackStack() {
         viewModel.setHighlightedCommand(null)
@@ -660,96 +610,6 @@ fun ITCommandsApp(
         }
     }
 
-    val contractDocumentPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris ->
-        viewModel.awaitingExternalPicker = false
-        if (uris.isNotEmpty()) {
-            contractViewModel.importAttachmentsFromUris(uris) { addedCount, err ->
-                when {
-                    addedCount > 0 && err != null -> showToastMessage("$addedCount فایل پیوست شد ($err)")
-                    addedCount > 0 -> showToastMessage("$addedCount فایل به قرارداد پیوست شد")
-                    err != null -> showToastMessage(err)
-                }
-            }
-        }
-    }
-
-    val contractGalleryPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickMultipleVisualMedia()
-    ) { uris ->
-        viewModel.awaitingExternalPicker = false
-        if (uris.isNotEmpty()) {
-            contractViewModel.importAttachmentsFromUris(uris) { addedCount, err ->
-                when {
-                    addedCount > 0 && err != null -> showToastMessage("$addedCount تصویر پیوست شد ($err)")
-                    addedCount > 0 -> showToastMessage("$addedCount تصویر به قرارداد پیوست شد")
-                    err != null -> showToastMessage(err)
-                }
-            }
-        }
-    }
-
-    val contractCameraLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicture()
-    ) { success ->
-        viewModel.awaitingExternalPicker = false
-        val capturedFile = pendingContractCameraTempFile
-        pendingContractCameraTempFile = null
-        if (success && capturedFile != null) {
-            contractViewModel.importCapturedCameraFile(capturedFile) { res ->
-                res.onSuccess {
-                    showToastMessage("تصویر قرارداد با موفقیت ثبت و پیوست شد")
-                }.onFailure { err ->
-                    showToastMessage(err.localizedMessage ?: "خطا در ذخیره تصویر دوربین")
-                }
-            }
-        } else if (capturedFile != null) {
-            runCatching { if (capturedFile.exists()) capturedFile.delete() }
-        }
-    }
-
-    fun launchContractCameraCapture() {
-        ContractAttachmentStorage.createTempCameraCapture(context).onSuccess { (tempFile, uri) ->
-            pendingContractCameraTempFile = tempFile
-            viewModel.awaitingExternalPicker = true
-            try {
-                contractCameraLauncher.launch(uri)
-            } catch (_: ActivityNotFoundException) {
-                viewModel.awaitingExternalPicker = false
-                pendingContractCameraTempFile = null
-                runCatching { tempFile.delete() }
-                showToastMessage("برنامه دوربین روی این دستگاه یافت نشد.")
-            }
-        }.onFailure { err ->
-            showToastMessage(err.localizedMessage ?: "خطا در آماده‌سازی فایل دوربین")
-        }
-    }
-
-    val contractCameraPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        viewModel.awaitingExternalPicker = false
-        if (granted) {
-            launchContractCameraCapture()
-        } else {
-            showToastMessage("مجوز دسترسی به دوربین داده نشد؛ می‌توانید تصویر را از گالری انتخاب کنید.")
-        }
-    }
-
-    fun handleCaptureContractCamera() {
-        val granted = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.CAMERA
-        ) == PackageManager.PERMISSION_GRANTED
-        if (granted) {
-            launchContractCameraCapture()
-        } else {
-            viewModel.awaitingExternalPicker = true
-            contractCameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-        }
-    }
-
     val autoBackupFolderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
@@ -797,19 +657,6 @@ fun ITCommandsApp(
         }
     }
 
-    fun handleOpenContractAttachment(item: ContractAttachmentItem) {
-        if (item.isImage || item.isPdf || item.isTextPreviewable) {
-            viewingContractAttachment = item
-        } else {
-            ContractAttachmentStorage.openExternalFile(context, item).onFailure { err ->
-                showToastMessage(
-                    err.localizedMessage
-                        ?: "برنامه‌ای برای باز کردن این فایل یافت نشد. می‌توانید از گزینه اشتراک‌گذاری استفاده کنید."
-                )
-            }
-        }
-    }
-
     val cloudTokens = LocalCloudTokens.current
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -817,26 +664,9 @@ fun ITCommandsApp(
     val isImeVisible = WindowInsets.isImeVisible
     var isVaultSearchFocused by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(currentRoute, pendingNavRoute) {
+    LaunchedEffect(currentRoute) {
         if (currentRoute != ROUTE_VAULT && isVaultSearchFocused) {
             isVaultSearchFocused = false
-        }
-        if (currentRoute != null && currentRoute != ROUTE_VAULT && pendingNavRoute != ROUTE_VAULT) {
-            pendingOpenVaultEntryId = null
-        }
-        if (currentRoute != null && currentRoute != ROUTE_CONTRACTS && pendingNavRoute != ROUTE_CONTRACTS) {
-            pendingOpenContractId = null
-        }
-        if (currentRoute != null && currentRoute != ROUTE_PROJECTS && pendingNavRoute != ROUTE_PROJECTS) {
-            pendingOpenProjectTaskId = null
-            pendingOpenProjectId = null
-        }
-        if (currentRoute != null &&
-            currentRoute != ROUTE_NOTES &&
-            currentRoute != ROUTE_NOTE_EDITOR &&
-            pendingNavRoute != ROUTE_NOTES
-        ) {
-            pendingReminderOpenNoteId = null
         }
     }
     val showAddCommandFab = currentRoute == ROUTE_MENU || currentRoute?.startsWith("category_detail") == true
@@ -887,119 +717,43 @@ fun ITCommandsApp(
         }
     }
 
-    // Ingest notification & widget deep-links into saveable state and consume Intent extras cleanly
-    LaunchedEffect(latestIntentTick, latestIntent, activity?.intent) {
-        val activeIntent = latestIntent ?: activity?.intent ?: return@LaunchedEffect
-        val target = NotificationNavigationRouter.parseIntent(activeIntent) ?: return@LaunchedEffect
-        NotificationNavigationRouter.consumeNavigationExtras(activeIntent)
-        pendingNavRoute = target.route
-        pendingNavItemId = target.itemId
-        pendingNavSubSection = target.subSection
-        pendingNavTick++
-    }
-
-    // Defer navigation until database loading is complete (NavHost mounted) and App Biometric Lock is unlocked
-    LaunchedEffect(pendingNavTick, pendingNavRoute, uiState.isLoading, showAppLockOverlay) {
-        val targetRoute = pendingNavRoute ?: return@LaunchedEffect
-        if (uiState.isLoading || showAppLockOverlay) return@LaunchedEffect
-
-        val targetItemId = pendingNavItemId
-        val targetSub = pendingNavSubSection
-        pendingNavRoute = null
-        pendingNavItemId = null
-        pendingNavSubSection = null
-
-        showGlobalSearchDialog = false
-        showWorkspaceCsvJsonDialog = false
-        showChangelogDialog = false
-        showCategoryEditor = false
-        showVaultSyncSheet = false
-        showVaultImportSheet = false
-        showVaultExportDialog = false
-        parameterTarget = null
-        deleteCommandTarget = null
-        attachChoiceTarget = null
-        viewingAttachment = null
-        viewingChecklistAttachment = null
-        viewingContractDetailsId = null
-        viewingContractAttachment = null
-        viewingTopologyId = null
-
-        when (targetRoute) {
-            ROUTE_NOTES -> {
-                if (!targetItemId.isNullOrBlank()) {
-                    viewModel.clearNoteFilters()
-                    pendingReminderOpenNoteId = targetItemId
-                    focusedNoteId = targetItemId
-                    focusedNoteTick++
-                }
-            }
-            ROUTE_CONTRACTS -> {
-                if (!targetItemId.isNullOrBlank()) {
-                    contractViewModel.clearFiltersForDeepLink()
-                    pendingOpenContractId = targetItemId
-                    focusedContractId = targetItemId
-                    focusedContractTick++
-                }
-            }
-            ROUTE_PROJECTS -> {
-                if (!targetItemId.isNullOrBlank()) {
-                    projectsTasksViewModel.clearAllFiltersForDeepLink()
-                    if (targetSub == NotificationRouteParser.SUB_SECTION_PROJECT) {
-                        pendingOpenProjectId = targetItemId
-                        pendingOpenProjectTaskId = null
-                        focusedProjectId = targetItemId
-                        focusedProjectTaskId = null
-                    } else {
-                        pendingOpenProjectTaskId = targetItemId
-                        pendingOpenProjectId = null
-                        focusedProjectTaskId = targetItemId
-                        focusedProjectId = null
-                    }
-                    focusedProjectTick++
-                }
-            }
-            ROUTE_VAULT -> {
-                if (!targetItemId.isNullOrBlank()) {
-                    vaultViewModel.clearFiltersForDeepLink()
-                    pendingOpenVaultEntryId = targetItemId
-                    focusedVaultEntryId = targetItemId
-                    focusedVaultTick++
-                }
-            }
-            ROUTE_SSH_RDP -> {
-                when (targetSub) {
-                    NotificationRouteParser.SUB_SECTION_RDP -> remoteViewModel.selectTab(RemoteTab.RDP)
-                    NotificationRouteParser.SUB_SECTION_SSH -> remoteViewModel.selectTab(RemoteTab.SSH)
-                }
-            }
-            ROUTE_MANAGE -> {
-                val focusKey = targetSub ?: targetItemId
-                if (!focusKey.isNullOrBlank()) {
-                    focusedManageSectionKey = focusKey
-                    focusedManageSectionTick++
-                }
-            }
-        }
-
-        viewModel.setHighlightedCommand(
-            if (targetRoute.startsWith("category_detail/") && !targetItemId.isNullOrBlank()) targetItemId else null
+    LaunchedEffect(uiState.isLoading) {
+        if (uiState.isLoading) return@LaunchedEffect
+        val intent = activity?.intent ?: return@LaunchedEffect
+        val openNoteId = intent.getStringExtra(NoteReminderScheduler.EXTRA_OPEN_NOTE_ID)?.trim()
+            ?.takeIf { it.isNotEmpty() }
+        val targetRoute = intent.getStringExtra(ContractReminderWorker.EXTRA_TARGET_ROUTE)?.trim()
+            ?.takeIf { it.isNotEmpty() }
+        val widgetRoute = ITToolkitWidgetData.sanitizeShortcutRoute(
+            intent.getStringExtra(ITToolkitWidgetData.EXTRA_WIDGET_ROUTE)
         )
-
-        if (targetRoute == ROUTE_HUB) {
-            if (navController.currentDestination?.route != ROUTE_HUB) {
-                val popped = navController.popBackStack(ROUTE_HUB, inclusive = false)
-                if (!popped) {
-                    navController.navigate(ROUTE_HUB) {
+        when {
+            openNoteId != null -> {
+                intent.removeExtra(NoteReminderScheduler.EXTRA_OPEN_NOTE_ID)
+                intent.removeExtra(ContractReminderWorker.EXTRA_TARGET_ROUTE)
+                pendingReminderOpenNoteId = openNoteId
+                navController.navigate(ROUTE_NOTES) {
+                    popUpTo(ROUTE_HUB) { inclusive = false }
+                    launchSingleTop = true
+                }
+            }
+            targetRoute != null -> {
+                intent.removeExtra(ContractReminderWorker.EXTRA_TARGET_ROUTE)
+                navController.navigate(targetRoute) {
+                    popUpTo(ROUTE_HUB) { inclusive = false }
+                    launchSingleTop = true
+                }
+            }
+            widgetRoute != null -> {
+                intent.removeExtra(ITToolkitWidgetData.EXTRA_WIDGET_ROUTE)
+                if (widgetRoute == ROUTE_HUB) {
+                    navController.popBackStack(ROUTE_HUB, inclusive = false)
+                } else {
+                    navController.navigate(widgetRoute) {
                         popUpTo(ROUTE_HUB) { inclusive = false }
                         launchSingleTop = true
                     }
                 }
-            }
-        } else {
-            navController.navigate(targetRoute) {
-                popUpTo(ROUTE_HUB) { inclusive = false }
-                launchSingleTop = true
             }
         }
     }
@@ -1008,68 +762,9 @@ fun ITCommandsApp(
         val targetId = pendingReminderOpenNoteId ?: return@LaunchedEffect
         if (uiState.isLoading || currentRoute != ROUTE_NOTES) return@LaunchedEffect
         val targetNote = uiState.allNotes.find { it.id == targetId }
-        pendingReminderOpenNoteId = null
         if (targetNote != null) {
+            pendingReminderOpenNoteId = null
             openEditNote(targetNote)
-        } else {
-            showToastMessage("یادداشت مورد نظر یافت نشد یا حذف شده است.")
-        }
-    }
-
-    LaunchedEffect(pendingOpenContractId, currentRoute, contractUiState.allItemsSorted, contractUiState.isLoading) {
-        val targetId = pendingOpenContractId ?: return@LaunchedEffect
-        if (contractUiState.isLoading || currentRoute != ROUTE_CONTRACTS) return@LaunchedEffect
-        val targetItem = contractUiState.allItemsSorted.find { it.contract.id == targetId }
-        pendingOpenContractId = null
-        if (targetItem != null) {
-            contractViewModel.openEditContractEditor(targetItem.contract)
-        } else {
-            showToastMessage("قرارداد مورد نظر یافت نشد یا حذف شده است.")
-        }
-    }
-
-    LaunchedEffect(pendingOpenProjectTaskId, currentRoute, projectsUiState.allTasks, projectsUiState.isLoading) {
-        val targetId = pendingOpenProjectTaskId ?: return@LaunchedEffect
-        if (projectsUiState.isLoading || currentRoute != ROUTE_PROJECTS) return@LaunchedEffect
-        val targetTask = projectsUiState.allTasks.find { it.id == targetId }
-        pendingOpenProjectTaskId = null
-        if (targetTask != null) {
-            projectsTasksViewModel.openEditTaskEditor(targetTask)
-        } else {
-            showToastMessage("وظیفه مورد نظر یافت نشد یا حذف شده است.")
-        }
-    }
-
-    LaunchedEffect(pendingOpenProjectId, currentRoute, projectsUiState.projects, projectsUiState.isLoading) {
-        val targetId = pendingOpenProjectId ?: return@LaunchedEffect
-        if (projectsUiState.isLoading || currentRoute != ROUTE_PROJECTS) return@LaunchedEffect
-        val targetProject = projectsUiState.projects.find { it.project.id == targetId }?.project
-        pendingOpenProjectId = null
-        if (targetProject != null) {
-            projectsTasksViewModel.selectProjectFilter(targetProject.id)
-            projectsTasksViewModel.openEditProjectEditor(targetProject)
-        } else {
-            showToastMessage("پروژه مورد نظر یافت نشد یا حذف شده است.")
-        }
-    }
-
-    LaunchedEffect(pendingOpenVaultEntryId, currentRoute, vaultUiState.isUnlocked, vaultUiState.entries) {
-        val targetId = pendingOpenVaultEntryId ?: return@LaunchedEffect
-        if (currentRoute != ROUTE_VAULT || !vaultUiState.isUnlocked) return@LaunchedEffect
-        val targetEntry = vaultUiState.entries.find { it.id == targetId }
-        pendingOpenVaultEntryId = null
-        if (targetEntry != null) {
-            focusedVaultEntryId = targetEntry.id
-            focusedVaultTick++
-            vaultViewModel.decryptForEditWithCredentials(targetEntry) { res ->
-                res.onSuccess { (ips, pairs) ->
-                    vaultViewModel.openEditVaultEditor(targetEntry, ips, pairs)
-                }.onFailure { err ->
-                    showToastMessage(err.localizedMessage ?: "خطا در رمزگشایی رمز حساب.")
-                }
-            }
-        } else {
-            showToastMessage("حساب مورد نظر در خزانه یافت نشد.")
         }
     }
 
@@ -1585,9 +1280,7 @@ fun ITCommandsApp(
                                             showToastMessage("زمان این یادآور گذشته است؛ لطفاً تاریخ و ساعت جدید را انتخاب کنید.")
                                         }
                                     },
-                                    onToggleCompleted = viewModel::toggleNoteCompleted,
-                                    focusedNoteId = focusedNoteId,
-                                    focusedNoteTick = focusedNoteTick
+                                    onToggleCompleted = viewModel::toggleNoteCompleted
                                 )
                             }
 
@@ -1690,8 +1383,6 @@ fun ITCommandsApp(
                                     onSelectFilterChip = contractViewModel::selectFilterChip,
                                     onSelectCategoryFilter = contractViewModel::selectCategoryFilter,
                                     onAddContract = contractViewModel::openNewContractEditor,
-                                    onViewContractDetails = { item -> viewingContractDetailsId = item.contract.id },
-                                    onOpenAttachment = ::handleOpenContractAttachment,
                                     onEditContract = contractViewModel::openEditContractEditor,
                                     onRenewOneYear = { item ->
                                         contractViewModel.renewContractOneYear(item.contract.id) { updated ->
@@ -1703,14 +1394,9 @@ fun ITCommandsApp(
                                     },
                                     onDeleteContract = { contract ->
                                         contractViewModel.deleteContract(contract.id) {
-                                            if (viewingContractDetailsId == contract.id) {
-                                                viewingContractDetailsId = null
-                                            }
                                             showToastMessage("قرارداد «${contract.title}» حذف شد")
                                         }
-                                    },
-                                    focusedContractId = focusedContractId,
-                                    focusedContractTick = focusedContractTick
+                                    }
                                 )
                             }
 
@@ -1758,10 +1444,7 @@ fun ITCommandsApp(
                                         projectsTasksViewModel.deleteTask(task.id) {
                                             showToastMessage("وظیفه «${task.title}» حذف شد")
                                         }
-                                    },
-                                    focusedTaskId = focusedProjectTaskId,
-                                    focusedProjectId = focusedProjectId,
-                                    focusedTick = focusedProjectTick
+                                    }
                                 )
                             }
 
@@ -1931,9 +1614,7 @@ fun ITCommandsApp(
                                                     showToastMessage(err.localizedMessage ?: "خطا در حذف تصویر")
                                                 }
                                             }
-                                        },
-                                        focusedEntryId = focusedVaultEntryId,
-                                        focusedTick = focusedVaultTick
+                                        }
                                     )
                                 }
 
@@ -2226,9 +1907,7 @@ fun ITCommandsApp(
                                         onClearAutoLocalBackupPassphrase = {
                                             viewModel.clearAutoLocalBackupPassphrase(::showToastMessage)
                                         },
-                                        onRunAutoLocalBackupNow = viewModel::runAutoLocalBackupNow,
-                                        focusedSectionKey = focusedManageSectionKey,
-                                        focusedSectionTick = focusedManageSectionTick
+                                        onRunAutoLocalBackupNow = viewModel::runAutoLocalBackupNow
                                     )
                                 }
                             }
@@ -2317,71 +1996,12 @@ fun ITCommandsApp(
         )
     }
 
-    viewingContractDetailsId?.let { detailContractId ->
-        val detailItem = contractUiState.allItemsSorted.firstOrNull { it.contract.id == detailContractId }
-        if (detailItem != null && contractUiState.editorForm == null) {
-            ContractDetailDialog(
-                item = detailItem,
-                onDismiss = { viewingContractDetailsId = null },
-                onEdit = {
-                    viewingContractDetailsId = null
-                    contractViewModel.openEditContractEditor(detailItem.contract)
-                },
-                onRenewOneYear = {
-                    contractViewModel.renewContractOneYear(detailItem.contract.id) { updated ->
-                        if (updated != null) {
-                            val nextDate = PersianCalendarUtils.formatJalaliNumeric(updated.endDateMillis)
-                            showToastMessage("قرارداد «${updated.title}» تا $nextDate تمدید ۱ ساله شد")
-                        }
-                    }
-                },
-                onOpenAttachment = ::handleOpenContractAttachment,
-                onRemoveAttachment = { att ->
-                    contractViewModel.removeAttachmentFromSavedContract(detailItem.contract.id, att.id) { removed ->
-                        if (removed) {
-                            showToastMessage("ضمیمه «${att.displayName}» حذف شد")
-                        }
-                    }
-                }
-            )
-        }
-    }
-
     contractUiState.editorForm?.let { form ->
         ContractEditorDialog(
             form = form,
             isSaving = contractUiState.isSaving,
-            isPickingAttachment = contractUiState.isPickingAttachment,
             onUpdateForm = contractViewModel::updateEditorForm,
-            onPickDocuments = {
-                viewModel.awaitingExternalPicker = true
-                try {
-                    contractDocumentPickerLauncher.launch(
-                        arrayOf("application/pdf", "image/*", "text/*", "application/*")
-                    )
-                } catch (_: ActivityNotFoundException) {
-                    viewModel.awaitingExternalPicker = false
-                    showToastMessage("برنامه انتخاب فایل روی دستگاه یافت نشد.")
-                }
-            },
-            onPickGalleryImages = {
-                viewModel.awaitingExternalPicker = true
-                try {
-                    contractGalleryPickerLauncher.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                    )
-                } catch (_: ActivityNotFoundException) {
-                    viewModel.awaitingExternalPicker = false
-                    showToastMessage("انتخابگر تصویر روی دستگاه در دسترس نیست.")
-                }
-            },
-            onCaptureCamera = ::handleCaptureContractCamera,
-            onOpenAttachment = ::handleOpenContractAttachment,
-            onRemoveAttachment = { att ->
-                contractViewModel.removeEditorAttachment(att.id)
-                showToastMessage("ضمیمه «${att.displayName}» حذف شد")
-            },
-            onDismiss = contractViewModel::discardAndCloseEditor,
+            onDismiss = contractViewModel::closeEditor,
             onSave = {
                 contractViewModel.saveActiveContract { res ->
                     res.onSuccess { isNew ->
@@ -2485,29 +2105,6 @@ fun ITCommandsApp(
         )
     }
 
-    viewingContractAttachment?.let { previewItem ->
-        ContractAttachmentPreviewDialog(
-            attachment = previewItem,
-            onDismiss = { viewingContractAttachment = null },
-            onOpenExternal = { item ->
-                ContractAttachmentStorage.openExternalFile(context, item).onFailure { err ->
-                    showToastMessage(
-                        err.localizedMessage ?: "برنامه‌ای برای باز کردن این سند روی دستگاه نصب نیست."
-                    )
-                }
-            },
-            onShare = { item ->
-                ContractAttachmentStorage.shareAttachmentFile(context, item).onFailure { err ->
-                    showToastMessage(
-                        err.localizedMessage ?: "خطا در اشتراک‌گذاری سند قرارداد."
-                    )
-                }
-            },
-            onCopyText = { text ->
-                copyToClipboard(text, "متن سند کپی شد")
-            }
-        )
-    }
 
     contactsUiState.editorForm?.let { form ->
         ContactEditorDialog(

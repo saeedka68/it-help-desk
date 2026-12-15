@@ -194,8 +194,7 @@ data class ContractEntity(
     val autoNotify: Boolean = true,
     val notes: String = "",
     val createdAt: Long = System.currentTimeMillis(),
-    val updatedAt: Long = System.currentTimeMillis(),
-    val attachmentsJson: String = "[]"
+    val updatedAt: Long = System.currentTimeMillis()
 )
 
 @Entity(

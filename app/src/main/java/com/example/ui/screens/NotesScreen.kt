@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -96,7 +95,6 @@ import com.example.ui.components.normalizeSelectedCommandText
 import com.example.ui.components.rememberCapturingClipboardManager
 import com.example.ui.components.rememberNoteSelectionTextToolbar
 import com.example.ui.theme.LocalCloudTokens
-import kotlinx.coroutines.delay
 
 @Composable
 fun NotesScreen(
@@ -119,12 +117,9 @@ fun NotesScreen(
     onSaveSelectionToCommands: (selectedCommandText: String, linkedCategoryId: String?) -> Unit = { _, _ -> },
     onToggleNoteReminder: (NoteEntity, Boolean) -> Unit = { _, _ -> },
     onToggleCompleted: (NoteEntity) -> Unit = {},
-    modifier: Modifier = Modifier,
-    focusedNoteId: String? = null,
-    focusedNoteTick: Int = 0
+    modifier: Modifier = Modifier
 ) {
     val cloudTokens = LocalCloudTokens.current
-    val notesListState = rememberLazyListState()
     val categoryById = remember(uiState.allCategoriesRaw) {
         uiState.allCategoriesRaw.associateBy { it.id }
     }
@@ -133,7 +128,6 @@ fun NotesScreen(
     }
     var deleteConfirmTarget by remember { mutableStateOf<NoteEntity?>(null) }
     var showActiveRemindersDialog by remember { mutableStateOf(false) }
-    var activeHighlightNoteId by remember { mutableStateOf<String?>(null) }
 
     val notesWithReminders = remember(uiState.allNotes) {
         uiState.allNotes.filter { it.reminderAtMillis != null }
@@ -184,19 +178,6 @@ fun NotesScreen(
         uiState.selectedNoteTagFilter.isNotBlank() ||
         uiState.selectedNotePinnedOnly ||
         uiState.selectedNoteLinkedOnly
-
-    LaunchedEffect(focusedNoteId, focusedNoteTick, displayedNotes) {
-        val targetId = focusedNoteId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
-        val idx = displayedNotes.indexOfFirst { it.id == targetId }
-        if (idx >= 0) {
-            notesListState.animateScrollToItem(idx)
-            activeHighlightNoteId = targetId
-            delay(2500L)
-            if (activeHighlightNoteId == targetId) {
-                activeHighlightNoteId = null
-            }
-        }
-    }
 
     Column(modifier = modifier.fillMaxSize()) {
         // Header Card
@@ -487,7 +468,6 @@ fun NotesScreen(
             )
         } else {
             LazyColumn(
-                state = notesListState,
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 104.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxSize()
@@ -502,7 +482,6 @@ fun NotesScreen(
                         note = note,
                         linkedCategory = linkedCat,
                         linkedCommand = linkedCmd,
-                        isFocused = note.id == activeHighlightNoteId,
                         onTogglePin = { onTogglePin(note) },
                         onCopy = { onCopyNote(note) },
                         onEdit = { onEditNote(note) },
@@ -523,7 +502,6 @@ private fun NoteCard(
     note: NoteEntity,
     linkedCategory: CommandCategoryEntity?,
     linkedCommand: CommandItemEntity?,
-    isFocused: Boolean = false,
     onTogglePin: () -> Unit,
     onCopy: () -> Unit,
     onEdit: () -> Unit,
@@ -541,7 +519,6 @@ private fun NoteCard(
         cloudTokens.navNotesAccent
     }
     val borderAccent = when {
-        isFocused -> cloudTokens.navNotesAccent
         note.isCompleted -> completedAccent.copy(alpha = 0.45f)
         note.isPinned -> cloudTokens.notePinText.copy(alpha = 0.45f)
         else -> tagAccent.copy(alpha = 0.25f)
@@ -551,7 +528,7 @@ private fun NoteCard(
 
     CloudSurfaceCard(
         cornerRadius = 24.dp,
-        elevation = if (isFocused) 13.dp else if (note.isPinned && !note.isCompleted) 10.dp else 7.dp,
+        elevation = if (note.isPinned && !note.isCompleted) 10.dp else 7.dp,
         accentBorderColor = borderAccent,
         modifier = Modifier
             .fillMaxWidth()
