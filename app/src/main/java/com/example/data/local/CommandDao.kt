@@ -688,7 +688,16 @@ interface CommandDao {
         val existingContracts = getAllContractsOnce().associateBy { it.id }
         val mergedContracts = incomingContracts.map { inc ->
             val local = existingContracts[inc.id]
-            if (local != null && preserveNewerLocalEdits && local.updatedAt > inc.updatedAt) local else inc
+            if (local != null && preserveNewerLocalEdits && local.updatedAt > inc.updatedAt) {
+                local
+            } else {
+                val preservedAttachments = if (inc.attachmentsJson.isBlank() || inc.attachmentsJson.trim() == "[]") {
+                    local?.attachmentsJson ?: "[]"
+                } else {
+                    inc.attachmentsJson
+                }
+                inc.copy(attachmentsJson = preservedAttachments)
+            }
         }
         if (mergedContracts.isNotEmpty()) upsertContracts(mergedContracts)
 

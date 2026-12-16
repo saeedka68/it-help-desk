@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.EventNote
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Autorenew
 import androidx.compose.material.icons.rounded.Business
 import androidx.compose.material.icons.rounded.CalendarToday
@@ -66,6 +67,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.local.ContractAttachmentCodec
+import com.example.data.local.ContractAttachmentItem
 import com.example.data.local.ContractEntity
 import com.example.data.worker.ContractReminderWorker
 import com.example.ui.ContractDisplayItem
@@ -86,6 +89,8 @@ fun ContractsScreen(
     onSelectFilterChip: (ContractFilterChip) -> Unit,
     onSelectCategoryFilter: (String) -> Unit,
     onAddContract: () -> Unit,
+    onOpenDetails: (ContractDisplayItem) -> Unit = {},
+    onOpenAttachment: (ContractAttachmentItem) -> Unit = {},
     onEditContract: (ContractEntity) -> Unit,
     onRenewOneYear: (ContractDisplayItem) -> Unit,
     onDeleteContract: (ContractEntity) -> Unit,
@@ -334,6 +339,8 @@ fun ContractsScreen(
                 ContractPriorityCard(
                     item = item,
                     spectrum = cloudTokens.contractSpectrum,
+                    onOpenDetails = { onOpenDetails(item) },
+                    onOpenAttachment = onOpenAttachment,
                     onRenewOneYear = { onRenewOneYear(item) },
                     onEdit = { onEditContract(item.contract) },
                     onDelete = { deleteTarget = item.contract },
@@ -484,6 +491,8 @@ private fun CounterStatTile(
 private fun ContractPriorityCard(
     item: ContractDisplayItem,
     spectrum: ContractSpectrumTokens,
+    onOpenDetails: () -> Unit,
+    onOpenAttachment: (ContractAttachmentItem) -> Unit,
     onRenewOneYear: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
@@ -491,6 +500,9 @@ private fun ContractPriorityCard(
 ) {
     val cloudTokens = LocalCloudTokens.current
     val contract = item.contract
+    val attachments = remember(contract.attachmentsJson) {
+        ContractAttachmentCodec.decode(contract.attachmentsJson)
+    }
     val tone = when (item.urgency) {
         ContractUrgencyLevel.EXPIRED -> spectrum.expired
         ContractUrgencyLevel.CRITICAL_RED -> spectrum.critical
@@ -503,6 +515,8 @@ private fun ContractPriorityCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
+            .clip(cardShape)
+            .clickable(onClick = onOpenDetails)
             .testTag("contract_card_${contract.id}"),
         shape = cardShape,
         color = cloudTokens.cloudSurface,
@@ -690,6 +704,66 @@ private fun ContractPriorityCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+
+            if (attachments.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = cloudTokens.navContractsAccent.copy(alpha = if (cloudTokens.isDark) 0.2f else 0.12f),
+                        modifier = Modifier.testTag("contract_attachments_badge_${contract.id}")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AttachFile,
+                                contentDescription = null,
+                                tint = cloudTokens.navContractsAccent,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "${attachments.size} پیوست",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = cloudTokens.navContractsAccent
+                            )
+                        }
+                    }
+                    attachments.take(3).forEach { att ->
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .clickable { onOpenAttachment(att) }
+                        ) {
+                            Text(
+                                text = att.displayName,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    if (attachments.size > 3) {
+                        Text(
+                            text = "+${attachments.size - 3}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
 
             // Action bar: "تمدید ۱ ساله" + Edit + Delete

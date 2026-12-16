@@ -1,11 +1,15 @@
 package com.example.ui
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ContractRepository
 import com.example.data.local.AppDatabase
 import com.example.data.local.AppPreferences
+import com.example.data.local.ContractAttachmentCodec
+import com.example.data.local.ContractAttachmentItem
+import com.example.data.local.ContractAttachmentStorage
 import com.example.data.local.ContractEntity
 import com.example.data.local.PersianCalendarUtils
 import com.example.data.worker.ContractNotificationScheduler
@@ -17,6 +21,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.UUID
 
 enum class ContractUrgencyLevel(val labelFa: String) {
@@ -65,6 +70,7 @@ data class ContractEditorFormState(
     val reminderDaysText: String = reminderDaysBefore.toString(),
     val autoNotify: Boolean = true,
     val notes: String = "",
+    val attachments: List<ContractAttachmentItem> = emptyList(),
     val initialTitle: String = "",
     val initialPartyOrVendor: String = "",
     val initialCategory: String = "",
@@ -73,7 +79,8 @@ data class ContractEditorFormState(
     val initialEndDateMillis: Long,
     val initialReminderDaysBefore: Int = 30,
     val initialAutoNotify: Boolean = true,
-    val initialNotes: String = ""
+    val initialNotes: String = "",
+    val initialAttachments: List<ContractAttachmentItem> = emptyList()
 ) {
     val isEditing: Boolean get() = editingContractId != null
 
@@ -87,13 +94,15 @@ data class ContractEditorFormState(
                 endDateMillis != initialEndDateMillis ||
                 reminderDaysText != initialReminderDaysBefore.toString() ||
                 autoNotify != initialAutoNotify ||
-                notes != initialNotes
+                notes != initialNotes ||
+                attachments != initialAttachments
         } else {
             title.isNotBlank() ||
                 partyOrVendor.isNotBlank() ||
                 category.isNotBlank() ||
                 contractCode.isNotBlank() ||
                 notes.isNotBlank() ||
+                attachments.isNotEmpty() ||
                 startDateMillis != initialStartDateMillis ||
                 endDateMillis != initialEndDateMillis ||
                 reminderDaysText != initialReminderDaysBefore.toString() ||
@@ -107,6 +116,7 @@ data class ContractEditorFormState(
         ): ContractEditorFormState {
             val defaultStart = PersianCalendarUtils.todayStartOfDayMillis(nowMillis)
             val defaultEnd = PersianCalendarUtils.addOneJalaliYearToMillis(defaultStart)
+            val decodedAttachments = ContractAttachmentCodec.decode(contract?.attachmentsJson)
             return if (contract == null) {
                 ContractEditorFormState(
                     startDateMillis = defaultStart,
@@ -127,6 +137,7 @@ data class ContractEditorFormState(
                     reminderDaysText = contract.reminderDaysBefore.toString(),
                     autoNotify = contract.autoNotify,
                     notes = contract.notes,
+                    attachments = decodedAttachments,
                     initialTitle = contract.title,
                     initialPartyOrVendor = contract.partyOrVendor,
                     initialCategory = contract.category,
@@ -135,7 +146,8 @@ data class ContractEditorFormState(
                     initialEndDateMillis = contract.endDateMillis,
                     initialReminderDaysBefore = contract.reminderDaysBefore,
                     initialAutoNotify = contract.autoNotify,
-                    initialNotes = contract.notes
+                    initialNotes = contract.notes,
+                    initialAttachments = decodedAttachments
                 )
             }
         }
@@ -310,7 +322,10 @@ class ContractViewModel(application: Application) : AndroidViewModel(application
                 item.contract.category.contains(query, ignoreCase = true) ||
                 item.contract.contractCode.contains(query, ignoreCase = true) ||
                 item.endJalaliNumeric.contains(query, ignoreCase = true) ||
-                item.contract.notes.contains(query, ignoreCase = true)
+                item.contract.notes.contains(query, ignoreCase = true) ||
+                ContractAttachmentCodec.decode(item.contract.attachmentsJson).any {
+                    it.displayName.contains(query, ignoreCase = true)
+                }
             matchesFilter && matchesCategory && matchesQuery
         }
 
@@ -364,6 +379,65 @@ class ContractViewModel(application: Application) : AndroidViewModel(application
         editorFormFlow.value = null
     }
 
+    fun addContractAttachmentUri(uri: Uri, onResult: (Result<ContractAttachmentItem>) -> Unit) {
+        viewModelScope.launch {
+            val res = ContractAttachmentStorage.copyUriToInternalStorage(getApplication(), uri)
+            res.onSuccess { item ->
+                editorFormFlow.update { current ->
+                    current?.copy(attachments = current.attachments + item)
+                }
+            }
+            onResult(res)
+        }
+    }
+
+    fun importCapturedCameraFile(tempFile: File, onResult: (Result<ContractAttachmentItem>) -> Unit) {
+        viewModelScope.launch {
+            val res = ContractAttachmentStorage.importCapturedCameraFile(getApplication(), tempFile)
+            res.onSuccess { item ->
+                editorFormFlow.update { current ->
+                    current?.copy(attachments = current.attachments + item)
+                }
+            }
+            onResult(res)
+        }
+    }
+
+    fun removeEditorAttachment(item: ContractAttachmentItem) {
+        val isNewInEditor = editorFormFlow.value?.initialAttachments?.none { it.id == item.id } == true
+        if (isNewInEditor) {
+            ContractAttachmentStorage.deleteAttachmentFile(getApplication(), item)
+        }
+        editorFormFlow.update { current ->
+            current?.copy(attachments = current.attachments.filterNot { it.id == item.id })
+        }
+    }
+
+    fun removeAttachmentFromSavedContract(
+        contractId: String,
+        attachmentId: String,
+        onComplete: (Boolean) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val existing = runCatching { repository.getContractById(contractId) }.getOrNull()
+            val targetItem = existing?.let {
+                ContractAttachmentCodec.decode(it.attachmentsJson).find { att -> att.id == attachmentId }
+            }
+            val updated = runCatching {
+                repository.removeAttachmentFromContract(contractId, attachmentId)
+            }.getOrNull()
+            val ok = updated != null
+            if (ok) {
+                if (targetItem != null) {
+                    ContractAttachmentStorage.deleteAttachmentFile(getApplication(), targetItem)
+                }
+                refreshTickFlow.value = System.currentTimeMillis()
+                ITToolkitWidgetUpdater.requestAsyncUpdate(getApplication())
+            }
+            onComplete(ok)
+        }
+    }
+
     fun saveActiveContract(onResult: (Result<Boolean>) -> Unit) {
         if (isSavingFlow.value) return
         val form = editorFormFlow.value ?: return
@@ -395,9 +469,18 @@ class ContractViewModel(application: Application) : AndroidViewModel(application
                     autoNotify = form.autoNotify,
                     notes = form.notes.trim(),
                     createdAt = existing?.createdAt ?: now,
-                    updatedAt = now
+                    updatedAt = now,
+                    attachmentsJson = ContractAttachmentCodec.encode(form.attachments)
                 )
                 repository.upsertContract(entity)
+                if (existing != null) {
+                    val keptIds = form.attachments.mapTo(mutableSetOf()) { it.id }
+                    val removedExisting = ContractAttachmentCodec.decode(existing.attachmentsJson)
+                        .filterNot { it.id in keptIds }
+                    if (removedExisting.isNotEmpty()) {
+                        ContractAttachmentStorage.deleteAttachmentFiles(getApplication(), removedExisting)
+                    }
+                }
                 preferences.markSelectiveSyncChangesPending(true)
                 refreshTickFlow.value = now
                 editorFormFlow.value = null
@@ -438,6 +521,11 @@ class ContractViewModel(application: Application) : AndroidViewModel(application
 
     fun deleteContract(contractId: String, onComplete: () -> Unit = {}) {
         viewModelScope.launch {
+            val contract = repository.getContractById(contractId)
+            if (contract != null) {
+                val items = ContractAttachmentCodec.decode(contract.attachmentsJson)
+                ContractAttachmentStorage.deleteAttachmentFiles(getApplication(), items)
+            }
             repository.deleteContract(contractId)
             preferences.markSelectiveSyncChangesPending(true)
             refreshTickFlow.value = System.currentTimeMillis()

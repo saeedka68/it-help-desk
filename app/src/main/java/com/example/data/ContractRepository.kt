@@ -43,6 +43,23 @@ class ContractRepository(
         return updated
     }
 
+    suspend fun removeAttachmentFromContract(
+        contractId: String,
+        attachmentId: String,
+        nowMillis: Long = System.currentTimeMillis()
+    ): ContractEntity? {
+        val contract = dao.getContractById(contractId) ?: return null
+        val items = com.example.data.local.ContractAttachmentCodec.decode(contract.attachmentsJson)
+        val updatedItems = items.filterNot { it.id == attachmentId }
+        val updated = contract.copy(
+            attachmentsJson = com.example.data.local.ContractAttachmentCodec.encode(updatedItems),
+            updatedAt = nowMillis
+        )
+        dao.upsertContract(updated)
+        preferences?.markSelectiveSyncChangesPending(true)
+        return updated
+    }
+
     suspend fun deleteContract(contractId: String) {
         dao.deleteContractById(contractId)
         preferences?.markSelectiveSyncChangesPending(true)

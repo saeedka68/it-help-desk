@@ -3,9 +3,7 @@ package com.example.data.worker
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
@@ -16,9 +14,10 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import com.example.MainActivity
 import com.example.R
 import com.example.data.local.AppPreferences
+import com.example.data.reminder.NotificationNavigationRouter
+import com.example.data.reminder.NotificationRouteParser
 import kotlinx.coroutines.flow.first
 import java.util.concurrent.TimeUnit
 
@@ -63,15 +62,11 @@ class BackupReminderWorker(
                     "یادآوری دوره‌ای بکاپ هفتگی: از بخش تنظیمات و همگام‌سازی یک نسخه بکاپ رمزنگاری‌شده تهیه کنید."
             }
 
-            val launchIntent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                putExtra(ContractReminderWorker.EXTRA_TARGET_ROUTE, ROUTE_MANAGE_TARGET)
-            }
-            val pendingIntent = PendingIntent.getActivity(
-                context,
-                NOTIFICATION_ID,
-                launchIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            val pendingIntent = NotificationNavigationRouter.buildMainActivityPendingIntent(
+                context = context,
+                requestCode = NOTIFICATION_ID,
+                route = ROUTE_MANAGE_TARGET,
+                subSection = NotificationRouteParser.SUB_SECTION_LOCAL_BACKUP
             )
 
             val notification = NotificationCompat.Builder(context, CHANNEL_ID)

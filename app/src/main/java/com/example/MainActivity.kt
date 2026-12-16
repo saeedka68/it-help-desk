@@ -1,10 +1,12 @@
 package com.example
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.view.WindowManager
@@ -13,6 +15,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -92,10 +95,14 @@ import com.example.data.local.AttachmentStorage
 import com.example.data.local.ChecklistAttachmentItem
 import com.example.data.local.ChecklistAttachmentStorage
 import com.example.data.local.CommandItemEntity
+import com.example.data.local.ContractAttachmentItem
+import com.example.data.local.ContractAttachmentStorage
 import com.example.data.local.NoteEntity
 import com.example.data.local.PersianCalendarUtils
 import com.example.data.local.TopologyStorage
 import com.example.data.reminder.NoteReminderScheduler
+import com.example.data.reminder.NotificationNavigationRouter
+import com.example.data.reminder.NotificationRouteParser
 import com.example.data.worker.ContractReminderWorker
 import com.example.ui.AppLockHelper
 import com.example.widget.ITToolkitWidgetData
@@ -138,6 +145,8 @@ import com.example.ui.screens.ChecklistsScreen
 import com.example.ui.screens.CommandEditorScreen
 import com.example.ui.screens.ContactEditorDialog
 import com.example.ui.screens.ContactsDirectoryScreen
+import com.example.ui.screens.ContractAttachmentPreviewDialog
+import com.example.ui.screens.ContractDetailsDialog
 import com.example.ui.screens.ContractEditorDialog
 import com.example.ui.screens.ContractsScreen
 import com.example.ui.screens.CsvImportMappingDialog
@@ -197,8 +206,11 @@ private tailrec fun Context.findFragmentActivity(): FragmentActivity? = when (th
 }
 
 class MainActivity : FragmentActivity() {
+    private val latestIntentState = androidx.compose.runtime.mutableStateOf<Intent?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        latestIntentState.value = intent
         enableEdgeToEdge()
         setContent {
             val viewModel: MainViewModel = viewModel()
@@ -253,10 +265,17 @@ class MainActivity : FragmentActivity() {
                     fullBackupState = fullBackupState,
                     launchUpdatePrompt = launchUpdatePrompt,
                     allChangelogEntries = allChangelogEntries,
-                    whatsNewEntry = whatsNewEntry
+                    whatsNewEntry = whatsNewEntry,
+                    latestIntentState = latestIntentState.value
                 )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        latestIntentState.value = intent
     }
 }
 
@@ -287,7 +306,8 @@ fun ITCommandsApp(
     fullBackupState: FullBackupUiState,
     launchUpdatePrompt: OnlineUpdateResult.UpdateAvailable?,
     allChangelogEntries: List<AppChangelogEntryDto>,
-    whatsNewEntry: AppChangelogEntryDto?
+    whatsNewEntry: AppChangelogEntryDto?,
+    latestIntentState: Intent?
 ) {
     val context = LocalContext.current
     val activity = remember(context) { context.findFragmentActivity() }
@@ -338,7 +358,11 @@ fun ITCommandsApp(
     var viewingAttachment by remember { mutableStateOf<AttachmentEntity?>(null) }
     var viewingChecklistAttachment by remember { mutableStateOf<ChecklistAttachmentItem?>(null) }
     var viewingTopologyId by rememberSaveable { mutableStateOf<String?>(null) }
+    var viewingContractId by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingReminderOpenNoteId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingOpenContractId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingOpenProjectTaskTarget by remember { mutableStateOf<Pair<String, String?>?>(null) }
+    var pendingOpenVaultItemId by rememberSaveable { mutableStateOf<String?>(null) }
 
     fun safePopBackStack() {
         viewModel.setHighlightedCommand(null)
@@ -610,6 +634,85 @@ fun ITCommandsApp(
         }
     }
 
+    var isPickingContractAttachment by remember { mutableStateOf(false) }
+    var viewingContractAttachment by remember { mutableStateOf<ContractAttachmentItem?>(null) }
+    var pendingContractCameraFile by remember { mutableStateOf<java.io.File?>(null) }
+
+    val contractDocPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        viewModel.awaitingExternalPicker = false
+        isPickingContractAttachment = false
+        if (uri != null) {
+            contractViewModel.addContractAttachmentUri(uri) { res ->
+                res.onSuccess { showToastMessage("فایل «${it.displayName}» ضمیمه شد") }
+                    .onFailure { showToastMessage(it.localizedMessage ?: "خطا در پیوست فایل") }
+            }
+        }
+    }
+
+    val contractGalleryPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        viewModel.awaitingExternalPicker = false
+        isPickingContractAttachment = false
+        if (uri != null) {
+            contractViewModel.addContractAttachmentUri(uri) { res ->
+                res.onSuccess { showToastMessage("تصویر «${it.displayName}» ضمیمه شد") }
+                    .onFailure { showToastMessage(it.localizedMessage ?: "خطا در پیوست تصویر") }
+            }
+        }
+    }
+
+    val contractCameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        viewModel.awaitingExternalPicker = false
+        isPickingContractAttachment = false
+        val tempFile = pendingContractCameraFile
+        pendingContractCameraFile = null
+        if (success && tempFile != null) {
+            contractViewModel.importCapturedCameraFile(tempFile) { res ->
+                res.onSuccess { showToastMessage("تصویر دوربین «${it.displayName}» ضمیمه شد") }
+                    .onFailure { showToastMessage(it.localizedMessage ?: "خطا در ذخیره تصویر دوربین") }
+            }
+        } else if (tempFile != null) {
+            runCatching { if (tempFile.exists()) tempFile.delete() }
+        }
+    }
+
+    fun launchContractCameraCapture() {
+        isPickingContractAttachment = true
+        scope.launch {
+            val tempRes = ContractAttachmentStorage.createTempCameraCapture(context)
+            tempRes.onSuccess { (file, uri) ->
+                pendingContractCameraFile = file
+                viewModel.awaitingExternalPicker = true
+                contractCameraLauncher.launch(uri)
+            }.onFailure { err ->
+                viewModel.awaitingExternalPicker = false
+                isPickingContractAttachment = false
+                showToastMessage(err.localizedMessage ?: "خطا در آماده‌سازی دوربین")
+            }
+        }
+    }
+
+    val contractCameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        viewModel.awaitingExternalPicker = false
+        if (granted) {
+            launchContractCameraCapture()
+        } else {
+            isPickingContractAttachment = false
+            showToastMessage("برای عکسبرداری از قرارداد، دسترسی به دوربین مورد نیاز است.")
+        }
+    }
+
+    fun handleOpenContractAttachment(item: ContractAttachmentItem) {
+        viewingContractAttachment = item
+    }
+
     val autoBackupFolderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
@@ -717,42 +820,69 @@ fun ITCommandsApp(
         }
     }
 
-    LaunchedEffect(uiState.isLoading) {
-        if (uiState.isLoading) return@LaunchedEffect
-        val intent = activity?.intent ?: return@LaunchedEffect
-        val openNoteId = intent.getStringExtra(NoteReminderScheduler.EXTRA_OPEN_NOTE_ID)?.trim()
+    var pendingNavTarget by remember { mutableStateOf<NotificationNavigationRouter.NavTarget?>(null) }
+    var pendingVaultNavTarget by remember { mutableStateOf<NotificationNavigationRouter.NavTarget?>(null) }
+
+    LaunchedEffect(latestIntentState) {
+        val currentIntent = latestIntentState ?: return@LaunchedEffect
+        val navTarget = NotificationNavigationRouter.parseIntent(currentIntent)
+        val openNoteId = currentIntent.getStringExtra(NoteReminderScheduler.EXTRA_OPEN_NOTE_ID)?.trim()
             ?.takeIf { it.isNotEmpty() }
-        val targetRoute = intent.getStringExtra(ContractReminderWorker.EXTRA_TARGET_ROUTE)?.trim()
-            ?.takeIf { it.isNotEmpty() }
+        if (navTarget != null) {
+            NotificationNavigationRouter.consumeNavigationExtras(currentIntent)
+            pendingNavTarget = navTarget
+        } else if (openNoteId != null) {
+            currentIntent.removeExtra(NoteReminderScheduler.EXTRA_OPEN_NOTE_ID)
+            pendingReminderOpenNoteId = openNoteId
+            pendingNavTarget = NotificationNavigationRouter.NavTarget(route = ROUTE_NOTES, itemId = openNoteId)
+        }
         val widgetRoute = ITToolkitWidgetData.sanitizeShortcutRoute(
-            intent.getStringExtra(ITToolkitWidgetData.EXTRA_WIDGET_ROUTE)
+            currentIntent.getStringExtra(ITToolkitWidgetData.EXTRA_WIDGET_ROUTE)
         )
-        when {
-            openNoteId != null -> {
-                intent.removeExtra(NoteReminderScheduler.EXTRA_OPEN_NOTE_ID)
-                intent.removeExtra(ContractReminderWorker.EXTRA_TARGET_ROUTE)
-                pendingReminderOpenNoteId = openNoteId
-                navController.navigate(ROUTE_NOTES) {
+        if (widgetRoute != null) {
+            currentIntent.removeExtra(ITToolkitWidgetData.EXTRA_WIDGET_ROUTE)
+            pendingNavTarget = NotificationNavigationRouter.NavTarget(route = widgetRoute)
+        }
+    }
+
+    LaunchedEffect(pendingNavTarget, uiState.isLoading, vaultUiState.isUnlocked, showAppLockOverlay) {
+        val target = pendingNavTarget ?: return@LaunchedEffect
+        if (uiState.isLoading || showAppLockOverlay) return@LaunchedEffect
+
+        if (target.route == ROUTE_VAULT && !vaultUiState.isUnlocked) {
+            pendingVaultNavTarget = target
+            pendingNavTarget = null
+            navController.navigate(ROUTE_VAULT) {
+                popUpTo(ROUTE_HUB) { inclusive = false }
+                launchSingleTop = true
+            }
+            return@LaunchedEffect
+        }
+
+        pendingNavTarget = null
+        when (target.route) {
+            ROUTE_NOTES -> if (target.itemId != null) pendingReminderOpenNoteId = target.itemId
+            ROUTE_CONTRACTS -> if (target.itemId != null) pendingOpenContractId = target.itemId
+            ROUTE_PROJECTS -> if (target.itemId != null) pendingOpenProjectTaskTarget = target.itemId to target.subSection
+            ROUTE_VAULT -> if (target.itemId != null) pendingOpenVaultItemId = target.itemId
+        }
+        navController.navigate(target.route) {
+            popUpTo(ROUTE_HUB) { inclusive = false }
+            launchSingleTop = true
+        }
+    }
+
+    LaunchedEffect(vaultUiState.isUnlocked, pendingVaultNavTarget, showAppLockOverlay) {
+        if (!showAppLockOverlay && vaultUiState.isUnlocked && pendingVaultNavTarget != null) {
+            val target = pendingVaultNavTarget
+            pendingVaultNavTarget = null
+            if (target != null) {
+                if (target.itemId != null) {
+                    pendingOpenVaultItemId = target.itemId
+                }
+                navController.navigate(target.route) {
                     popUpTo(ROUTE_HUB) { inclusive = false }
                     launchSingleTop = true
-                }
-            }
-            targetRoute != null -> {
-                intent.removeExtra(ContractReminderWorker.EXTRA_TARGET_ROUTE)
-                navController.navigate(targetRoute) {
-                    popUpTo(ROUTE_HUB) { inclusive = false }
-                    launchSingleTop = true
-                }
-            }
-            widgetRoute != null -> {
-                intent.removeExtra(ITToolkitWidgetData.EXTRA_WIDGET_ROUTE)
-                if (widgetRoute == ROUTE_HUB) {
-                    navController.popBackStack(ROUTE_HUB, inclusive = false)
-                } else {
-                    navController.navigate(widgetRoute) {
-                        popUpTo(ROUTE_HUB) { inclusive = false }
-                        launchSingleTop = true
-                    }
                 }
             }
         }
@@ -765,6 +895,44 @@ fun ITCommandsApp(
         if (targetNote != null) {
             pendingReminderOpenNoteId = null
             openEditNote(targetNote)
+        }
+    }
+
+    LaunchedEffect(pendingOpenContractId, currentRoute, contractUiState.allItemsSorted, contractUiState.isLoading) {
+        val targetId = pendingOpenContractId ?: return@LaunchedEffect
+        if (contractUiState.isLoading || currentRoute != ROUTE_CONTRACTS) return@LaunchedEffect
+        val targetContract = contractUiState.allItemsSorted.find { it.contract.id == targetId }
+        if (targetContract != null) {
+            pendingOpenContractId = null
+            viewingContractId = targetContract.contract.id
+        }
+    }
+
+    LaunchedEffect(pendingOpenProjectTaskTarget, currentRoute, projectsUiState.projects, projectsUiState.allTasks) {
+        val (targetId, subSection) = pendingOpenProjectTaskTarget ?: return@LaunchedEffect
+        if (currentRoute != ROUTE_PROJECTS) return@LaunchedEffect
+        if (subSection == NotificationRouteParser.SUB_SECTION_PROJECT) {
+            val proj = projectsUiState.projects.find { it.project.id == targetId }?.project
+            if (proj != null) {
+                pendingOpenProjectTaskTarget = null
+                projectsTasksViewModel.selectProjectFilter(proj.id)
+            }
+        } else {
+            val task = projectsUiState.allTasks.find { it.id == targetId }
+            if (task != null) {
+                pendingOpenProjectTaskTarget = null
+                projectsTasksViewModel.openEditTaskEditor(task)
+            }
+        }
+    }
+
+    LaunchedEffect(pendingOpenVaultItemId, currentRoute, vaultUiState.isUnlocked, vaultUiState.entries) {
+        val targetId = pendingOpenVaultItemId ?: return@LaunchedEffect
+        if (!vaultUiState.isUnlocked || currentRoute != ROUTE_VAULT) return@LaunchedEffect
+        val entry = vaultUiState.entries.find { it.id == targetId }
+        if (entry != null) {
+            pendingOpenVaultItemId = null
+            vaultViewModel.updateSearchQuery(entry.title)
         }
     }
 
@@ -1383,6 +1551,8 @@ fun ITCommandsApp(
                                     onSelectFilterChip = contractViewModel::selectFilterChip,
                                     onSelectCategoryFilter = contractViewModel::selectCategoryFilter,
                                     onAddContract = contractViewModel::openNewContractEditor,
+                                    onOpenDetails = { item -> viewingContractId = item.contract.id },
+                                    onOpenAttachment = ::handleOpenContractAttachment,
                                     onEditContract = contractViewModel::openEditContractEditor,
                                     onRenewOneYear = { item ->
                                         contractViewModel.renewContractOneYear(item.contract.id) { updated ->
@@ -1393,6 +1563,9 @@ fun ITCommandsApp(
                                         }
                                     },
                                     onDeleteContract = { contract ->
+                                        if (viewingContractId == contract.id) {
+                                            viewingContractId = null
+                                        }
                                         contractViewModel.deleteContract(contract.id) {
                                             showToastMessage("قرارداد «${contract.title}» حذف شد")
                                         }
@@ -1996,11 +2169,77 @@ fun ITCommandsApp(
         )
     }
 
+    viewingContractId?.let { targetId ->
+        val detailsItem = contractUiState.allItemsSorted.find { it.contract.id == targetId }
+        if (detailsItem != null) {
+            ContractDetailsDialog(
+                item = detailsItem,
+                onDismiss = { viewingContractId = null },
+                onEdit = {
+                    viewingContractId = null
+                    contractViewModel.openEditContractEditor(detailsItem.contract)
+                },
+                onRenewOneYear = {
+                    contractViewModel.renewContractOneYear(detailsItem.contract.id) { updated ->
+                        if (updated != null) {
+                            val nextDate = PersianCalendarUtils.formatJalaliNumeric(updated.endDateMillis)
+                            showToastMessage("قرارداد «${updated.title}» تا $nextDate تمدید ۱ ساله شد")
+                        }
+                    }
+                },
+                onOpenAttachment = ::handleOpenContractAttachment,
+                onRemoveAttachment = { att ->
+                    contractViewModel.removeAttachmentFromSavedContract(detailsItem.contract.id, att.id) { ok ->
+                        if (ok) {
+                            showToastMessage("فایل پیوست «${att.displayName}» حذف شد")
+                        }
+                    }
+                }
+            )
+        }
+    }
+
     contractUiState.editorForm?.let { form ->
         ContractEditorDialog(
             form = form,
             isSaving = contractUiState.isSaving,
+            isPickingAttachment = isPickingContractAttachment,
             onUpdateForm = contractViewModel::updateEditorForm,
+            onPickDocuments = {
+                isPickingContractAttachment = true
+                viewModel.awaitingExternalPicker = true
+                contractDocPickerLauncher.launch(
+                    arrayOf(
+                        "application/pdf",
+                        "application/msword",
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        "application/vnd.ms-excel",
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        "text/*",
+                        "*/*"
+                    )
+                )
+            },
+            onPickGalleryImages = {
+                isPickingContractAttachment = true
+                viewModel.awaitingExternalPicker = true
+                contractGalleryPickerLauncher.launch(arrayOf("image/*"))
+            },
+            onCaptureCamera = {
+                val hasCameraPerm = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.CAMERA
+                ) == PackageManager.PERMISSION_GRANTED
+                if (hasCameraPerm) {
+                    launchContractCameraCapture()
+                } else {
+                    isPickingContractAttachment = true
+                    viewModel.awaitingExternalPicker = true
+                    contractCameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                }
+            },
+            onOpenAttachment = ::handleOpenContractAttachment,
+            onRemoveAttachment = contractViewModel::removeEditorAttachment,
             onDismiss = contractViewModel::closeEditor,
             onSave = {
                 contractViewModel.saveActiveContract { res ->
@@ -2010,6 +2249,26 @@ fun ITCommandsApp(
                         showToastMessage(err.localizedMessage ?: "خطا در ثبت قرارداد")
                     }
                 }
+            }
+        )
+    }
+
+    viewingContractAttachment?.let { att ->
+        ContractAttachmentPreviewDialog(
+            attachment = att,
+            onDismiss = { viewingContractAttachment = null },
+            onOpenExternal = { item ->
+                ContractAttachmentStorage.openExternalFile(context, item).onFailure { err ->
+                    showToastMessage(err.localizedMessage ?: "امکان باز کردن فایل نیست")
+                }
+            },
+            onShare = { item ->
+                ContractAttachmentStorage.shareAttachmentFile(context, item).onFailure { err ->
+                    showToastMessage(err.localizedMessage ?: "امکان اشتراک‌گذاری فایل نیست")
+                }
+            },
+            onCopyText = { txt ->
+                copyToClipboard(txt, "متن در کلیپ‌بورد کپی شد")
             }
         )
     }

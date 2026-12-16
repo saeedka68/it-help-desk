@@ -87,7 +87,7 @@ class SelectiveSyncSnapshotStorage(
                 BackupNoteDto(it.id, it.title, it.content, it.tag, it.linkedCategoryId, it.linkedCategoryTitleSnapshot, it.linkedCommandId, it.linkedCommandTitleSnapshot, it.isPinned, it.updatedAt, it.reminderAtMillis, it.isReminderActive, it.repeatInterval, it.isCompleted, it.completedAtMillis, it.followUpsJson)
             },
             contracts = contracts.map {
-                BackupContractDto(it.id, it.title, it.partyOrVendor, it.category, it.contractCode, it.startDateMillis, it.endDateMillis, it.reminderDaysBefore, it.autoNotify, it.notes, it.createdAt, it.updatedAt)
+                BackupContractDto(it.id, it.title, it.partyOrVendor, it.category, it.contractCode, it.startDateMillis, it.endDateMillis, it.reminderDaysBefore, it.autoNotify, it.notes, it.createdAt, it.updatedAt, it.attachmentsJson)
             },
             parameterProfiles = parameterProfiles.map {
                 BackupParameterProfileDto(it.id, it.name, it.commandId, it.valuesJson, it.notes, it.createdAt, it.updatedAt)
@@ -150,7 +150,7 @@ class SelectiveSyncSnapshotStorage(
                     NoteEntity(it.id, it.title, it.content, it.tag, it.linkedCategoryId, it.linkedCategoryTitleSnapshot, it.linkedCommandId, it.linkedCommandTitleSnapshot, it.isPinned, it.updatedAt, it.reminderAtMillis, it.isReminderActive, NoteRepeatInterval.normalize(it.repeatInterval), it.isCompleted, if (it.isCompleted) it.completedAtMillis else null, NoteFollowUpCodec.encode(NoteFollowUpCodec.decode(it.followUpsJson)))
                 },
                 contracts = dto.contracts.map {
-                    ContractEntity(it.id, it.title, it.partyOrVendor, it.category, it.contractCode, it.startDateMillis, it.endDateMillis, it.reminderDaysBefore, it.autoNotify, it.notes, it.createdAt, it.updatedAt)
+                    ContractEntity(it.id, it.title, it.partyOrVendor, it.category, it.contractCode, it.startDateMillis, it.endDateMillis, it.reminderDaysBefore, it.autoNotify, it.notes, it.createdAt, it.updatedAt, it.attachmentsJson)
                 },
                 parameterProfiles = dto.parameterProfiles.map {
                     ParameterProfileEntity(it.id, it.name, it.commandId, it.valuesJson, it.notes, it.createdAt, it.updatedAt)

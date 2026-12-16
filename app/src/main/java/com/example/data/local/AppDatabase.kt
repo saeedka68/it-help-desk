@@ -27,7 +27,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ProjectEntity::class,
         ProjectTaskEntity::class
     ],
-    version = 19,
+    version = 20,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -462,45 +462,9 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
-        val MIGRATION_20_19 = object : Migration(20, 19) {
+        val MIGRATION_19_20 = object : Migration(19, 20) {
             override fun migrate(db: SupportSQLiteDatabase) {
-                db.execSQL(
-                    """
-                    CREATE TABLE IF NOT EXISTS `contracts_v19` (
-                        `id` TEXT NOT NULL,
-                        `title` TEXT NOT NULL,
-                        `partyOrVendor` TEXT NOT NULL DEFAULT '',
-                        `category` TEXT NOT NULL DEFAULT '',
-                        `contractCode` TEXT NOT NULL DEFAULT '',
-                        `startDateMillis` INTEGER NOT NULL,
-                        `endDateMillis` INTEGER NOT NULL,
-                        `reminderDaysBefore` INTEGER NOT NULL DEFAULT 30,
-                        `autoNotify` INTEGER NOT NULL DEFAULT 1,
-                        `notes` TEXT NOT NULL DEFAULT '',
-                        `createdAt` INTEGER NOT NULL,
-                        `updatedAt` INTEGER NOT NULL,
-                        PRIMARY KEY(`id`)
-                    )
-                    """.trimIndent()
-                )
-                db.execSQL(
-                    """
-                    INSERT INTO `contracts_v19` (
-                        `id`, `title`, `partyOrVendor`, `category`, `contractCode`,
-                        `startDateMillis`, `endDateMillis`, `reminderDaysBefore`, `autoNotify`,
-                        `notes`, `createdAt`, `updatedAt`
-                    )
-                    SELECT
-                        `id`, `title`, `partyOrVendor`, `category`, `contractCode`,
-                        `startDateMillis`, `endDateMillis`, `reminderDaysBefore`, `autoNotify`,
-                        `notes`, `createdAt`, `updatedAt`
-                    FROM `contracts`
-                    """.trimIndent()
-                )
-                db.execSQL("DROP TABLE `contracts`")
-                db.execSQL("ALTER TABLE `contracts_v19` RENAME TO `contracts`")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_contracts_endDateMillis` ON `contracts` (`endDateMillis`)")
-                db.execSQL("CREATE INDEX IF NOT EXISTS `index_contracts_category` ON `contracts` (`category`)")
+                db.execSQL("ALTER TABLE `contracts` ADD COLUMN `attachmentsJson` TEXT NOT NULL DEFAULT '[]'")
             }
         }
 
@@ -530,7 +494,7 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_16_17,
                         MIGRATION_17_18,
                         MIGRATION_18_19,
-                        MIGRATION_20_19
+                        MIGRATION_19_20
                     )
                     .build()
                 INSTANCE = instance

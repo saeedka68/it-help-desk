@@ -3,9 +3,7 @@ package com.example.data.worker
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
@@ -18,10 +16,11 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import com.example.MainActivity
 import com.example.R
 import com.example.data.local.AppDatabase
 import com.example.data.local.PersianCalendarUtils
+import com.example.data.reminder.NotificationNavigationRouter
+import com.example.data.reminder.NotificationRouteParser
 import java.util.concurrent.TimeUnit
 
 class ContractReminderWorker(
@@ -61,16 +60,12 @@ class ContractReminderWorker(
             val statusText = PersianCalendarUtils.formatRemainingDaysFa(daysLeft)
             val partySuffix = contract.partyOrVendor.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
 
-            val launchIntent = Intent(applicationContext, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                putExtra(EXTRA_TARGET_ROUTE, ROUTE_CONTRACTS_TARGET)
-            }
-            val requestCode = contract.id.hashCode()
-            val pendingIntent = PendingIntent.getActivity(
-                applicationContext,
-                requestCode,
-                launchIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            val requestCode = NotificationRouteParser.requestCodeForContract(contract.id)
+            val pendingIntent = NotificationNavigationRouter.buildMainActivityPendingIntent(
+                context = applicationContext,
+                requestCode = requestCode,
+                route = ROUTE_CONTRACTS_TARGET,
+                itemId = contract.id
             )
 
             val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
