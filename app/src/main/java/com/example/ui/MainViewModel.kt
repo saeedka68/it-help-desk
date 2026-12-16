@@ -40,6 +40,8 @@ import com.example.data.local.SavedAttachmentFile
 import com.example.data.local.SavedTargetDeviceEntity
 import com.example.data.local.SelectiveSyncSnapshotStorage
 import com.example.data.reminder.NoteReminderScheduler
+import com.example.data.worker.AppUpdateNotifier
+import com.example.data.worker.AppUpdateScheduler
 import com.example.data.worker.AutoBackupAndSyncScheduler
 import com.example.data.worker.BackupReminderScheduler
 import com.example.data.worker.PeriodicGitHubSyncWorker
@@ -414,6 +416,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _isSeeded.value = true
             NoteReminderScheduler.rescheduleAllActive(getApplication(), dao)
             AutoBackupAndSyncScheduler.rescheduleFromPreferences(getApplication())
+            AppUpdateScheduler.ensurePeriodicScheduled(getApplication())
             ITToolkitWidgetUpdater.requestAsyncUpdate(getApplication())
             runSilentLaunchUpdateCheck()
         }
@@ -453,6 +456,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         when (val res = repository.checkOnlineUpdate(savedUrl, currentSettings.catalogVersion)) {
             is OnlineUpdateResult.UpdateAvailable -> {
+                AppUpdateNotifier.notifyIfUpdateAvailable(
+                    context = getApplication(),
+                    preferences = preferences,
+                    result = res,
+                    currentSettings = currentSettings,
+                    forceNotify = false
+                )
+                if (_updateUiState.value is UpdateUiState.Idle) {
+                    _updateUiState.value = UpdateUiState.UpdateAvailable(
+                        manifest = res.manifest,
+                        hasNewCatalog = res.hasNewCatalog,
+                        hasNewAppBinary = res.hasNewAppBinary
+                    )
+                }
                 val filteredPrompt = ChangelogRepository.filterLaunchUpdatePrompt(
                     result = res,
                     settings = currentSettings,
@@ -460,14 +477,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 if (!launchUpdateDismissed && filteredPrompt != null) {
                     _launchUpdatePrompt.value = filteredPrompt
-                    preferences.markUpdatePromptDismissed(
-                        updateVersionKey = res.versionKey(),
-                        appVersionCode = if (filteredPrompt.hasNewAppBinary) {
-                            filteredPrompt.manifest.latestAppVersionCode
-                        } else {
-                            0
-                        }
-                    )
                 }
             }
             is OnlineUpdateResult.UpToDate,
@@ -845,13 +854,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.saveManifestUrl(manifestUrl)
             _updateUiState.value = UpdateUiState.Checking
-            val currentVersion = uiState.value.settings.catalogVersion
+            val currentSettings = repository.settingsFlow.first()
+            val currentVersion = currentSettings.catalogVersion
             when (val res = repository.checkOnlineUpdate(manifestUrl, currentVersion)) {
                 is OnlineUpdateResult.UpdateAvailable -> {
                     _updateUiState.value = UpdateUiState.UpdateAvailable(
                         manifest = res.manifest,
                         hasNewCatalog = res.hasNewCatalog,
                         hasNewAppBinary = res.hasNewAppBinary
+                    )
+                    AppUpdateNotifier.notifyIfUpdateAvailable(
+                        context = getApplication(),
+                        preferences = preferences,
+                        result = res,
+                        currentSettings = currentSettings,
+                        forceNotify = true
                     )
                 }
                 is OnlineUpdateResult.UpToDate -> {
@@ -861,6 +878,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _updateUiState.value = UpdateUiState.Error(res.messageFa)
                 }
             }
+        }
+    }
+
+    fun notifyPendingUpdateIfAvailable() {
+        val current = _updateUiState.value as? UpdateUiState.UpdateAvailable ?: return
+        viewModelScope.launch {
+            val currentSettings = repository.settingsFlow.first()
+            AppUpdateNotifier.notifyIfUpdateAvailable(
+                context = getApplication(),
+                preferences = preferences,
+                result = OnlineUpdateResult.UpdateAvailable(
+                    manifest = current.manifest,
+                    hasNewCatalog = current.hasNewCatalog,
+                    hasNewAppBinary = current.hasNewAppBinary
+                ),
+                currentSettings = currentSettings,
+                forceNotify = true
+            )
         }
     }
 

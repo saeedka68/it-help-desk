@@ -1195,15 +1195,15 @@ class CommandRepository(
         ChangelogRepository.compareDottedVersions(v1, v2)
 
     suspend fun checkOnlineUpdate(manifestUrl: String, currentCatalogVersion: String): OnlineUpdateResult {
-        val cleanUrl = manifestUrl.trim()
-        if (cleanUrl.isBlank()) {
+        val normalizedUrl = normalizeManifestUrl(manifestUrl)
+        if (normalizedUrl.isBlank()) {
             return OnlineUpdateResult.Error("آدرس مخزن آپدیت آنلاین وارد نشده است. آدرس فایل JSON مانیفست را وارد کنید.")
         }
-        if (!cleanUrl.startsWith("https://") && !cleanUrl.startsWith("http://")) {
+        if (!normalizedUrl.startsWith("https://") && !normalizedUrl.startsWith("http://")) {
             return OnlineUpdateResult.Error("آدرس باید با https:// یا http:// شروع شود.")
         }
 
-        val requestUrl = appendCacheBusterIfGitHubRaw(cleanUrl)
+        val requestUrl = appendCacheBusterIfGitHubRaw(normalizedUrl)
         return withContext(Dispatchers.IO) {
             try {
                 val manifest = updateApi.fetchManifest(requestUrl)
@@ -1216,13 +1216,19 @@ class CommandRepository(
 
                 if (!hasNewCatalog && !hasNewApp) {
                     preferences.recordUpdateCheck(
-                        message = "بررسی شد: نسخه فعلی به‌روز است (${currentCatalogVersion})"
+                        message = "بررسی شد: برنامه (${BuildConfig.VERSION_NAME}) و کاتالوگ (${currentCatalogVersion}) به‌روز هستند"
                     )
                     OnlineUpdateResult.UpToDate(currentCatalogVersion)
                 } else {
-                    preferences.recordUpdateCheck(
-                        message = "نسخه جدید یافت شد: کاتالوگ ${manifest.catalogVersion}"
-                    )
+                    val foundMsg = when {
+                        hasNewApp && hasNewCatalog ->
+                            "نسخه جدید برنامه (${manifest.latestAppVersionName}) و کاتالوگ (${manifest.catalogVersion}) یافت شد"
+                        hasNewApp ->
+                            "نسخه جدید برنامه یافت شد: ${manifest.latestAppVersionName} (کد ${manifest.latestAppVersionCode})"
+                        else ->
+                            "نسخه جدید یافت شد: کاتالوگ ${manifest.catalogVersion}"
+                    }
+                    preferences.recordUpdateCheck(message = foundMsg)
                     OnlineUpdateResult.UpdateAvailable(
                         manifest = manifest,
                         hasNewCatalog = hasNewCatalog,
@@ -1241,10 +1247,26 @@ class CommandRepository(
         }
     }
 
+    private fun normalizeManifestUrl(rawUrl: String): String {
+        val clean = rawUrl.trim()
+        val blobRegex = Regex("^https?://github\\.com/([^/]+)/([^/]+)/blob/(.+)$", RegexOption.IGNORE_CASE)
+        val match = blobRegex.matchEntire(clean) ?: return clean
+        val (owner, repo, rest) = match.destructured
+        return "https://raw.githubusercontent.com/$owner/$repo/$rest"
+    }
+
     private fun appendCacheBusterIfGitHubRaw(url: String): String {
-        if (!url.contains("raw.githubusercontent.com", ignoreCase = true)) return url
-        val separator = if ('?' in url) '&' else '?'
-        return "${url}${separator}cb=${System.currentTimeMillis()}"
+        val shouldBust = url.contains("raw.githubusercontent.com", ignoreCase = true) ||
+            url.contains("gist.githubusercontent.com", ignoreCase = true) ||
+            url.contains("cdn.jsdelivr.net", ignoreCase = true) ||
+            url.substringBefore('?').endsWith(".json", ignoreCase = true)
+        if (!shouldBust) return url
+        val baseWithoutOldCb = url
+            .replace(Regex("([?&])cb=[^&]*"), "$1")
+            .replace("?&", "?")
+            .trimEnd('?', '&')
+        val separator = if ('?' in baseWithoutOldCb) '&' else '?'
+        return "${baseWithoutOldCb}${separator}cb=${System.currentTimeMillis()}"
     }
 
     suspend fun applyRemoteManifest(manifest: RemoteManifestDto): Result<Int> {

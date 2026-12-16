@@ -865,6 +865,14 @@ fun ITCommandsApp(
             ROUTE_CONTRACTS -> if (target.itemId != null) pendingOpenContractId = target.itemId
             ROUTE_PROJECTS -> if (target.itemId != null) pendingOpenProjectTaskTarget = target.itemId to target.subSection
             ROUTE_VAULT -> if (target.itemId != null) pendingOpenVaultItemId = target.itemId
+            ROUTE_MANAGE -> {
+                if (target.subSection == NotificationRouteParser.SUB_SECTION_ONLINE_UPDATE &&
+                    updateState is com.example.ui.UpdateUiState.Idle &&
+                    uiState.settings.remoteManifestUrl.isNotBlank()
+                ) {
+                    viewModel.checkOnlineUpdates(uiState.settings.remoteManifestUrl)
+                }
+            }
         }
         navController.navigate(target.route) {
             popUpTo(ROUTE_HUB) { inclusive = false }
@@ -2080,7 +2088,8 @@ fun ITCommandsApp(
                                         onClearAutoLocalBackupPassphrase = {
                                             viewModel.clearAutoLocalBackupPassphrase(::showToastMessage)
                                         },
-                                        onRunAutoLocalBackupNow = viewModel::runAutoLocalBackupNow
+                                        onRunAutoLocalBackupNow = viewModel::runAutoLocalBackupNow,
+                                        onNotifyPendingUpdateIfAvailable = viewModel::notifyPendingUpdateIfAvailable
                                     )
                                 }
                             }
@@ -2775,7 +2784,13 @@ fun ITCommandsApp(
         launchUpdatePrompt?.let { update ->
             val manifest = update.manifest
             val apkUrl = manifest.apkDownloadUrl?.trim().orEmpty()
-            val canDownloadApp = update.hasNewAppBinary && apkUrl.isNotBlank()
+            val resolvedBinaryUrl = when {
+                apkUrl.startsWith("https://") || apkUrl.startsWith("http://") -> apkUrl
+                uiState.settings.remoteManifestUrl.contains("saeedka68/it-help-desk-releases", ignoreCase = true) ->
+                    "https://github.com/saeedka68/it-help-desk-releases/releases"
+                else -> ""
+            }
+            val canDownloadApp = update.hasNewAppBinary && resolvedBinaryUrl.isNotBlank()
 
             AlertDialog(
                 onDismissRequest = { viewModel.dismissLaunchUpdateDialog() },
@@ -2841,20 +2856,16 @@ fun ITCommandsApp(
                             TextButton(
                                 onClick = {
                                     viewModel.dismissLaunchUpdateDialog()
-                                    if (apkUrl.startsWith("https://") || apkUrl.startsWith("http://")) {
-                                        runCatching {
-                                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl))
-                                            context.startActivity(intent)
-                                        }.onFailure {
-                                            showToastMessage("مرورگری برای باز کردن لینک دانلود یافت نشد.")
-                                        }
-                                    } else {
-                                        showToastMessage("آدرس دانلود نسخه جدید معتبر نیست.")
+                                    runCatching {
+                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(resolvedBinaryUrl))
+                                        context.startActivity(intent)
+                                    }.onFailure {
+                                        showToastMessage("مرورگری برای باز کردن لینک دانلود یافت نشد.")
                                     }
                                 },
                                 modifier = Modifier.testTag("launch_download_app_btn")
                             ) {
-                                Text("دانلود برنامه")
+                                Text(if (apkUrl.isNotBlank()) "دانلود برنامه" else "صفحه انتشارها")
                             }
                         }
                     }

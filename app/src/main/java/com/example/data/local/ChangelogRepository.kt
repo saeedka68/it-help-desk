@@ -120,9 +120,7 @@ object ChangelogRepository {
         currentAppVersionCode: Int = BuildConfig.VERSION_CODE
     ): OnlineUpdateResult.UpdateAvailable? {
         val remoteAppCode = result.manifest.latestAppVersionCode
-        val hasApkUrl = !result.manifest.apkDownloadUrl.isNullOrBlank()
         val showAppBinaryUpdate = result.hasNewAppBinary &&
-            hasApkUrl &&
             remoteAppCode > currentAppVersionCode &&
             remoteAppCode > settings.lastDismissedAppVersionCode
 

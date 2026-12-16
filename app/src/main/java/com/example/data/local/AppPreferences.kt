@@ -86,6 +86,8 @@ data class AppSettings(
     val lastSeenChangelogVersion: String = "",
     val lastDismissedUpdateVersion: String = "",
     val lastDismissedAppVersionCode: Int = 0,
+    val lastNotifiedAppVersionCode: Int = 0,
+    val lastNotifiedUpdateVersionKey: String = "",
     val checklistsStarterSeeded: Boolean = false,
     // Selective Encrypted Workspace GitHub Sync (excludes passwords & topologies)
     val selectiveSyncGitHubFilePath: String = DEFAULT_SELECTIVE_SYNC_GITHUB_FILE_PATH,
@@ -146,6 +148,8 @@ class AppPreferences(private val context: Context) {
         val LAST_SEEN_CHANGELOG_VERSION = stringPreferencesKey("last_seen_changelog_version")
         val LAST_DISMISSED_UPDATE_VERSION = stringPreferencesKey("last_dismissed_update_version")
         val LAST_DISMISSED_APP_VERSION_CODE = intPreferencesKey("last_dismissed_app_version_code")
+        val LAST_NOTIFIED_APP_VERSION_CODE = intPreferencesKey("last_notified_app_version_code")
+        val LAST_NOTIFIED_UPDATE_VERSION_KEY = stringPreferencesKey("last_notified_update_version_key")
         val CHECKLISTS_STARTER_SEEDED = booleanPreferencesKey("checklists_starter_seeded")
         val CATALOG_STARTER_SEEDED = booleanPreferencesKey("catalog_starter_seeded")
         // Selective Sync keys
@@ -209,6 +213,8 @@ class AppPreferences(private val context: Context) {
             lastSeenChangelogVersion = prefs[Keys.LAST_SEEN_CHANGELOG_VERSION] ?: "",
             lastDismissedUpdateVersion = prefs[Keys.LAST_DISMISSED_UPDATE_VERSION] ?: "",
             lastDismissedAppVersionCode = prefs[Keys.LAST_DISMISSED_APP_VERSION_CODE] ?: 0,
+            lastNotifiedAppVersionCode = prefs[Keys.LAST_NOTIFIED_APP_VERSION_CODE] ?: 0,
+            lastNotifiedUpdateVersionKey = prefs[Keys.LAST_NOTIFIED_UPDATE_VERSION_KEY] ?: "",
             checklistsStarterSeeded = prefs[Keys.CHECKLISTS_STARTER_SEEDED] ?: false,
             selectiveSyncGitHubFilePath = prefs[Keys.SELECTIVE_SYNC_FILE_PATH]?.takeIf { it.isNotBlank() }
                 ?: DEFAULT_SELECTIVE_SYNC_GITHUB_FILE_PATH,
@@ -281,12 +287,21 @@ class AppPreferences(private val context: Context) {
         }
     }
 
-    suspend fun markAppUpdateVersionNotified(appVersionCode: Int) {
-        if (appVersionCode <= 0) return
+    suspend fun markAppUpdateVersionNotified(
+        appVersionCode: Int,
+        updateVersionKey: String = ""
+    ) {
+        val cleanKey = updateVersionKey.trim()
+        if (appVersionCode <= 0 && cleanKey.isEmpty()) return
         context.dataStore.edit { prefs ->
-            val current = prefs[Keys.LAST_DISMISSED_APP_VERSION_CODE] ?: 0
-            if (appVersionCode > current) {
-                prefs[Keys.LAST_DISMISSED_APP_VERSION_CODE] = appVersionCode
+            if (appVersionCode > 0) {
+                val current = prefs[Keys.LAST_NOTIFIED_APP_VERSION_CODE] ?: 0
+                if (appVersionCode > current) {
+                    prefs[Keys.LAST_NOTIFIED_APP_VERSION_CODE] = appVersionCode
+                }
+            }
+            if (cleanKey.isNotEmpty()) {
+                prefs[Keys.LAST_NOTIFIED_UPDATE_VERSION_KEY] = cleanKey
             }
         }
     }

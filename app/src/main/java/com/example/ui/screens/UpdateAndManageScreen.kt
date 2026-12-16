@@ -1,10 +1,14 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -156,11 +160,21 @@ fun UpdateAndManageScreen(
     onPickAutoLocalBackupFolder: () -> Unit = {},
     onClearAutoLocalBackupTargetFolder: () -> Unit = {},
     onClearAutoLocalBackupPassphrase: () -> Unit = {},
-    onRunAutoLocalBackupNow: () -> Unit = {}
+    onRunAutoLocalBackupNow: () -> Unit = {},
+    onNotifyPendingUpdateIfAvailable: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var manifestUrlInput by remember(uiState.settings.remoteManifestUrl) {
         mutableStateOf(uiState.settings.remoteManifestUrl)
+    }
+    var requestedUpdateNotifyPermThisSession by remember { mutableStateOf(false) }
+    val updateNotificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        onSetAwaitingExternalPicker(false)
+        if (granted) {
+            onNotifyPendingUpdateIfAvailable()
+        }
     }
 
     var showSchemaGuide by remember { mutableStateOf(false) }
@@ -516,7 +530,20 @@ fun UpdateAndManageScreen(
                         text = if (updateState is UpdateUiState.Checking) "در حال بررسی..." else "بررسی و دریافت آپدیت آنلاین",
                         icon = Icons.Rounded.CloudDownload,
                         enabled = updateState !is UpdateUiState.Checking,
-                        onClick = { onCheckOnlineUpdate(manifestUrlInput) },
+                        onClick = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                !requestedUpdateNotifyPermThisSession &&
+                                ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.POST_NOTIFICATIONS
+                                ) != PackageManager.PERMISSION_GRANTED
+                            ) {
+                                requestedUpdateNotifyPermThisSession = true
+                                onSetAwaitingExternalPicker(true)
+                                updateNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                            onCheckOnlineUpdate(manifestUrlInput)
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("check_online_update_btn")
@@ -539,7 +566,7 @@ fun UpdateAndManageScreen(
                             icon = Icons.Rounded.CheckCircle,
                             tint = Color(0xFF2E7D32),
                             title = "همه‌چیز به‌روز است",
-                            body = "نسخه کاتالوگ شما (${updateState.version}) جدیدترین نسخه موجود در سرور است."
+                            body = "نسخه فعلی برنامه (${BuildConfig.VERSION_NAME} • کد ${BuildConfig.VERSION_CODE}) و کاتالوگ (${updateState.version}) جدیدترین نسخه موجود در سرور است."
                         )
                     }
 
@@ -603,27 +630,41 @@ fun UpdateAndManageScreen(
                                         modifier = Modifier.fillMaxWidth()
                                     )
                                 }
-                                if (updateState.hasNewAppBinary && !manifest.apkDownloadUrl.isNullOrBlank()) {
-                                    val apkUrl = manifest.apkDownloadUrl.trim()
-                                    CloudPillButton(
-                                        text = "دانلود نسخه جدید برنامه (${manifest.latestAppVersionName})",
-                                        icon = Icons.Rounded.CloudDownload,
-                                        isCompact = true,
-                                        containerColor = MaterialTheme.colorScheme.tertiary,
-                                        onClick = {
-                                            if (apkUrl.startsWith("https://") || apkUrl.startsWith("http://")) {
+                                if (updateState.hasNewAppBinary) {
+                                    val apkUrl = manifest.apkDownloadUrl?.trim().orEmpty()
+                                    val resolvedDownloadUrl = when {
+                                        apkUrl.startsWith("https://") || apkUrl.startsWith("http://") -> apkUrl
+                                        manifestUrlInput.contains("saeedka68/it-help-desk-releases", ignoreCase = true) ->
+                                            "https://github.com/saeedka68/it-help-desk-releases/releases"
+                                        else -> ""
+                                    }
+                                    if (resolvedDownloadUrl.isNotEmpty()) {
+                                        CloudPillButton(
+                                            text = if (apkUrl.isNotBlank()) {
+                                                "دانلود نسخه جدید برنامه (${manifest.latestAppVersionName})"
+                                            } else {
+                                                "مشاهده و دانلود از Releases گیت‌هاب (${manifest.latestAppVersionName})"
+                                            },
+                                            icon = Icons.Rounded.CloudDownload,
+                                            isCompact = true,
+                                            containerColor = MaterialTheme.colorScheme.tertiary,
+                                            onClick = {
                                                 runCatching {
-                                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl))
+                                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(resolvedDownloadUrl))
                                                     context.startActivity(intent)
                                                 }.onFailure {
                                                     onShowMessage("مرورگری برای باز کردن لینک دانلود یافت نشد.")
                                                 }
-                                            } else {
-                                                onShowMessage("آدرس دانلود نسخه جدید معتبر نیست.")
-                                            }
-                                        },
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
+                                            },
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "نسخه جدید ${manifest.latestAppVersionName} (کد ${manifest.latestAppVersionCode}) در سرور ثبت شده است؛ لینک مستقیم فایل APK در مانیفست درج نشده است.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                    }
                                 }
                             }
                         }

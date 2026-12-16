@@ -74,9 +74,13 @@ object NotificationRouteParser {
     const val SUB_SECTION_PROJECT = "project"
     const val SUB_SECTION_TASK = "task"
     const val SUB_SECTION_LOCAL_BACKUP = "local_backup"
+    const val SUB_SECTION_ONLINE_UPDATE = "online_update"
     const val SUB_SECTION_SSH = "ssh"
     const val SUB_SECTION_RDP = "rdp"
 
     fun requestCodeForContract(contractId: String): Int =
         (contractId.hashCode() and 0x0FFFFFFF) or 0x40000000
+
+    fun requestCodeForAppUpdate(versionKey: String): Int =
+        (versionKey.hashCode() and 0x0FFFFFFF) or 0x50000000
 }
