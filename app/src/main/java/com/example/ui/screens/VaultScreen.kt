@@ -43,6 +43,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.CallMerge
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.BrokenImage
 import androidx.compose.material.icons.rounded.CallMerge
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -51,6 +52,7 @@ import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
@@ -60,6 +62,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SelectAll
@@ -1649,13 +1652,13 @@ private fun VaultEntryCard(
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.PhotoLibrary,
+                            imageVector = Icons.Rounded.AttachFile,
                             contentDescription = null,
                             tint = accent,
                             modifier = Modifier.size(15.dp)
                         )
                         Text(
-                            text = "تصاویر پیوست (${VaultEntryCodec.toPersianDigits(photoAttachments.size)})",
+                            text = "پیوست‌ها (${VaultEntryCodec.toPersianDigits(photoAttachments.size)})",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1667,62 +1670,116 @@ private fun VaultEntryCard(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        photoAttachments.forEach { photo ->
-                            val resolvedFile = remember(photo.id, photo.fileName) {
-                                VaultPhotoStorage.resolvePhotoFile(context, photo)
+                        photoAttachments.forEach { attachment ->
+                            val resolvedFile = remember(attachment.id, attachment.fileName) {
+                                VaultPhotoStorage.resolvePhotoFile(context, attachment)
                             }
                             val exists = remember(resolvedFile) {
                                 resolvedFile != null && resolvedFile.exists() && resolvedFile.length() > 0L
                             }
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                border = BorderStroke(0.9.dp, accent.copy(alpha = 0.32f)),
-                                shadowElevation = 2.dp,
-                                modifier = Modifier
-                                    .size(width = 96.dp, height = 74.dp)
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable { onOpenPhoto(photo) }
-                                    .testTag("vault_card_photo_${entry.id}_${photo.id}")
-                            ) {
-                                Box(
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentAlignment = Alignment.Center
+                            if (attachment.isImage) {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    border = BorderStroke(0.9.dp, accent.copy(alpha = 0.32f)),
+                                    shadowElevation = 2.dp,
+                                    modifier = Modifier
+                                        .size(width = 96.dp, height = 74.dp)
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { onOpenPhoto(attachment) }
+                                        .testTag("vault_card_photo_${entry.id}_${attachment.id}")
                                 ) {
-                                    if (exists && resolvedFile != null) {
-                                        AsyncImage(
-                                            model = ImageRequest.Builder(context)
-                                                .data(resolvedFile)
-                                                .size(256)
-                                                .crossfade(true)
-                                                .build(),
-                                            contentDescription = photo.displayName,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = Icons.Rounded.BrokenImage,
-                                            contentDescription = "تصویر یافت نشد",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(24.dp)
-                                        )
-                                    }
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = Color.Black.copy(alpha = 0.52f),
-                                        modifier = Modifier
-                                            .align(Alignment.BottomEnd)
-                                            .padding(4.dp)
-                                            .size(22.dp)
+                                    Box(
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Box(contentAlignment = Alignment.Center) {
+                                        if (exists && resolvedFile != null) {
+                                            AsyncImage(
+                                                model = ImageRequest.Builder(context)
+                                                    .data(resolvedFile)
+                                                    .size(256)
+                                                    .crossfade(true)
+                                                    .build(),
+                                                contentDescription = attachment.displayName,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        } else {
                                             Icon(
-                                                imageVector = Icons.Rounded.ZoomIn,
-                                                contentDescription = "مشاهده تصویر",
-                                                tint = Color.White,
-                                                modifier = Modifier.size(13.dp)
+                                                imageVector = Icons.Rounded.BrokenImage,
+                                                contentDescription = "تصویر یافت نشد",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(24.dp)
+                                            )
+                                        }
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = Color.Black.copy(alpha = 0.52f),
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .padding(4.dp)
+                                                .size(22.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.ZoomIn,
+                                                    contentDescription = "مشاهده تصویر",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = accent.copy(alpha = 0.08f),
+                                    border = BorderStroke(0.9.dp, accent.copy(alpha = 0.32f)),
+                                    shadowElevation = 1.dp,
+                                    modifier = Modifier
+                                        .height(74.dp)
+                                        .width(156.dp)
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { onOpenPhoto(attachment) }
+                                        .testTag("vault_card_photo_${entry.id}_${attachment.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = when {
+                                                attachment.isPdf -> Icons.Rounded.PictureAsPdf
+                                                attachment.isTextPreviewable -> Icons.Rounded.Description
+                                                else -> Icons.Rounded.AttachFile
+                                            },
+                                            contentDescription = attachment.typeBadgeFa,
+                                            tint = if (exists) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(26.dp)
+                                        )
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = attachment.displayName,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "${attachment.typeBadgeFa} • ${VaultPhotoStorage.formatFileSize(attachment.sizeBytes)}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }

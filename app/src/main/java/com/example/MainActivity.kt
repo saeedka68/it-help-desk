@@ -100,6 +100,7 @@ import com.example.data.local.ContractAttachmentStorage
 import com.example.data.local.NoteEntity
 import com.example.data.local.PersianCalendarUtils
 import com.example.data.local.TopologyStorage
+import com.example.data.local.VaultPhotoStorage
 import com.example.data.reminder.NoteReminderScheduler
 import com.example.data.reminder.NotificationNavigationRouter
 import com.example.data.reminder.NotificationRouteParser
@@ -456,6 +457,7 @@ fun ITCommandsApp(
     }
 
     var pendingVaultReplacePhotoId by remember { mutableStateOf<String?>(null) }
+    var pendingVaultCameraFile by remember { mutableStateOf<java.io.File?>(null) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -473,8 +475,29 @@ fun ITCommandsApp(
         }
     }
 
+    val vaultDocumentPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        vaultViewModel.awaitingExternalPicker = false
+        viewModel.awaitingExternalPicker = false
+        val replaceId = pendingVaultReplacePhotoId
+        pendingVaultReplacePhotoId = null
+        if (uri != null) {
+            vaultViewModel.importVaultPhotoFromUri(uri, replacePhotoId = replaceId) { res ->
+                res.onSuccess { added ->
+                    showToastMessage(
+                        if (replaceId != null) "فایل «${added.displayName}» جایگزین شد"
+                        else "فایل «${added.displayName}» پیوست شد"
+                    )
+                }.onFailure { err ->
+                    showToastMessage(err.localizedMessage ?: "خطا در ذخیره فایل پیوست")
+                }
+            }
+        }
+    }
+
     val vaultPhotoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
+        contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         vaultViewModel.awaitingExternalPicker = false
         viewModel.awaitingExternalPicker = false
@@ -491,6 +514,56 @@ fun ITCommandsApp(
                     showToastMessage(err.localizedMessage ?: "خطا در ذخیره تصویر")
                 }
             }
+        }
+    }
+
+    val vaultCameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        vaultViewModel.awaitingExternalPicker = false
+        viewModel.awaitingExternalPicker = false
+        val tempFile = pendingVaultCameraFile
+        pendingVaultCameraFile = null
+        val replaceId = pendingVaultReplacePhotoId
+        pendingVaultReplacePhotoId = null
+        if (success && tempFile != null) {
+            vaultViewModel.importVaultCameraFile(tempFile, replacePhotoId = replaceId) { res ->
+                res.onSuccess { added ->
+                    showToastMessage("تصویر دوربین «${added.displayName}» پیوست شد")
+                }.onFailure { err ->
+                    showToastMessage(err.localizedMessage ?: "خطا در ذخیره تصویر دوربین")
+                }
+            }
+        } else if (tempFile != null) {
+            runCatching { if (tempFile.exists()) tempFile.delete() }
+        }
+    }
+
+    fun launchVaultCameraCapture() {
+        scope.launch {
+            val tempRes = VaultPhotoStorage.createTempCameraCapture(context)
+            tempRes.onSuccess { (file, uri) ->
+                pendingVaultCameraFile = file
+                vaultViewModel.awaitingExternalPicker = true
+                viewModel.awaitingExternalPicker = true
+                vaultCameraLauncher.launch(uri)
+            }.onFailure { err ->
+                vaultViewModel.awaitingExternalPicker = false
+                viewModel.awaitingExternalPicker = false
+                showToastMessage(err.localizedMessage ?: "خطا در آماده‌سازی دوربین")
+            }
+        }
+    }
+
+    val vaultCameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        vaultViewModel.awaitingExternalPicker = false
+        viewModel.awaitingExternalPicker = false
+        if (granted) {
+            launchVaultCameraCapture()
+        } else {
+            showToastMessage("برای عکسبرداری از پیوست، دسترسی به دوربین مورد نیاز است.")
         }
     }
 
@@ -2456,19 +2529,45 @@ fun ITCommandsApp(
             initialAttachments = session.initialAttachments,
             attachments = session.currentAttachments,
             isPickingPhoto = session.isPickingPhoto,
+            onPickDocumentClick = {
+                pendingVaultReplacePhotoId = null
+                vaultViewModel.awaitingExternalPicker = true
+                viewModel.awaitingExternalPicker = true
+                vaultDocumentPickerLauncher.launch(
+                    arrayOf("application/pdf", "image/*", "text/*", "application/json", "application/xml", "*/*")
+                )
+            },
             onAddPhotoClick = {
                 pendingVaultReplacePhotoId = null
                 vaultViewModel.awaitingExternalPicker = true
-                vaultPhotoPickerLauncher.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                )
+                viewModel.awaitingExternalPicker = true
+                vaultPhotoPickerLauncher.launch(arrayOf("image/*"))
             },
-            onReplacePhotoClick = { photo ->
-                pendingVaultReplacePhotoId = photo.id
+            onCaptureCameraClick = {
+                pendingVaultReplacePhotoId = null
+                val hasPermission = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.CAMERA
+                ) == PackageManager.PERMISSION_GRANTED
+                if (hasPermission) {
+                    launchVaultCameraCapture()
+                } else {
+                    vaultViewModel.awaitingExternalPicker = true
+                    viewModel.awaitingExternalPicker = true
+                    vaultCameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                }
+            },
+            onReplacePhotoClick = { attachment ->
+                pendingVaultReplacePhotoId = attachment.id
                 vaultViewModel.awaitingExternalPicker = true
-                vaultPhotoPickerLauncher.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                )
+                viewModel.awaitingExternalPicker = true
+                if (attachment.isImage) {
+                    vaultPhotoPickerLauncher.launch(arrayOf("image/*"))
+                } else {
+                    vaultDocumentPickerLauncher.launch(
+                        arrayOf("application/pdf", "image/*", "text/*", "application/json", "application/xml", "*/*")
+                    )
+                }
             },
             onRemovePhotoClick = { photo ->
                 vaultViewModel.removeEditorPhoto(photo.id)

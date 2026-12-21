@@ -33,10 +33,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.CallMerge
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.BrokenImage
 import androidx.compose.material.icons.rounded.Cached
 import androidx.compose.material.icons.rounded.CallMerge
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -46,12 +48,15 @@ import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Sync
@@ -169,6 +174,8 @@ fun VaultEntryEditorSheet(
     attachments: List<VaultPhotoAttachment> = initialAttachments,
     isPickingPhoto: Boolean = false,
     onAddPhotoClick: (() -> Unit)? = null,
+    onPickDocumentClick: (() -> Unit)? = null,
+    onCaptureCameraClick: (() -> Unit)? = null,
     onReplacePhotoClick: ((VaultPhotoAttachment) -> Unit)? = null,
     onRemovePhotoClick: ((VaultPhotoAttachment) -> Unit)? = null,
     onPreviewPhotoClick: ((VaultPhotoAttachment) -> Unit)? = null,
@@ -258,6 +265,7 @@ fun VaultEntryEditorSheet(
     var validationError by rememberSaveable(entityKey) { mutableStateOf<String?>(null) }
     var showDiscardDialog by rememberSaveable(entityKey) { mutableStateOf(false) }
     var internalPreviewPhoto by remember(entityKey) { mutableStateOf<VaultPhotoAttachment?>(null) }
+    var pendingRemoveAttachment by remember(entityKey) { mutableStateOf<VaultPhotoAttachment?>(null) }
 
     val hasUnsavedChanges by remember(
         entityKey,
@@ -335,6 +343,17 @@ fun VaultEntryEditorSheet(
             } else {
                 null
             }
+        )
+    }
+
+    pendingRemoveAttachment?.let { target ->
+        VaultAttachmentDeleteConfirmDialog(
+            attachment = target,
+            onConfirm = {
+                pendingRemoveAttachment = null
+                onRemovePhotoClick?.invoke(target)
+            },
+            onDismiss = { pendingRemoveAttachment = null }
         )
     }
 
@@ -819,44 +838,98 @@ fun VaultEntryEditorSheet(
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.PhotoLibrary,
+                                        imageVector = Icons.Rounded.AttachFile,
                                         contentDescription = null,
                                         tint = accent,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Text(
                                         text = if (attachments.isEmpty()) {
-                                            "تصاویر پیوست (اختیاری)"
+                                            "ضمیمه فایل / تصویر"
                                         } else {
-                                            "تصاویر پیوست (${VaultEntryCodec.toPersianDigits(attachments.size)})"
+                                            "ضمیمه فایل / تصویر (${VaultEntryCodec.toPersianDigits(attachments.size)})"
                                         },
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
-                                if (onAddPhotoClick != null) {
-                                    TextButton(
-                                        onClick = onAddPhotoClick,
-                                        enabled = !isPickingPhoto,
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .testTag("vault_editor_add_photo_btn")
+                                if (isPickingPhoto) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        if (isPickingPhoto) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(16.dp),
-                                                strokeWidth = 2.dp
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(15.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                        Text(
+                                            text = "در حال ذخیره...",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (onPickDocumentClick != null || onAddPhotoClick != null || onCaptureCameraClick != null) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (onPickDocumentClick != null) {
+                                        OutlinedButton(
+                                            onClick = onPickDocumentClick,
+                                            enabled = !isPickingPhoto,
+                                            shape = RoundedCornerShape(50),
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("vault_editor_add_doc_btn")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.FolderOpen,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
                                             )
                                             Spacer(modifier = Modifier.width(6.dp))
-                                            Text("در حال ذخیره...")
-                                        } else {
+                                            Text("انتخاب فایل / PDF", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                    if (onAddPhotoClick != null) {
+                                        OutlinedButton(
+                                            onClick = onAddPhotoClick,
+                                            enabled = !isPickingPhoto,
+                                            shape = RoundedCornerShape(50),
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("vault_editor_add_photo_btn")
+                                        ) {
                                             Icon(
-                                                imageVector = Icons.Rounded.AddPhotoAlternate,
+                                                imageVector = Icons.Rounded.PhotoLibrary,
                                                 contentDescription = null,
-                                                modifier = Modifier.size(18.dp)
+                                                modifier = Modifier.size(16.dp)
                                             )
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text("افزودن عکس")
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("انتخاب از گالری", style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    }
+                                    if (onCaptureCameraClick != null) {
+                                        OutlinedButton(
+                                            onClick = onCaptureCameraClick,
+                                            enabled = !isPickingPhoto,
+                                            shape = RoundedCornerShape(50),
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("vault_editor_add_camera_btn")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.CameraAlt,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("تصویر دوربین", style = MaterialTheme.typography.labelSmall)
                                         }
                                     }
                                 }
@@ -864,7 +937,7 @@ fun VaultEntryEditorSheet(
 
                             if (attachments.isEmpty()) {
                                 Text(
-                                    text = "می‌توانید تصویر کارت بانکی، مدرک یا مشخصات حساب را به‌صورت محلی و خارج از همگام‌سازی گیت‌هاب پیوست کنید.",
+                                    text = "می‌توانید تصویر، PDF، فایل‌های متنی/کانفیگ یا اسناد مرتبط با این حساب را به‌صورت کاملاً محلی و خارج از همگام‌سازی گیت‌هاب پیوست کنید.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -875,10 +948,10 @@ fun VaultEntryEditorSheet(
                                         .horizontalScroll(rememberScrollState()),
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    attachments.forEach { photo ->
-                                        key(photo.id) {
-                                            val resolvedFile = remember(photo.id, photo.fileName) {
-                                                VaultPhotoStorage.resolvePhotoFile(context, photo)
+                                    attachments.forEach { attachment ->
+                                        key(attachment.id) {
+                                            val resolvedFile = remember(attachment.id, attachment.fileName) {
+                                                VaultPhotoStorage.resolvePhotoFile(context, attachment)
                                             }
                                             val exists = remember(resolvedFile) {
                                                 resolvedFile != null && resolvedFile.exists() && resolvedFile.length() > 0L
@@ -889,58 +962,98 @@ fun VaultEntryEditorSheet(
                                                 border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
                                                 shadowElevation = 3.dp,
                                                 modifier = Modifier
-                                                    .width(136.dp)
-                                                    .testTag("vault_editor_photo_card_${photo.id}")
+                                                    .width(152.dp)
+                                                    .testTag("vault_editor_photo_card_${attachment.id}")
                                             ) {
                                                 Column(modifier = Modifier.fillMaxWidth()) {
                                                     Box(
                                                         modifier = Modifier
                                                             .fillMaxWidth()
-                                                            .height(92.dp)
+                                                            .height(94.dp)
                                                             .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
+                                                            .background(
+                                                                if (attachment.isImage) Color.Transparent
+                                                                else accent.copy(alpha = 0.08f)
+                                                            )
                                                             .clickable {
                                                                 if (onPreviewPhotoClick != null) {
-                                                                    onPreviewPhotoClick(photo)
+                                                                    onPreviewPhotoClick(attachment)
                                                                 } else {
-                                                                    internalPreviewPhoto = photo
+                                                                    internalPreviewPhoto = attachment
                                                                 }
                                                             }
-                                                            .testTag("vault_editor_photo_thumb_${photo.id}"),
+                                                            .testTag("vault_editor_photo_thumb_${attachment.id}"),
                                                         contentAlignment = Alignment.Center
                                                     ) {
-                                                        if (exists && resolvedFile != null) {
-                                                            AsyncImage(
-                                                                model = ImageRequest.Builder(context)
-                                                                    .data(resolvedFile)
-                                                                    .size(320)
-                                                                    .crossfade(true)
-                                                                    .build(),
-                                                                contentDescription = photo.displayName,
-                                                                contentScale = ContentScale.Crop,
-                                                                modifier = Modifier.fillMaxSize()
-                                                            )
-                                                        } else {
-                                                            Icon(
-                                                                imageVector = Icons.Rounded.BrokenImage,
-                                                                contentDescription = "تصویر یافت نشد",
-                                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                                modifier = Modifier.size(30.dp)
-                                                            )
-                                                        }
-                                                        Surface(
-                                                            shape = CircleShape,
-                                                            color = Color.Black.copy(alpha = 0.52f),
-                                                            modifier = Modifier
-                                                                .align(Alignment.BottomEnd)
-                                                                .padding(6.dp)
-                                                                .size(26.dp)
-                                                        ) {
-                                                            Box(contentAlignment = Alignment.Center) {
+                                                        if (attachment.isImage) {
+                                                            if (exists && resolvedFile != null) {
+                                                                AsyncImage(
+                                                                    model = ImageRequest.Builder(context)
+                                                                        .data(resolvedFile)
+                                                                        .size(320)
+                                                                        .crossfade(true)
+                                                                        .build(),
+                                                                    contentDescription = attachment.displayName,
+                                                                    contentScale = ContentScale.Crop,
+                                                                    modifier = Modifier.fillMaxSize()
+                                                                )
+                                                            } else {
                                                                 Icon(
-                                                                    imageVector = Icons.Rounded.ZoomIn,
-                                                                    contentDescription = "بزرگنمایی تصویر",
-                                                                    tint = Color.White,
-                                                                    modifier = Modifier.size(15.dp)
+                                                                    imageVector = Icons.Rounded.BrokenImage,
+                                                                    contentDescription = "تصویر یافت نشد",
+                                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                    modifier = Modifier.size(30.dp)
+                                                                )
+                                                            }
+                                                            Surface(
+                                                                shape = CircleShape,
+                                                                color = Color.Black.copy(alpha = 0.52f),
+                                                                modifier = Modifier
+                                                                    .align(Alignment.BottomEnd)
+                                                                    .padding(6.dp)
+                                                                    .size(26.dp)
+                                                            ) {
+                                                                Box(contentAlignment = Alignment.Center) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Rounded.ZoomIn,
+                                                                        contentDescription = "بزرگنمایی تصویر",
+                                                                        tint = Color.White,
+                                                                        modifier = Modifier.size(15.dp)
+                                                                    )
+                                                                }
+                                                            }
+                                                        } else {
+                                                            Column(
+                                                                modifier = Modifier
+                                                                    .fillMaxSize()
+                                                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                                verticalArrangement = Arrangement.Center
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = when {
+                                                                        attachment.isPdf -> Icons.Rounded.PictureAsPdf
+                                                                        attachment.isTextPreviewable -> Icons.Rounded.Description
+                                                                        else -> Icons.Rounded.AttachFile
+                                                                    },
+                                                                    contentDescription = attachment.typeBadgeFa,
+                                                                    tint = if (exists) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                    modifier = Modifier.size(28.dp)
+                                                                )
+                                                                Spacer(modifier = Modifier.height(4.dp))
+                                                                Text(
+                                                                    text = attachment.displayName,
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    fontWeight = FontWeight.SemiBold,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                                Text(
+                                                                    text = "${attachment.typeBadgeFa} • ${VaultPhotoStorage.formatFileSize(attachment.sizeBytes)}",
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis
                                                                 )
                                                             }
                                                         }
@@ -955,15 +1068,15 @@ fun VaultEntryEditorSheet(
                                                     ) {
                                                         if (onReplacePhotoClick != null) {
                                                             IconButton(
-                                                                onClick = { onReplacePhotoClick(photo) },
+                                                                onClick = { onReplacePhotoClick(attachment) },
                                                                 enabled = !isPickingPhoto,
                                                                 modifier = Modifier
                                                                     .minimumInteractiveComponentSize()
-                                                                    .testTag("vault_editor_replace_photo_${photo.id}")
+                                                                    .testTag("vault_editor_replace_photo_${attachment.id}")
                                                             ) {
                                                                 Icon(
                                                                     imageVector = Icons.Rounded.Cached,
-                                                                    contentDescription = "تغییر تصویر ${photo.displayName}",
+                                                                    contentDescription = "جایگزینی پیوست ${attachment.displayName}",
                                                                     tint = MaterialTheme.colorScheme.primary,
                                                                     modifier = Modifier.size(18.dp)
                                                                 )
@@ -974,15 +1087,15 @@ fun VaultEntryEditorSheet(
 
                                                         if (onRemovePhotoClick != null) {
                                                             IconButton(
-                                                                onClick = { onRemovePhotoClick(photo) },
+                                                                onClick = { pendingRemoveAttachment = attachment },
                                                                 enabled = !isPickingPhoto,
                                                                 modifier = Modifier
                                                                     .minimumInteractiveComponentSize()
-                                                                    .testTag("vault_editor_remove_photo_${photo.id}")
+                                                                    .testTag("vault_editor_remove_photo_${attachment.id}")
                                                             ) {
                                                                 Icon(
                                                                     imageVector = Icons.Rounded.DeleteOutline,
-                                                                    contentDescription = "حذف تصویر ${photo.displayName}",
+                                                                    contentDescription = "حذف پیوست ${attachment.displayName}",
                                                                     tint = MaterialTheme.colorScheme.error,
                                                                     modifier = Modifier.size(18.dp)
                                                                 )
@@ -1043,182 +1156,7 @@ fun VaultEntryEditorSheet(
     }
 }
 
-@Composable
-fun VaultPhotoPreviewDialog(
-    photo: VaultPhotoAttachment,
-    onDismiss: () -> Unit,
-    onDelete: (() -> Unit)? = null
-) {
-    val context = LocalContext.current
-    val cloudTokens = LocalCloudTokens.current
-    val resolvedFile = remember(photo.id, photo.fileName) {
-        VaultPhotoStorage.resolvePhotoFile(context, photo)
-    }
-    val exists = remember(resolvedFile) {
-        resolvedFile != null && resolvedFile.exists() && resolvedFile.length() > 0L
-    }
-    var scale by remember(photo.id) { mutableFloatStateOf(1f) }
-    var offset by remember(photo.id) { mutableStateOf(Offset.Zero) }
-    var showDeleteConfirm by remember(photo.id) { mutableStateOf(false) }
 
-    if (showDeleteConfirm && onDelete != null) {
-        AlertDialog(
-            onDismissRequest = { showDeleteConfirm = false },
-            title = { Text("حذف تصویر پیوست") },
-            text = { Text("آیا مطمئن هستید که می‌خواهید تصویر «${photo.displayName}» را حذف کنید؟") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showDeleteConfirm = false
-                        onDelete()
-                    },
-                    modifier = Modifier.testTag("vault_photo_confirm_delete_btn")
-                ) {
-                    Text("حذف", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDeleteConfirm = false }) {
-                    Text("انصراف")
-                }
-            }
-        )
-    }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false
-        )
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(if (cloudTokens.isDark) Color(0xFF060B14) else Color(0xFF0F172A))
-                .testTag("vault_photo_preview_dialog")
-        ) {
-            if (!exists || resolvedFile == null) {
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ErrorOutline,
-                        contentDescription = null,
-                        tint = Color(0xFFFF8A80),
-                        modifier = Modifier.size(44.dp)
-                    )
-                    Text(
-                        text = "فایل تصویر در حافظه داخلی یافت نشد.",
-                        color = Color.White,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                }
-            } else {
-                AsyncImage(
-                    model = resolvedFile,
-                    contentDescription = photo.displayName,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .pointerInput(photo.id) {
-                            detectTransformGestures { _, pan, zoom, _ ->
-                                val nextScale = (scale * zoom).coerceIn(1f, 8f)
-                                scale = nextScale
-                                offset = if (nextScale > 1.01f) {
-                                    Offset(offset.x + pan.x, offset.y + pan.y)
-                                } else {
-                                    Offset.Zero
-                                }
-                            }
-                        }
-                        .pointerInput(photo.id) {
-                            detectTapGestures(
-                                onDoubleTap = {
-                                    if (scale < 2.2f) {
-                                        scale = 2.8f
-                                    } else {
-                                        scale = 1f
-                                        offset = Offset.Zero
-                                    }
-                                }
-                            )
-                        }
-                        .graphicsLayer(
-                            scaleX = scale,
-                            scaleY = scale,
-                            translationX = offset.x,
-                            translationY = offset.y
-                        )
-                )
-            }
-
-            Surface(
-                color = cloudTokens.cloudSurface.copy(alpha = 0.94f),
-                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .align(Alignment.TopCenter)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = photo.displayName,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = VaultPhotoStorage.formatFileSize(photo.sizeBytes),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (onDelete != null) {
-                            IconButton(
-                                onClick = { showDeleteConfirm = true },
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("vault_photo_preview_delete_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.DeleteOutline,
-                                    contentDescription = "حذف تصویر",
-                                    tint = MaterialTheme.colorScheme.error
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = onDismiss,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("vault_photo_preview_close_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "بستن پیش‌نمایش"
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
 
 @Composable
 fun CsvImportMappingDialog(

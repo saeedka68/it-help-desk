@@ -12,6 +12,9 @@
     <files-path
         name="contract_attachments"
         path="contract_attachments/" />
+    <files-path
+        name="vault_photos"
+        path="vault_photos/" />
     <cache-path
         name="camera_captures"
         path="camera_captures/" />

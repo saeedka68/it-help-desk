@@ -280,6 +280,32 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         replacePhotoId: String? = null,
         onResult: (Result<VaultPhotoAttachment>) -> Unit
     ) {
+        stageImportedVaultAttachment(
+            replacePhotoId = replacePhotoId,
+            onResult = onResult
+        ) {
+            VaultPhotoStorage.copyUriToInternalStorage(getApplication(), uri)
+        }
+    }
+
+    fun importVaultCameraFile(
+        tempFile: java.io.File,
+        replacePhotoId: String? = null,
+        onResult: (Result<VaultPhotoAttachment>) -> Unit
+    ) {
+        stageImportedVaultAttachment(
+            replacePhotoId = replacePhotoId,
+            onResult = onResult
+        ) {
+            VaultPhotoStorage.importCapturedCameraFile(getApplication(), tempFile)
+        }
+    }
+
+    private fun stageImportedVaultAttachment(
+        replacePhotoId: String?,
+        onResult: (Result<VaultPhotoAttachment>) -> Unit,
+        importer: suspend () -> Result<VaultPhotoAttachment>
+    ) {
         val currentSession = editorSession.value ?: run {
             onResult(Result.failure(IllegalStateException("فرم ویرایش حساب باز نیست.")))
             return
@@ -288,7 +314,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
 
         editorSession.value = currentSession.copy(isPickingPhoto = true)
         viewModelScope.launch {
-            val copyRes = VaultPhotoStorage.copyUriToInternalStorage(getApplication(), uri)
+            val copyRes = importer()
             val latestSession = editorSession.value
             if (latestSession == null) {
                 copyRes.onSuccess { added ->
@@ -296,7 +322,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
                         VaultPhotoStorage.deletePhotoFile(getApplication(), added)
                     }
                 }
-                onResult(Result.failure(IllegalStateException("فرم قبل از تکمیل انتخاب تصویر بسته شد.")))
+                onResult(Result.failure(IllegalStateException("فرم قبل از تکمیل انتخاب فایل بسته شد.")))
                 return@launch
             }
 
