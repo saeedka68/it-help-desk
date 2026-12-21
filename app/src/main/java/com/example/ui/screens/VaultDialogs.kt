@@ -133,6 +133,7 @@ import com.example.data.local.VaultJsonImportSummary
 import com.example.data.local.VaultPhotoAttachment
 import com.example.data.local.VaultPhotoStorage
 import com.example.data.local.WorkspaceCsvJsonExchange
+import com.example.data.local.WorkspaceImportApplySummary
 import com.example.ui.VaultSyncUiState
 import com.example.ui.components.CloudFormHeaderBar
 import com.example.ui.components.CloudPillButton
@@ -1164,15 +1165,17 @@ fun CsvImportMappingDialog(
     onDismiss: () -> Unit,
     onConfirmImport: (List<MappedCsvVaultRow>) -> Unit,
     existingEntries: List<VaultEntryEntity> = emptyList(),
-    onConfirmPreparedImport: ((List<VaultImportPreparedRow>) -> Unit)? = null
+    onConfirmPreparedImport: ((List<VaultImportPreparedRow>) -> Unit)? = null,
+    onConfirmPreparedImportWithMeta: ((List<VaultImportPreparedRow>, List<String>) -> Unit)? = null
 ) {
     val cloudTokens = LocalCloudTokens.current
     val accent = cloudTokens.navVaultAccent
 
     var mapping by remember(table) { mutableStateOf(table.suggestedMapping) }
-    val mappedPreview = remember(table, mapping) {
-        CsvVaultParser.applyMapping(table.rows, mapping)
+    val mappingResult = remember(table, mapping) {
+        CsvVaultParser.applyMappingWithSummary(table.rows, mapping)
     }
+    val mappedPreview = mappingResult.rows
     val detectedPreset = remember(table.headers) {
         CsvVaultParser.detectSourcePresetFa(table.headers)
     }
@@ -1187,6 +1190,15 @@ fun CsvImportMappingDialog(
             resolutionByKey[row.key]?.let { row.copy(resolution = it) } ?: row
         }
     }
+    val parserMetaReasons = remember(mappingResult) {
+        buildList {
+            mappingResult.skippedRows.forEach { skipped ->
+                add("ردیف ${skipped.rowNumber}: ${skipped.reasonFa}")
+            }
+            addAll(mappingResult.warnings)
+        }
+    }
+    val hasPreparedHandler = onConfirmPreparedImportWithMeta != null || onConfirmPreparedImport != null
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1216,7 +1228,17 @@ fun CsvImportMappingDialog(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = "${table.rows.size} ردیف و ${table.headers.size} ستون شناسایی شد (جداکننده: «${if (table.detectedDelimiter == '\t') "Tab" else table.detectedDelimiter}»). هر ردیف پس از ورود با Keystore رمزنگاری می‌شود.",
+                            text = buildString {
+                                append("${table.rows.size} ردیف خام و ${table.headers.size} ستون (جداکننده: «${if (table.detectedDelimiter == '\t') "Tab" else table.detectedDelimiter}»).")
+                                append("\nنتیجه گروه‌بندی: ${mappedPreview.size} دستگاه، ${mappingResult.totalCredentialsCount} حساب کاربری")
+                                if (mappingResult.mergedCredentialsCount > 0) {
+                                    append(" (${mappingResult.mergedCredentialsCount} حساب ادغام‌شده)")
+                                }
+                                if (mappingResult.skippedRows.isNotEmpty()) {
+                                    append("، ${mappingResult.skippedRows.size} ردیف ردشده")
+                                }
+                                append(". همه رمزها با Keystore رمزنگاری می‌شوند.")
+                            },
                             style = MaterialTheme.typography.bodySmall
                         )
                         if (!detectedPreset.isNullOrBlank()) {
@@ -1235,6 +1257,12 @@ fun CsvImportMappingDialog(
                     headers = table.headers,
                     selectedCol = mapping.titleCol,
                     onSelect = { mapping = mapping.copy(titleCol = it) }
+                )
+                CsvFieldMapperRow(
+                    fieldLabel = "شناسه دستگاه (device_id - اختیاری)",
+                    headers = table.headers,
+                    selectedCol = mapping.deviceIdCol,
+                    onSelect = { mapping = mapping.copy(deviceIdCol = it) }
                 )
                 CsvFieldMapperRow(
                     fieldLabel = "دسته‌بندی",
@@ -1261,13 +1289,59 @@ fun CsvImportMappingDialog(
                     onSelect = { mapping = mapping.copy(passwordCol = it) }
                 )
                 CsvFieldMapperRow(
+                    fieldLabel = "رمز قبلی (old pass - اختیاری)",
+                    headers = table.headers,
+                    selectedCol = mapping.oldPasswordCol,
+                    onSelect = { mapping = mapping.copy(oldPasswordCol = it) }
+                )
+                CsvFieldMapperRow(
+                    fieldLabel = "JSON حساب‌ها (credentials_json - اختیاری)",
+                    headers = table.headers,
+                    selectedCol = mapping.credentialsJsonCol,
+                    onSelect = { mapping = mapping.copy(credentialsJsonCol = it) }
+                )
+                CsvFieldMapperRow(
                     fieldLabel = "توضیحات / یادداشت",
                     headers = table.headers,
                     selectedCol = mapping.notesCol,
                     onSelect = { mapping = mapping.copy(notesCol = it) }
                 )
 
-                if (onConfirmPreparedImport != null) {
+                if (parserMetaReasons.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "هشدارها / ردیف‌های ردشده (${parserMetaReasons.size}):",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            parserMetaReasons.take(4).forEach { reason ->
+                                Text(
+                                    text = "• $reason",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
+                            if (parserMetaReasons.size > 4) {
+                                Text(
+                                    text = "… و ${parserMetaReasons.size - 4} مورد دیگر (در خلاصه نهایی نمایش داده می‌شود).",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (hasPreparedHandler) {
                     VaultPreSaveDuplicateResolverPanel(
                         rows = preparedRows,
                         onUpdateResolution = { key, res ->
@@ -1285,11 +1359,13 @@ fun CsvImportMappingDialog(
 
                 if (mappedPreview.isNotEmpty()) {
                     Text(
-                        text = "پیش‌نمایش اولین ردیف:",
+                        text = "پیش‌نمایش اولین دستگاه:",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold
                     )
                     val first = mappedPreview.first()
+                    val previewIps = first.effectiveIps
+                    val previewCreds = first.effectiveCredentialPairs
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant,
@@ -1300,12 +1376,31 @@ fun CsvImportMappingDialog(
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text("عنوان: ${first.title}", style = MaterialTheme.typography.bodySmall)
-                            if (first.host.isNotBlank()) Text("آدرس: ${first.host}", style = MaterialTheme.typography.bodySmall)
-                            if (first.username.isNotBlank()) Text("کاربر: ${first.username}", style = MaterialTheme.typography.bodySmall)
-                            Text(
-                                "رمز: ${if (first.password.isNotBlank()) "•••••••• (تنظیم‌شده)" else "خالی"}",
-                                style = MaterialTheme.typography.bodySmall
-                            )
+                            if (first.deviceId.isNotBlank()) {
+                                Text("شناسه دستگاه: ${first.deviceId}", style = MaterialTheme.typography.bodySmall)
+                            }
+                            if (previewIps.isNotEmpty()) {
+                                Text(
+                                    "آدرس‌ها (${previewIps.size}): ${previewIps.joinToString("، ")}",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                            if (previewCreds.isNotEmpty()) {
+                                val userSummary = previewCreds.joinToString("، ") { pair ->
+                                    pair.username.ifBlank { "(بدون نام کاربری)" }
+                                }
+                                Text(
+                                    "کاربران (${previewCreds.size}): $userSummary",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                val setPasswords = previewCreds.count { it.password.isNotBlank() }
+                                Text(
+                                    "رمزها: ${if (setPasswords > 0) "$setPasswords از ${previewCreds.size} تنظیم‌شده" else "خالی"}",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            } else {
+                                Text("کاربران: خالی", style = MaterialTheme.typography.bodySmall)
+                            }
                         }
                     }
                 }
@@ -1315,15 +1410,23 @@ fun CsvImportMappingDialog(
             TextButton(
                 enabled = mappedPreview.isNotEmpty(),
                 onClick = {
-                    if (onConfirmPreparedImport != null) {
-                        onConfirmPreparedImport(preparedRows)
-                    } else {
-                        onConfirmImport(mappedPreview)
+                    when {
+                        onConfirmPreparedImportWithMeta != null ->
+                            onConfirmPreparedImportWithMeta(preparedRows, parserMetaReasons)
+                        onConfirmPreparedImport != null ->
+                            onConfirmPreparedImport(preparedRows)
+                        else ->
+                            onConfirmImport(mappedPreview)
                     }
                 },
                 modifier = Modifier.testTag("confirm_csv_import_btn")
             ) {
-                Text("ورود ${mappedPreview.size} حساب")
+                val buttonLabel = if (mappingResult.totalCredentialsCount > mappedPreview.size) {
+                    "ورود ${mappedPreview.size} دستگاه (${mappingResult.totalCredentialsCount} حساب)"
+                } else {
+                    "ورود ${mappedPreview.size} دستگاه"
+                }
+                Text(buttonLabel)
             }
         },
         dismissButton = {
@@ -1391,6 +1494,115 @@ private fun CsvFieldMapperRow(
             }
         }
     }
+}
+
+@Composable
+fun CsvImportSummaryDialog(
+    summary: WorkspaceImportApplySummary,
+    onDismiss: () -> Unit
+) {
+    val cloudTokens = LocalCloudTokens.current
+    val accent = cloudTokens.navVaultAccent
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(imageVector = Icons.Rounded.CheckCircle, contentDescription = null, tint = accent)
+                Text("خلاصه ورود فایل CSV")
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 380.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = accent.copy(alpha = 0.12f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "دستگاه‌های جدید: ${summary.insertedCount} مورد",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = accent
+                        )
+                        if (summary.mergedCount > 0) {
+                            Text(
+                                text = "دستگاه‌های ادغام‌شده با موجود: ${summary.mergedCount} مورد",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        if (summary.replacedCount > 0) {
+                            Text(
+                                text = "دستگاه‌های جایگزین‌شده: ${summary.replacedCount} مورد",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        if (summary.totalCredentialsCount > 0 || summary.mergedCredentialsCount > 0) {
+                            Text(
+                                text = "مجموع حساب‌های کاربری: ${summary.totalCredentialsCount} (ادغام‌شده: ${summary.mergedCredentialsCount})",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        Text(
+                            text = "موارد ردشده / هشدارها: ${summary.skippedCount} مورد",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text(
+                            text = "تمام رمزهای عبور با Android Keystore رمزنگاری و به صورت محلی ذخیره شدند.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                if (summary.skippedReasons.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "جزئیات موارد ردشده و هشدارها:",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            summary.skippedReasons.forEach { reason ->
+                                Text(
+                                    text = "• $reason",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("close_csv_summary_btn")
+            ) {
+                Text("تایید")
+            }
+        }
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

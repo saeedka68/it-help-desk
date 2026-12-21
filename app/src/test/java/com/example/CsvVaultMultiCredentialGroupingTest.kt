@@ -227,4 +227,131 @@ class CsvVaultMultiCredentialGroupingTest {
             row.effectiveCredentialPairs
         )
     }
+
+    @Test
+    fun `bare sequential id column does not override device_name grouping`() {
+        val csv = """
+            id,device_name,ip,username,password,notes
+            1,Core Router,10.1.0.1,admin,Pass#1,First user
+            2,Core Router,10.1.0.2,monitor,Pass#2,Second user
+            3,Edge Switch,10.1.0.3,netops,Pass#3,Standalone
+        """.trimIndent()
+
+        val parsed = CsvVaultParser.parseText(csv).getOrThrow()
+        assertNull(parsed.suggestedMapping.deviceIdCol)
+
+        val result = CsvVaultParser.applyMappingWithSummary(parsed.rows, parsed.suggestedMapping)
+        assertEquals(3, result.totalDataRows)
+        assertEquals(2, result.rows.size)
+        assertEquals(3, result.totalCredentialsCount)
+        assertEquals(1, result.mergedCredentialsCount)
+        assertTrue(result.skippedRows.isEmpty())
+
+        val router = result.rows[0]
+        assertEquals("Core Router", router.title)
+        assertEquals(listOf("10.1.0.1", "10.1.0.2"), router.effectiveIps)
+        assertEquals(
+            listOf(
+                VaultCredentialPair("admin", "Pass#1"),
+                VaultCredentialPair("monitor", "Pass#2")
+            ),
+            router.effectiveCredentialPairs
+        )
+    }
+
+    @Test
+    fun `blank device_id continuation row links to unambiguous matching group only`() {
+        val unambiguousCsv = """
+            device_id,device_name,ip,username,password
+            SW-01,Core Switch,10.0.0.1,admin,P1
+            ,Core Switch,10.0.0.2,backup,P2
+        """.trimIndent()
+        val parsed1 = CsvVaultParser.parseText(unambiguousCsv).getOrThrow()
+        val result1 = CsvVaultParser.applyMappingWithSummary(parsed1.rows, parsed1.suggestedMapping)
+        assertEquals(1, result1.rows.size)
+        assertEquals("SW-01", result1.rows[0].deviceId)
+        assertEquals(2, result1.rows[0].effectiveCredentialPairs.size)
+        assertEquals(1, result1.mergedCredentialsCount)
+
+        // When two different device_ids share the exact same device_name, a blank device_id row stays separate.
+        val ambiguousCsv = """
+            device_id,device_name,ip,username,password
+            SW-A,Branch Switch,10.1.0.1,adminA,PA
+            SW-B,Branch Switch,10.2.0.1,adminB,PB
+            ,Branch Switch,10.3.0.1,adminC,PC
+        """.trimIndent()
+        val parsed2 = CsvVaultParser.parseText(ambiguousCsv).getOrThrow()
+        val result2 = CsvVaultParser.applyMappingWithSummary(parsed2.rows, parsed2.suggestedMapping)
+        assertEquals(3, result2.rows.size)
+    }
+
+    @Test
+    fun `parseStream supports sep directive leading blank lines semicolon UTF-8 BOM and UTF-16LE BOM`() {
+        val semicolonWithDirective = "\uFEFF\n\nsep=;\ndevice_name;user_name;pass_word;old-pass;notes\n\"SRV-1, Lab\";ops;Secret;Prev;\"line 1\nline 2\"\nsrv-1, lab;auditor;Audit2;;\"second\"\n"
+        val utf8Bytes = semicolonWithDirective.toByteArray(Charsets.UTF_8)
+        val parsedUtf8 = CsvVaultParser.parseStream(utf8Bytes.inputStream()).getOrThrow()
+        assertEquals(';', parsedUtf8.detectedDelimiter)
+        assertEquals(2, parsedUtf8.rows.size)
+        val mappedUtf8 = CsvVaultParser.applyMappingWithSummary(parsedUtf8.rows, parsedUtf8.suggestedMapping)
+        assertEquals(1, mappedUtf8.rows.size)
+        assertEquals(2, mappedUtf8.rows[0].effectiveCredentialPairs.size)
+        assertTrue(mappedUtf8.rows[0].notes.contains("old pass (ops): Prev"))
+        assertTrue(mappedUtf8.rows[0].notes.contains("line 1\nline 2"))
+
+        val utf16Content = "device_name;ip;username;password\nFW-Main;192.168.0.1;admin;Pass1\nfw-main;192.168.0.2;sec;Pass2\n"
+        val utf16Bytes = byteArrayOf(0xFF.toByte(), 0xFE.toByte()) + utf16Content.toByteArray(Charsets.UTF_16LE)
+        val parsedUtf16 = CsvVaultParser.parseStream(utf16Bytes.inputStream()).getOrThrow()
+        assertEquals(';', parsedUtf16.detectedDelimiter)
+        val mappedUtf16 = CsvVaultParser.applyMapping(parsedUtf16.rows, parsedUtf16.suggestedMapping)
+        assertEquals(1, mappedUtf16.size)
+        assertEquals(2, mappedUtf16[0].effectiveCredentialPairs.size)
+    }
+
+    @Test
+    fun `persian and arabic variants normalize for grouping and headers`() {
+        val csv = "\u200Fنام دستگاه,نام\u200Cکاربری,رمز عبور,توضیحات\n" +
+            "سوئيچ كف ١,admin,P1,row 1\n" +
+            "سوئیچ‌ کف 1,backup,P2,row 2\n"
+        val parsed = CsvVaultParser.parseText(csv).getOrThrow()
+        val result = CsvVaultParser.applyMappingWithSummary(parsed.rows, parsed.suggestedMapping)
+        assertEquals(1, result.rows.size)
+        assertEquals(2, result.rows[0].effectiveCredentialPairs.size)
+        assertEquals(1, result.mergedCredentialsCount)
+    }
+
+    @Test
+    fun `applyMappingWithSummary reports skipped empty rows malformed credentials_json and expanded aliases`() {
+        val csv = """
+            server_name,user_name,pass_word,password_old,credentials_json
+            App-01,root,Root#1,Root#0,{bad json}
+            ,,,,
+            app-01,appuser,App#2,,
+        """.trimIndent()
+        val parsed = CsvVaultParser.parseText(csv).getOrThrow()
+        assertNotNull(parsed.suggestedMapping.titleCol)
+        assertNotNull(parsed.suggestedMapping.usernameCol)
+        assertNotNull(parsed.suggestedMapping.passwordCol)
+        assertNotNull(parsed.suggestedMapping.oldPasswordCol)
+        assertNotNull(parsed.suggestedMapping.credentialsJsonCol)
+
+        val result = CsvVaultParser.applyMappingWithSummary(parsed.rows, parsed.suggestedMapping)
+        assertEquals(3, result.totalDataRows)
+        assertEquals(1, result.rows.size)
+        assertEquals(2, result.totalCredentialsCount)
+        assertEquals(1, result.mergedCredentialsCount)
+        assertEquals(1, result.skippedRows.size)
+        assertEquals(3, result.skippedRows[0].rowNumber)
+        assertTrue(result.warnings.isNotEmpty())
+        assertTrue(result.rows[0].notes.contains("old pass (root): Root#0"))
+
+        val deviceAliasCsv = """
+            device,user,pass,notes
+            Proxy-1,admin,P1,First
+            PROXY-1,ops,P2,Second
+        """.trimIndent()
+        val aliasParsed = CsvVaultParser.parseText(deviceAliasCsv).getOrThrow()
+        val aliasResult = CsvVaultParser.applyMappingWithSummary(aliasParsed.rows, aliasParsed.suggestedMapping)
+        assertEquals(1, aliasResult.rows.size)
+        assertEquals(2, aliasResult.rows[0].effectiveCredentialPairs.size)
+    }
 }

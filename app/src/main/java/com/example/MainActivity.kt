@@ -151,6 +151,7 @@ import com.example.ui.screens.ContractDetailsDialog
 import com.example.ui.screens.ContractEditorDialog
 import com.example.ui.screens.ContractsScreen
 import com.example.ui.screens.CsvImportMappingDialog
+import com.example.ui.screens.CsvImportSummaryDialog
 import com.example.ui.screens.EncryptedVaultUnlockDialog
 import com.example.ui.screens.FavoritesAndRecentScreen
 import com.example.ui.screens.GlobalSearchDialog
@@ -2610,8 +2611,11 @@ fun ITCommandsApp(
                 }
             },
             existingEntries = vaultUiState.entries,
-            onConfirmPreparedImport = { preparedRows ->
-                vaultViewModel.importPreparedCsvRows(preparedRows) { res ->
+            onConfirmPreparedImportWithMeta = { preparedRows, parserReasons ->
+                vaultViewModel.importPreparedCsvRows(
+                    rows = preparedRows,
+                    parserSkippedReasons = parserReasons
+                ) { res ->
                     res.onSuccess { summary ->
                         showToastMessage(summary.summaryFa)
                     }.onFailure { err ->
@@ -2773,6 +2777,15 @@ fun ITCommandsApp(
             JsonImportSummaryDialog(
                 summary = summary,
                 onDismiss = vaultViewModel::dismissJsonImportSummary
+            )
+        }
+    }
+
+    vaultUiState.lastCsvImportSummary?.let { summary ->
+        if (vaultUiState.isUnlocked) {
+            CsvImportSummaryDialog(
+                summary = summary,
+                onDismiss = vaultViewModel::dismissCsvImportSummary
             )
         }
     }

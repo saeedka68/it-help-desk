@@ -106,10 +106,19 @@ data class WorkspaceImportApplySummary(
     val insertedCount: Int,
     val replacedCount: Int,
     val mergedCount: Int,
-    val skippedCount: Int
+    val skippedCount: Int,
+    val mergedCredentialsCount: Int = 0,
+    val totalCredentialsCount: Int = 0,
+    val skippedReasons: List<String> = emptyList()
 ) {
     val summaryFa: String
-        get() = "درون‌ریزی انجام شد: $insertedCount جدید، $replacedCount جایگزین، $mergedCount ادغام، $skippedCount رد شده."
+        get() = buildString {
+            append("درون‌ریزی انجام شد: $insertedCount جدید، $replacedCount جایگزین، $mergedCount ادغام، $skippedCount رد شده")
+            if (mergedCredentialsCount > 0) {
+                append(" ($mergedCredentialsCount حساب ادغام‌شده)")
+            }
+            append(".")
+        }
 }
 
 object WorkspaceCsvJsonExchange {

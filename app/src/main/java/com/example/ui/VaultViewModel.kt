@@ -79,6 +79,7 @@ data class VaultUiState(
     val pendingCsvTable: ParsedCsvTable? = null,
     val pendingJsonImport: JsonVaultParseResult? = null,
     val lastJsonImportSummary: VaultJsonImportSummary? = null,
+    val lastCsvImportSummary: WorkspaceImportApplySummary? = null,
     val editorSession: VaultEditorSession? = null,
     val isMultiSelectMode: Boolean = false,
     val selectedEntryIds: Set<String> = emptySet(),
@@ -138,6 +139,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     private val pendingCsvTable = MutableStateFlow<ParsedCsvTable?>(null)
     private val pendingJsonImport = MutableStateFlow<JsonVaultParseResult?>(null)
     private val lastJsonImportSummary = MutableStateFlow<VaultJsonImportSummary?>(null)
+    private val lastCsvImportSummary = MutableStateFlow<WorkspaceImportApplySummary?>(null)
     private val editorSession = MutableStateFlow<VaultEditorSession?>(null)
     private val isMultiSelectMode = MutableStateFlow(false)
     private val selectedEntryIds = MutableStateFlow<Set<String>>(emptySet())
@@ -214,6 +216,8 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
             selectedEntryIds = prunedSelection,
             duplicateGroups = duplicateGroups
         )
+    }.combine(lastCsvImportSummary) { state, csvSummary ->
+        state.copy(lastCsvImportSummary = csvSummary)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
@@ -409,6 +413,7 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         pendingCsvTable.value = null
         pendingJsonImport.value = null
         lastJsonImportSummary.value = null
+        lastCsvImportSummary.value = null
         editorSession.value = null
         isMultiSelectMode.value = false
         selectedEntryIds.value = emptySet()
@@ -951,16 +956,32 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun dismissCsvImportSummary() {
+        lastCsvImportSummary.value = null
+    }
+
     fun importPreparedCsvRows(
         rows: List<VaultImportPreparedRow>,
+        parserSkippedReasons: List<String> = emptyList(),
         onResult: (Result<WorkspaceImportApplySummary>) -> Unit
     ) {
         viewModelScope.launch {
             val res = repository.applyPreparedVaultImport(rows)
-            if (res.isSuccess) {
-                pendingCsvTable.value = null
+            val enriched = res.map { summary ->
+                if (parserSkippedReasons.isEmpty()) {
+                    summary
+                } else {
+                    summary.copy(
+                        skippedCount = summary.skippedCount + parserSkippedReasons.size,
+                        skippedReasons = parserSkippedReasons + summary.skippedReasons
+                    )
+                }
             }
-            onResult(res)
+            if (enriched.isSuccess) {
+                pendingCsvTable.value = null
+                lastCsvImportSummary.value = enriched.getOrThrow()
+            }
+            onResult(enriched)
         }
     }
 

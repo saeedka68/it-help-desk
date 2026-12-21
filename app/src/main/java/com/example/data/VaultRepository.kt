@@ -265,6 +265,9 @@ class VaultRepository(
             var replaced = 0
             var merged = 0
             var skipped = 0
+            var mergedCredentialsCount = 0
+            var totalCredentialsCount = 0
+            val skippedReasons = mutableListOf<String>()
 
             for ((idx, row) in rows.withIndex()) {
                 val incomingIps = row.effectiveIps
@@ -295,9 +298,15 @@ class VaultRepository(
                     toWriteById[entity.id] = entity
                     workingExisting[entity.id] = entity
                     inserted++
+                    totalCredentialsCount += incomingPairs.size
+                    mergedCredentialsCount += (incomingPairs.size - 1).coerceAtLeast(0)
                 } else {
                     when (row.resolution) {
-                        ImportConflictResolution.SKIP -> skipped++
+                        ImportConflictResolution.SKIP -> {
+                            skipped++
+                            val label = row.title.ifBlank { primaryUser.ifBlank { "ردیف ${idx + 1}" } }
+                            skippedReasons.add("«$label»: تکراری با «${existing.title}» (حالت: رد کردن)")
+                        }
                         ImportConflictResolution.REPLACE -> {
                             val (primaryEnc, multiEnc) = VaultEntryCodec.encryptCredentialPairs(incomingPairs).getOrElse {
                                 return@withContext Result.failure(
@@ -322,6 +331,8 @@ class VaultRepository(
                             toWriteById[entity.id] = entity
                             workingExisting[entity.id] = entity
                             replaced++
+                            totalCredentialsCount += incomingPairs.size
+                            mergedCredentialsCount += (incomingPairs.size - 1).coerceAtLeast(0)
                         }
                         ImportConflictResolution.MERGE -> {
                             val existingPairs = VaultEntryCodec.decryptCredentialPairs(existing).getOrElse {
@@ -359,6 +370,8 @@ class VaultRepository(
                             toWriteById[entity.id] = entity
                             workingExisting[entity.id] = entity
                             merged++
+                            totalCredentialsCount += mergedPairs.size
+                            mergedCredentialsCount += (mergedPairs.size - existingPairs.size).coerceAtLeast(0)
                         }
                     }
                 }
@@ -373,7 +386,10 @@ class VaultRepository(
                     insertedCount = inserted,
                     replacedCount = replaced,
                     mergedCount = merged,
-                    skippedCount = skipped
+                    skippedCount = skipped,
+                    mergedCredentialsCount = mergedCredentialsCount,
+                    totalCredentialsCount = totalCredentialsCount,
+                    skippedReasons = skippedReasons
                 )
             )
         }
