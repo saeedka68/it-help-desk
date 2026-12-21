@@ -45,8 +45,32 @@ data class VaultImportPreparedRow(
     val matchedExistingId: String? = null,
     val matchedExistingTitle: String? = null,
     val duplicateReasonFa: String? = null,
-    val resolution: ImportConflictResolution = ImportConflictResolution.SKIP
-)
+    val resolution: ImportConflictResolution = ImportConflictResolution.SKIP,
+    val deviceId: String = "",
+    val credentialPairs: List<VaultCredentialPair> = emptyList(),
+    val ips: List<String> = emptyList()
+) {
+    val effectiveCredentialPairs: List<VaultCredentialPair>
+        get() = if (credentialPairs.isNotEmpty()) {
+            VaultEntryCodec.normalizeCredentialPairs(credentialPairs)
+        } else {
+            val cleanUser = username.trim()
+            if (cleanUser.isNotEmpty() || password.isNotEmpty()) {
+                listOf(VaultCredentialPair(username = cleanUser, password = password))
+            } else {
+                emptyList()
+            }
+        }
+
+    val effectiveIps: List<String>
+        get() = if (ips.isNotEmpty()) {
+            VaultEntryCodec.normalizeIps(ips)
+        } else {
+            VaultEntryCodec.normalizeIps(
+                host.split('|', '\n', '\r', ';').map { it.trim() }.filter { it.isNotEmpty() }
+            )
+        }
+}
 
 data class StagedCommandsImport(
     val categories: List<CommandCategoryEntity>,
@@ -1079,19 +1103,31 @@ object WorkspaceCsvJsonExchange {
         existingEntries: List<VaultEntryEntity>
     ): List<VaultImportPreparedRow> {
         return rows.mapIndexed { idx, row ->
-            val matched = findMatchingVaultEntry(row.title, row.host, row.username, existingEntries)
+            val effectiveIps = row.effectiveIps
+            val effectivePairs = row.effectiveCredentialPairs
+            val combinedHost = if (effectiveIps.isNotEmpty()) effectiveIps.joinToString(" | ") else row.host.trim()
+            val matched = findMatchingVaultEntry(
+                title = row.title,
+                host = combinedHost,
+                username = row.username,
+                existingEntries = existingEntries,
+                usernames = effectivePairs.map { it.username }
+            )
             VaultImportPreparedRow(
                 key = "vault_row_$idx",
                 title = row.title.trim(),
                 category = row.category.trim(),
-                host = row.host.trim(),
-                username = row.username.trim(),
-                password = row.password,
+                host = combinedHost,
+                username = row.username.trim().ifBlank { effectivePairs.firstOrNull()?.username.orEmpty() },
+                password = row.password.ifEmpty { effectivePairs.firstOrNull()?.password.orEmpty() },
                 notes = row.notes.trim(),
                 matchedExistingId = matched?.first?.id,
                 matchedExistingTitle = matched?.first?.title,
                 duplicateReasonFa = matched?.second,
-                resolution = ImportConflictResolution.SKIP
+                resolution = ImportConflictResolution.SKIP,
+                deviceId = row.deviceId,
+                credentialPairs = effectivePairs,
+                ips = effectiveIps
             )
         }
     }
@@ -1122,13 +1158,17 @@ object WorkspaceCsvJsonExchange {
         title: String,
         host: String,
         username: String,
-        existingEntries: List<VaultEntryEntity>
+        existingEntries: List<VaultEntryEntity>,
+        usernames: List<String> = listOfNotNull(username.takeIf { it.isNotBlank() })
     ): Pair<VaultEntryEntity, String>? {
         val normTitle = VaultEntryCodec.normalizeTitleForMatch(title)
         val incHosts = host.split(Regex("[|,;\\n\\r]+"))
             .mapNotNull { CompanionCompat.normalizeHostOrNull(it) }
             .distinct()
-        val normUser = GlobalSearchEngine.normalizeForSearch(username)
+        val normUsers = (usernames + username)
+            .map { GlobalSearchEngine.normalizeForSearch(it) }
+            .filter { it.isNotEmpty() }
+            .distinct()
 
         for (existing in existingEntries) {
             val exTitle = VaultEntryCodec.normalizeTitleForMatch(existing.title)
@@ -1139,11 +1179,11 @@ object WorkspaceCsvJsonExchange {
                 .map { GlobalSearchEngine.normalizeForSearch(it.username) }
 
             val hasSharedHost = incHosts.isNotEmpty() && incHosts.any { it in exHosts }
-            val sameHostAndUser = hasSharedHost && normUser.isNotEmpty() && exUsers.any { it == normUser }
+            val sameHostAndUser = hasSharedHost && normUsers.isNotEmpty() && exUsers.any { it in normUsers }
             if (sameHostAndUser) return existing to "آدرس و نام کاربری یکسان"
 
             val sameTitleAndUser = normTitle.isNotEmpty() && exTitle == normTitle &&
-                (normUser.isEmpty() || exUsers.any { it == normUser })
+                (normUsers.isEmpty() || exUsers.any { it in normUsers })
             if (sameTitleAndUser) return existing to "عنوان مشابه در خزانه"
 
             if (hasSharedHost) return existing to "آدرس / IP مشترک"

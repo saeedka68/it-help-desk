@@ -176,14 +176,10 @@ class VaultRepository(
             val now = System.currentTimeMillis()
             val entities = mutableListOf<VaultEntryEntity>()
             for ((idx, row) in rows.withIndex()) {
-                val cleanHost = row.host.trim()
-                val cleanUser = row.username.trim()
-                val ips = listOfNotNull(cleanHost.takeIf { it.isNotEmpty() })
-                val pairs = if (cleanUser.isNotEmpty() || row.password.isNotEmpty()) {
-                    listOf(VaultCredentialPair(username = cleanUser, password = row.password))
-                } else {
-                    emptyList()
-                }
+                val ips = row.effectiveIps
+                val pairs = row.effectiveCredentialPairs
+                val primaryHost = ips.firstOrNull().orEmpty()
+                val primaryUser = pairs.firstOrNull()?.username.orEmpty()
                 val (primaryEnc, multiEnc) = VaultEntryCodec.encryptCredentialPairs(pairs).getOrElse {
                     return@withContext Result.failure(
                         IllegalStateException("خطا در رمزنگاری رمز عبور ردیف ${idx + 1} با Keystore.")
@@ -193,8 +189,8 @@ class VaultRepository(
                     id = "vault_${UUID.randomUUID()}",
                     title = row.title.trim(),
                     category = row.category.trim(),
-                    host = cleanHost,
-                    username = cleanUser,
+                    host = primaryHost,
+                    username = primaryUser,
                     encryptedPassword = primaryEnc,
                     notes = row.notes.trim(),
                     createdAt = now + idx,
@@ -271,15 +267,9 @@ class VaultRepository(
             var skipped = 0
 
             for ((idx, row) in rows.withIndex()) {
-                val incomingIps = VaultEntryCodec.normalizeIps(
-                    row.host.split('|', '\n').map { it.trim() }.filter { it.isNotEmpty() }
-                )
-                val cleanUser = row.username.trim()
-                val incomingPairs = if (cleanUser.isNotEmpty() || row.password.isNotEmpty()) {
-                    listOf(VaultCredentialPair(username = cleanUser, password = row.password))
-                } else {
-                    emptyList()
-                }
+                val incomingIps = row.effectiveIps
+                val incomingPairs = row.effectiveCredentialPairs
+                val primaryUser = incomingPairs.firstOrNull()?.username.orEmpty()
                 val existing = row.matchedExistingId?.let { workingExisting[it] }
 
                 if (existing == null) {
@@ -290,7 +280,7 @@ class VaultRepository(
                     }
                     val entity = VaultEntryEntity(
                         id = "vault_${UUID.randomUUID()}",
-                        title = row.title.trim().ifBlank { incomingIps.firstOrNull() ?: cleanUser.ifBlank { "حساب بدون عنوان" } },
+                        title = row.title.trim().ifBlank { incomingIps.firstOrNull() ?: primaryUser.ifBlank { "حساب بدون عنوان" } },
                         category = row.category.trim(),
                         host = incomingIps.firstOrNull().orEmpty(),
                         username = incomingPairs.firstOrNull()?.username.orEmpty(),

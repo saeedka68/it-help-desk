@@ -1,6 +1,9 @@
 package com.example.data.local
 
+import com.example.data.remote.UpdateApi
+import com.squareup.moshi.Types
 import java.io.InputStream
+import java.util.Locale
 
 data class VaultCsvColumnMapping(
     val titleCol: Int? = null,
@@ -8,7 +11,10 @@ data class VaultCsvColumnMapping(
     val hostCol: Int? = null,
     val usernameCol: Int? = null,
     val passwordCol: Int? = null,
-    val notesCol: Int? = null
+    val notesCol: Int? = null,
+    val deviceIdCol: Int? = null,
+    val credentialsJsonCol: Int? = null,
+    val oldPasswordCol: Int? = null
 )
 
 data class ParsedCsvTable(
@@ -25,7 +31,46 @@ data class MappedCsvVaultRow(
     val host: String,
     val username: String,
     val password: String,
-    val notes: String
+    val notes: String,
+    val deviceId: String = "",
+    val credentialPairs: List<VaultCredentialPair> = emptyList(),
+    val ips: List<String> = emptyList()
+) {
+    val effectiveCredentialPairs: List<VaultCredentialPair>
+        get() = if (credentialPairs.isNotEmpty()) {
+            VaultEntryCodec.normalizeCredentialPairs(credentialPairs)
+        } else {
+            val cleanUser = username.trim()
+            if (cleanUser.isNotEmpty() || password.isNotEmpty()) {
+                listOf(VaultCredentialPair(username = cleanUser, password = password))
+            } else {
+                emptyList()
+            }
+        }
+
+    val effectiveIps: List<String>
+        get() = if (ips.isNotEmpty()) {
+            VaultEntryCodec.normalizeIps(ips)
+        } else {
+            VaultEntryCodec.normalizeIps(
+                host.split('|', '\n', '\r', ';').map { it.trim() }.filter { it.isNotEmpty() }
+            )
+        }
+}
+
+private data class ParsedCredentialsJsonResult(
+    val pairs: List<VaultCredentialPair>,
+    val oldPasswordNotes: List<String>
+)
+
+private data class GroupedVaultAccumulator(
+    var deviceId: String = "",
+    var title: String = "",
+    var category: String = "",
+    val ips: MutableList<String> = mutableListOf(),
+    val credentialPairs: MutableList<VaultCredentialPair> = mutableListOf(),
+    val notesParts: MutableList<String> = mutableListOf(),
+    val firstRowIndex: Int
 )
 
 /**
@@ -47,10 +92,32 @@ data class MappedCsvVaultRow(
  *   `Title` -> title, `Group` -> category, `URL` -> host,
  *   `Username` -> username, `Password` -> password, `Notes` -> notes.
  * - **IT Toolkit / Persian custom CSV**:
- *   Matches Persian & English synonyms (e.g., عنوان/نام, دسته‌بندی/گروه, آدرس/هاست/IP, نام کاربری, رمز عبور, توضیحات).
+ *   Matches Persian & English synonyms (e.g., عنوان/نام/نام دستگاه, دسته‌بندی/گروه, آدرس/هاست/IP,
+ *   نام کاربری, رمز عبور, رمز قبلی/old pass, توضیحات, device_id, credentials_json).
+ *   Automatically groups flat multi-row devices and optional `credentials_json` entries by
+ *   normalized `device_id` or `device_name`.
  */
 object CsvVaultParser {
     const val UTF8_BOM = "\uFEFF"
+
+    private val moshi by lazy { UpdateApi.createMoshi() }
+    private val mapAnyAdapter by lazy {
+        val type = Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
+        moshi.adapter<Map<String, Any?>>(type)
+    }
+    private val listMapAnyAdapter by lazy {
+        val mapType = Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java)
+        val listType = Types.newParameterizedType(List::class.java, mapType)
+        moshi.adapter<List<Map<String, Any?>>>(listType)
+    }
+
+    private val jsonUserKeys = setOf("username", "user", "u", "login", "email", "user_name", "userid", "نام کاربری")
+    private val jsonPassKeys = setOf("password", "pass", "pwd", "p", "secret", "رمز عبور", "رمز")
+    private val jsonOldPassKeys = setOf(
+        "old_pass", "old pass", "oldpass", "old_password", "old password", "oldpassword",
+        "prev_pass", "prev pass", "previous_password", "previous password",
+        "old_pwd", "old pwd", "رمز قبلی", "پسورد قبلی", "گذرواژه قبلی"
+    )
 
     fun parseStream(inputStream: InputStream): Result<ParsedCsvTable> {
         return runCatching {
@@ -135,32 +202,162 @@ object CsvVaultParser {
         rows: List<List<String>>,
         mapping: VaultCsvColumnMapping
     ): List<MappedCsvVaultRow> {
-        return rows.mapIndexedNotNull { index, row ->
+        val grouped = LinkedHashMap<String, GroupedVaultAccumulator>()
+
+        rows.forEachIndexed { index, row ->
+            val rawDeviceId = mapping.deviceIdCol?.let { row.getOrNull(it) }.orEmpty().trim()
             val rawTitle = mapping.titleCol?.let { row.getOrNull(it) }.orEmpty().trim()
             val category = mapping.categoryCol?.let { row.getOrNull(it) }.orEmpty().trim()
-            val host = mapping.hostCol?.let { row.getOrNull(it) }.orEmpty().trim()
+            val rawHost = mapping.hostCol?.let { row.getOrNull(it) }.orEmpty().trim()
             val username = mapping.usernameCol?.let { row.getOrNull(it) }.orEmpty().trim()
             val password = mapping.passwordCol?.let { row.getOrNull(it) }.orEmpty()
+            val oldPassword = mapping.oldPasswordCol?.let { row.getOrNull(it) }.orEmpty().trim()
+            val rawCredentialsJson = mapping.credentialsJsonCol?.let { row.getOrNull(it) }.orEmpty().trim()
             val notes = mapping.notesCol?.let { row.getOrNull(it) }.orEmpty().trim()
 
-            if (rawTitle.isBlank() && host.isBlank() && username.isBlank() && password.isBlank()) {
-                return@mapIndexedNotNull null
+            if (
+                rawDeviceId.isBlank() &&
+                rawTitle.isBlank() &&
+                rawHost.isBlank() &&
+                username.isBlank() &&
+                password.isBlank() &&
+                oldPassword.isBlank() &&
+                rawCredentialsJson.isBlank() &&
+                notes.isBlank()
+            ) {
+                return@forEachIndexed
             }
 
-            val resolvedTitle = rawTitle
-                .ifBlank { host }
-                .ifBlank { username }
-                .ifBlank { "حساب شماره ${index + 1}" }
+            val groupKey = when {
+                rawDeviceId.isNotBlank() -> "id:${normalizeGroupKey(rawDeviceId)}"
+                rawTitle.isNotBlank() -> "name:${normalizeGroupKey(rawTitle)}"
+                else -> "row:$index"
+            }
+
+            val acc = grouped.getOrPut(groupKey) {
+                GroupedVaultAccumulator(firstRowIndex = index)
+            }
+
+            if (acc.deviceId.isBlank() && rawDeviceId.isNotBlank()) acc.deviceId = rawDeviceId
+            if (acc.title.isBlank() && rawTitle.isNotBlank()) acc.title = rawTitle
+            if (acc.category.isBlank() && category.isNotBlank()) acc.category = category
+
+            if (rawHost.isNotBlank()) {
+                acc.ips.addAll(splitHosts(rawHost))
+            }
+
+            if (username.isNotBlank() || password.isNotEmpty()) {
+                acc.credentialPairs.add(VaultCredentialPair(username = username, password = password))
+            }
+
+            if (rawCredentialsJson.isNotBlank()) {
+                val parsedCreds = parseCredentialsJson(rawCredentialsJson)
+                acc.credentialPairs.addAll(parsedCreds.pairs)
+                acc.notesParts.addAll(parsedCreds.oldPasswordNotes)
+            }
+
+            if (oldPassword.isNotBlank()) {
+                acc.notesParts.add(formatOldPasswordNote(oldPassword, username))
+            }
+
+            if (notes.isNotBlank()) {
+                acc.notesParts.add(notes)
+            }
+        }
+
+        return grouped.values.map { acc ->
+            val mergedIps = VaultEntryCodec.normalizeIps(acc.ips)
+            val mergedPairs = VaultEntryCodec.normalizeCredentialPairs(acc.credentialPairs)
+            val mergedNotes = VaultEntryCodec.mergeNotes(acc.notesParts)
+            val primaryPair = mergedPairs.firstOrNull()
+            val resolvedTitle = acc.title
+                .ifBlank { acc.deviceId }
+                .ifBlank { mergedIps.firstOrNull().orEmpty() }
+                .ifBlank { primaryPair?.username.orEmpty() }
+                .ifBlank { "حساب شماره ${acc.firstRowIndex + 1}" }
 
             MappedCsvVaultRow(
                 title = resolvedTitle,
-                category = category,
-                host = host,
-                username = username,
-                password = password,
-                notes = notes
+                category = acc.category,
+                host = mergedIps.joinToString(" | "),
+                username = primaryPair?.username.orEmpty(),
+                password = primaryPair?.password.orEmpty(),
+                notes = mergedNotes,
+                deviceId = acc.deviceId,
+                credentialPairs = mergedPairs,
+                ips = mergedIps
             )
         }
+    }
+
+    private fun normalizeGroupKey(raw: String): String =
+        raw.trim()
+            .lowercase(Locale.ROOT)
+            .replace(Regex("\\s+"), " ")
+
+    private fun splitHosts(rawHost: String): List<String> =
+        rawHost.split('|', '\n', '\r', ';')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+
+    private fun formatOldPasswordNote(oldPass: String, username: String): String {
+        val cleanOld = oldPass.trim()
+        val cleanUser = username.trim()
+        return if (cleanUser.isNotEmpty()) {
+            "old pass ($cleanUser): $cleanOld"
+        } else {
+            "old pass: $cleanOld"
+        }
+    }
+
+    private fun parseCredentialsJson(rawJson: String): ParsedCredentialsJsonResult {
+        val trimmed = rawJson.trim()
+        if (trimmed.isEmpty()) {
+            return ParsedCredentialsJsonResult(emptyList(), emptyList())
+        }
+        val maps: List<Map<String, Any?>> = when {
+            trimmed.startsWith("[") -> runCatching {
+                listMapAnyAdapter.fromJson(trimmed).orEmpty()
+            }.getOrDefault(emptyList())
+            trimmed.startsWith("{") -> runCatching {
+                listOfNotNull(mapAnyAdapter.fromJson(trimmed))
+            }.getOrDefault(emptyList())
+            else -> emptyList()
+        }
+
+        val pairs = mutableListOf<VaultCredentialPair>()
+        val oldNotes = mutableListOf<String>()
+
+        for (obj in maps) {
+            var user = ""
+            var pass = ""
+            var oldPass = ""
+            for ((rawKey, rawValue) in obj) {
+                if (rawValue == null) continue
+                val key = rawKey.trim().lowercase(Locale.ROOT)
+                val valueStr = anyValueToString(rawValue)
+                when {
+                    key in jsonOldPassKeys && oldPass.isEmpty() -> oldPass = valueStr.trim()
+                    key in jsonUserKeys && user.isEmpty() -> user = valueStr.trim()
+                    key in jsonPassKeys && pass.isEmpty() -> pass = valueStr
+                }
+            }
+            if (user.isNotEmpty() || pass.isNotEmpty()) {
+                pairs.add(VaultCredentialPair(username = user, password = pass))
+            }
+            if (oldPass.isNotEmpty()) {
+                oldNotes.add(formatOldPasswordNote(oldPass, user))
+            }
+        }
+
+        return ParsedCredentialsJsonResult(pairs = pairs, oldPasswordNotes = oldNotes)
+    }
+
+    private fun anyValueToString(value: Any): String = when (value) {
+        is String -> value
+        is Double -> if (value % 1.0 == 0.0) value.toLong().toString() else value.toString()
+        is Float -> if (value % 1.0f == 0.0f) value.toLong().toString() else value.toString()
+        else -> value.toString()
     }
 
     fun detectSourcePresetFa(headers: List<String>): String? {
@@ -224,7 +421,10 @@ object CsvVaultParser {
             } else {
                 when (ch) {
                     '"' -> {
-                        if (currentField.isEmpty()) {
+                        val isLeadingWhitespaceOnly = currentField.isEmpty() ||
+                            currentField.all { it == ' ' || (delimiter != '\t' && it == '\t') }
+                        if (isLeadingWhitespaceOnly) {
+                            currentField.clear()
                             inQuotes = true
                         } else {
                             currentField.append(ch)
@@ -264,7 +464,7 @@ object CsvVaultParser {
             for (kw in exactKeywords) {
                 headers.forEachIndexed { idx, h ->
                     if (idx !in used) {
-                        val norm = h.trim().lowercase()
+                        val norm = h.trim().lowercase(Locale.ROOT)
                         if (norm == kw) {
                             used.add(idx)
                             return idx
@@ -275,7 +475,7 @@ object CsvVaultParser {
             for (kw in partialKeywords) {
                 headers.forEachIndexed { idx, h ->
                     if (idx !in used) {
-                        val norm = h.trim().lowercase()
+                        val norm = h.trim().lowercase(Locale.ROOT)
                         if (!isIgnoredAuxHeader(norm) && norm.contains(kw)) {
                             used.add(idx)
                             return idx
@@ -286,8 +486,32 @@ object CsvVaultParser {
             return null
         }
 
+        // Match specialized columns first so partial checks (e.g. "pass", "name") cannot steal them.
+        val credentialsJsonCol = findMatch(
+            exactKeywords = listOf("credentials_json", "credentialsjson", "creds_json", "accounts_json", "credentials", "اطلاعات ورود"),
+            partialKeywords = listOf("credentials_json", "credentialsjson", "creds_json", "accounts_json")
+        )
+        val deviceIdCol = findMatch(
+            exactKeywords = listOf("device_id", "deviceid", "device id", "entry_id", "asset_id", "id", "شناسه دستگاه", "کد دستگاه"),
+            partialKeywords = listOf("device_id", "deviceid", "device id", "asset_id", "شناسه دستگاه", "کد دستگاه")
+        )
+        val oldPasswordCol = findMatch(
+            exactKeywords = listOf(
+                "old_pass", "old pass", "oldpass", "old_password", "old password", "oldpassword",
+                "previous_password", "previous password", "prev_pass", "prev pass",
+                "prev_password", "prev password", "old_pwd", "old pwd",
+                "رمز قبلی", "پسورد قبلی", "گذرواژه قبلی", "کلمه عبور قبلی"
+            )
+        )
         val titleCol = findMatch(
-            exactKeywords = listOf("title", "name", "عنوان", "نام", "سرویس", "service", "system", "account", "app")
+            exactKeywords = listOf(
+                "device_name", "devicename", "device name", "title", "name",
+                "عنوان", "نام", "نام دستگاه", "دستگاه", "device", "سرویس", "service", "system", "account", "app"
+            ),
+            partialKeywords = listOf(
+                "device_name", "devicename", "device name", "نام دستگاه",
+                "title", "عنوان", "سرویس", "service", "system", "account", "app"
+            )
         )
         val usernameCol = findMatch(
             exactKeywords = listOf("login_username", "username", "نام کاربری", "user", "login", "email", "userid", "کاربر", "یوزرنیم", "یوزر"),
@@ -313,7 +537,10 @@ object CsvVaultParser {
             hostCol = hostCol,
             usernameCol = usernameCol,
             passwordCol = passwordCol,
-            notesCol = notesCol
+            notesCol = notesCol,
+            deviceIdCol = deviceIdCol,
+            credentialsJsonCol = credentialsJsonCol,
+            oldPasswordCol = oldPasswordCol
         )
     }
 }
