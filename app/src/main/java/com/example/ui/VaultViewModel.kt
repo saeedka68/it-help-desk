@@ -15,6 +15,7 @@ import com.example.data.VaultSyncResult
 import com.example.data.local.AppDatabase
 import com.example.data.local.AppPreferences
 import com.example.data.local.AppSettings
+import com.example.data.local.CsvImportMetaSummary
 import com.example.data.local.CsvVaultParser
 import com.example.data.local.DuplicateGroup
 import com.example.data.local.JsonVaultParseResult
@@ -963,17 +964,24 @@ class VaultViewModel(application: Application) : AndroidViewModel(application) {
     fun importPreparedCsvRows(
         rows: List<VaultImportPreparedRow>,
         parserSkippedReasons: List<String> = emptyList(),
+        parserMeta: CsvImportMetaSummary? = null,
         onResult: (Result<WorkspaceImportApplySummary>) -> Unit
     ) {
         viewModelScope.launch {
             val res = repository.applyPreparedVaultImport(rows)
+            val extraReasons = parserMeta?.reasons ?: parserSkippedReasons
+            val extraSkippedCount = parserMeta?.skippedRowsCount ?: parserSkippedReasons.size
+            val extraPartialCount = parserMeta?.partialRowsCount ?: 0
+            val extraMergedDevicesCount = parserMeta?.mergedDevicesCount ?: 0
             val enriched = res.map { summary ->
-                if (parserSkippedReasons.isEmpty()) {
+                if (extraReasons.isEmpty() && extraSkippedCount == 0 && extraPartialCount == 0 && extraMergedDevicesCount == 0) {
                     summary
                 } else {
                     summary.copy(
-                        skippedCount = summary.skippedCount + parserSkippedReasons.size,
-                        skippedReasons = parserSkippedReasons + summary.skippedReasons
+                        skippedCount = summary.skippedCount + extraSkippedCount,
+                        skippedReasons = extraReasons + summary.skippedReasons,
+                        partialRowsCount = summary.partialRowsCount + extraPartialCount,
+                        mergedDevicesCount = summary.mergedDevicesCount + extraMergedDevicesCount
                     )
                 }
             }

@@ -117,6 +117,7 @@ import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.data.local.AppSettings
+import com.example.data.local.CsvImportMetaSummary
 import com.example.data.local.CsvVaultParser
 import com.example.data.local.DuplicateGroup
 import com.example.data.local.ImportConflictResolution
@@ -1166,14 +1167,19 @@ fun CsvImportMappingDialog(
     onConfirmImport: (List<MappedCsvVaultRow>) -> Unit,
     existingEntries: List<VaultEntryEntity> = emptyList(),
     onConfirmPreparedImport: ((List<VaultImportPreparedRow>) -> Unit)? = null,
-    onConfirmPreparedImportWithMeta: ((List<VaultImportPreparedRow>, List<String>) -> Unit)? = null
+    onConfirmPreparedImportWithMeta: ((List<VaultImportPreparedRow>, List<String>) -> Unit)? = null,
+    onConfirmPreparedImportWithSummary: ((List<VaultImportPreparedRow>, CsvImportMetaSummary) -> Unit)? = null
 ) {
     val cloudTokens = LocalCloudTokens.current
     val accent = cloudTokens.navVaultAccent
 
     var mapping by remember(table) { mutableStateOf(table.suggestedMapping) }
     val mappingResult = remember(table, mapping) {
-        CsvVaultParser.applyMappingWithSummary(table.rows, mapping)
+        CsvVaultParser.applyMappingWithSummary(
+            rows = table.rows,
+            mapping = mapping,
+            usedPositionalThreeColumnFallback = table.usedPositionalFallback
+        )
     }
     val mappedPreview = mappingResult.rows
     val detectedPreset = remember(table.headers) {
@@ -1193,12 +1199,28 @@ fun CsvImportMappingDialog(
     val parserMetaReasons = remember(mappingResult) {
         buildList {
             mappingResult.skippedRows.forEach { skipped ->
-                add("ردیف ${skipped.rowNumber}: ${skipped.reasonFa}")
+                add(skipped.reasonFa)
+            }
+            mappingResult.partialRows.forEach { partial ->
+                if (partial.reasonFa !in mappingResult.warnings) {
+                    add(partial.reasonFa)
+                }
             }
             addAll(mappingResult.warnings)
-        }
+        }.distinct()
     }
-    val hasPreparedHandler = onConfirmPreparedImportWithMeta != null || onConfirmPreparedImport != null
+    val parserMetaSummary = remember(mappingResult, parserMetaReasons) {
+        CsvImportMetaSummary(
+            skippedRowsCount = mappingResult.skippedRows.size,
+            partialRowsCount = mappingResult.partialRows.size,
+            mergedDevicesCount = mappingResult.mergedDevicesCount,
+            reasons = parserMetaReasons
+        )
+    }
+    val hasPreparedHandler =
+        onConfirmPreparedImportWithSummary != null ||
+            onConfirmPreparedImportWithMeta != null ||
+            onConfirmPreparedImport != null
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1230,17 +1252,28 @@ fun CsvImportMappingDialog(
                         Text(
                             text = buildString {
                                 append("${table.rows.size} ردیف خام و ${table.headers.size} ستون (جداکننده: «${if (table.detectedDelimiter == '\t') "Tab" else table.detectedDelimiter}»).")
-                                append("\nنتیجه گروه‌بندی: ${mappedPreview.size} دستگاه، ${mappingResult.totalCredentialsCount} حساب کاربری")
-                                if (mappingResult.mergedCredentialsCount > 0) {
-                                    append(" (${mappingResult.mergedCredentialsCount} حساب ادغام‌شده)")
+                                append("\nنتیجه تجزیه: ${mappingResult.devices.size} دستگاه، ${mappingResult.totalUsersCount} کاربر، ${mappingResult.totalPasswordsCount} رمز عبور")
+                                if (mappingResult.mergedDevicesCount > 0) {
+                                    append(" (${mappingResult.mergedDevicesCount} ادغام دستگاه)")
                                 }
-                                if (mappingResult.skippedRows.isNotEmpty()) {
-                                    append("، ${mappingResult.skippedRows.size} ردیف ردشده")
+                                if (mappingResult.skippedRows.isNotEmpty() || mappingResult.partialRows.isNotEmpty()) {
+                                    append("، ${mappingResult.skippedRows.size} ردشده / ${mappingResult.partialRows.size} ناقص")
                                 }
                                 append(". همه رمزها با Keystore رمزنگاری می‌شوند.")
                             },
                             style = MaterialTheme.typography.bodySmall
                         )
+                        if (table.usedHeaderlessFallback || table.usedPositionalFallback) {
+                            Text(
+                                text = when {
+                                    table.usedHeaderlessFallback -> "تشخیص خودکار: فایل ۳ ستونه بدون سرستون (RTL/LTR)"
+                                    else -> "تشخیص خودکار: چیدمان ۳ ستونه بر اساس محتوا (RTL/LTR)"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = accent
+                            )
+                        }
                         if (!detectedPreset.isNullOrBlank()) {
                             Text(
                                 text = "فرمت شناسایی‌شده: $detectedPreset",
@@ -1253,7 +1286,7 @@ fun CsvImportMappingDialog(
                 }
 
                 CsvFieldMapperRow(
-                    fieldLabel = "عنوان / نام سرویس",
+                    fieldLabel = "اطلاعات / نام دستگاه (device_info)",
                     headers = table.headers,
                     selectedCol = mapping.titleCol,
                     onSelect = { mapping = mapping.copy(titleCol = it) }
@@ -1385,9 +1418,24 @@ fun CsvImportMappingDialog(
                                     style = MaterialTheme.typography.bodySmall
                                 )
                             }
-                            if (previewCreds.isNotEmpty()) {
+                            val deviceModel = first.deviceEntry
+                            if (deviceModel != null && deviceModel.users.isNotEmpty()) {
+                                val userSummary = deviceModel.users.joinToString("، ") { u ->
+                                    val label = u.username.ifBlank { "عمومی" }
+                                    "$label (${u.passwords.size} رمز)"
+                                }
+                                val totalDevicePwds = deviceModel.users.sumOf { it.passwords.size }
+                                Text(
+                                    "کاربران (${deviceModel.users.size}): $userSummary",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                                Text(
+                                    "مجموع رمزهای این دستگاه: $totalDevicePwds",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            } else if (previewCreds.isNotEmpty()) {
                                 val userSummary = previewCreds.joinToString("، ") { pair ->
-                                    pair.username.ifBlank { "(بدون نام کاربری)" }
+                                    pair.username.ifBlank { "عمومی" }
                                 }
                                 Text(
                                     "کاربران (${previewCreds.size}): $userSummary",
@@ -1411,6 +1459,8 @@ fun CsvImportMappingDialog(
                 enabled = mappedPreview.isNotEmpty(),
                 onClick = {
                     when {
+                        onConfirmPreparedImportWithSummary != null ->
+                            onConfirmPreparedImportWithSummary(preparedRows, parserMetaSummary)
                         onConfirmPreparedImportWithMeta != null ->
                             onConfirmPreparedImportWithMeta(preparedRows, parserMetaReasons)
                         onConfirmPreparedImport != null ->
@@ -1421,8 +1471,8 @@ fun CsvImportMappingDialog(
                 },
                 modifier = Modifier.testTag("confirm_csv_import_btn")
             ) {
-                val buttonLabel = if (mappingResult.totalCredentialsCount > mappedPreview.size) {
-                    "ورود ${mappedPreview.size} دستگاه (${mappingResult.totalCredentialsCount} حساب)"
+                val buttonLabel = if (mappingResult.totalPasswordsCount > 0) {
+                    "ورود ${mappedPreview.size} دستگاه (${mappingResult.totalUsersCount} کاربر، ${mappingResult.totalPasswordsCount} رمز)"
                 } else {
                     "ورود ${mappedPreview.size} دستگاه"
                 }
@@ -1538,9 +1588,9 @@ fun CsvImportSummaryDialog(
                             fontWeight = FontWeight.Bold,
                             color = accent
                         )
-                        if (summary.mergedCount > 0) {
+                        if (summary.mergedCount > 0 || summary.mergedDevicesCount > 0) {
                             Text(
-                                text = "دستگاه‌های ادغام‌شده با موجود: ${summary.mergedCount} مورد",
+                                text = "دستگاه‌های ادغام‌شده: ${summary.mergedCount + summary.mergedDevicesCount} مورد",
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
@@ -1550,14 +1600,19 @@ fun CsvImportSummaryDialog(
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
-                        if (summary.totalCredentialsCount > 0 || summary.mergedCredentialsCount > 0) {
+                        Text(
+                            text = "مجموع کاربران: ${summary.totalUsersCount} | مجموع رمزها: ${summary.totalPasswordsCount}",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium
+                        )
+                        if (summary.partialRowsCount > 0) {
                             Text(
-                                text = "مجموع حساب‌های کاربری: ${summary.totalCredentialsCount} (ادغام‌شده: ${summary.mergedCredentialsCount})",
+                                text = "ردیف‌های ناقص (بازیابی‌شده): ${summary.partialRowsCount} مورد",
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
                         Text(
-                            text = "موارد ردشده / هشدارها: ${summary.skippedCount} مورد",
+                            text = "ردیف‌های ردشده: ${summary.skippedCount} مورد",
                             style = MaterialTheme.typography.bodySmall
                         )
                         Text(

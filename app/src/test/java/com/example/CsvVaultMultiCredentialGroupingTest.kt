@@ -354,4 +354,169 @@ class CsvVaultMultiCredentialGroupingTest {
         assertEquals(1, aliasResult.rows.size)
         assertEquals(2, aliasResult.rows[0].effectiveCredentialPairs.size)
     }
+
+    @Test
+    fun `stateful block parser handles arbitrary devices addresses users and unbounded duplicate passwords`() {
+        val csv = "\uFEFFpassword,username,device_info\n" +
+            ",,Core Switch 01\n" +
+            ",,10.0.0.1\n" +
+            ",,https://10.0.0.2:8443/admin\n" +
+            ",,2001:db8::10\n" +
+            ",,core-sw.corp.local:2222\n" +
+            "PassNew#1,admin,\n" +
+            "PassOld#0,,\n" +
+            "PassNew#1,,\n" +
+            "PassOld#2,,\n" +
+            "PassOld#3,,\n" +
+            "PassOld#4,,\n" +
+            "Bkp#1,backup,\n" +
+            "Bkp#2,,\n" +
+            ",,\n" +
+            ",,\n" +
+            ",,\n" +
+            ",,Edge Firewall\n" +
+            "PreUser#1,,\n" +
+            "PreUser#2,,\n" +
+            "Fw#1,fwadmin,\n" +
+            ",,Rack Server Zero\n"
+
+        val parsed = CsvVaultParser.parseText(csv).getOrThrow()
+        assertEquals(',', parsed.detectedDelimiter)
+        val res = CsvVaultParser.applyMappingWithSummary(parsed.rows, parsed.suggestedMapping)
+
+        assertEquals(3, res.devices.size)
+        assertEquals(3, res.skippedRows.size) // 3 blank separator rows
+        assertEquals(0, res.mergedDevicesCount)
+
+        val sw = res.devices[0]
+        assertEquals("Core Switch 01", sw.name)
+        assertEquals(
+            listOf("10.0.0.1", "https://10.0.0.2:8443/admin", "2001:db8::10", "core-sw.corp.local:2222"),
+            sw.addresses
+        )
+        assertEquals(2, sw.users.size)
+        assertEquals("admin", sw.users[0].username)
+        assertEquals(
+            listOf("PassNew#1", "PassOld#0", "PassNew#1", "PassOld#2", "PassOld#3", "PassOld#4"),
+            sw.users[0].passwords
+        )
+        assertEquals("backup", sw.users[1].username)
+        assertEquals(listOf("Bkp#1", "Bkp#2"), sw.users[1].passwords)
+
+        // Firewall: passwords before any username go to default/general user group (never leaked from backup).
+        val fw = res.devices[1]
+        assertEquals("Edge Firewall", fw.name)
+        assertEquals(0, fw.addresses.size)
+        assertEquals(2, fw.users.size)
+        assertEquals("", fw.users[0].username)
+        assertEquals(listOf("PreUser#1", "PreUser#2"), fw.users[0].passwords)
+        assertEquals("fwadmin", fw.users[1].username)
+        assertEquals(listOf("Fw#1"), fw.users[1].passwords)
+
+        // Row 22 has 0 addresses and 0 users.
+        val zero = res.devices[2]
+        assertEquals("Rack Server Zero", zero.name)
+        assertEquals(0, zero.addresses.size)
+        assertEquals(0, zero.users.size)
+
+        assertEquals(4, res.totalUsersCount)
+        assertEquals(11, res.totalPasswordsCount)
+        assertEquals(1, res.partialRows.size)
+    }
+
+    @Test
+    fun `positional and headerless 3-column fallback works in both RTL and LTR visual orders`() {
+        // Headerless RTL order: (password, username, device_info)
+        val headerlessRtl = ",,Core Switch A\n" +
+            ",,10.10.0.1\n" +
+            "S3cr3t!1,admin,\n" +
+            "S3cr3t!0,,\n" +
+            "Root!9,root,\n"
+        val parsedRtl = CsvVaultParser.parseText(headerlessRtl).getOrThrow()
+        assertTrue(parsedRtl.usedHeaderlessFallback)
+        assertTrue(parsedRtl.usedPositionalFallback)
+        assertEquals(0, parsedRtl.suggestedMapping.passwordCol)
+        assertEquals(1, parsedRtl.suggestedMapping.usernameCol)
+        assertEquals(2, parsedRtl.suggestedMapping.titleCol)
+        val resRtl = CsvVaultParser.applyMappingWithSummary(
+            parsedRtl.rows,
+            parsedRtl.suggestedMapping,
+            parsedRtl.usedPositionalFallback
+        )
+        assertEquals(1, resRtl.devices.size)
+        assertEquals("Core Switch A", resRtl.devices[0].name)
+        assertEquals(listOf("10.10.0.1"), resRtl.devices[0].addresses)
+        assertEquals(2, resRtl.totalUsersCount)
+        assertEquals(3, resRtl.totalPasswordsCount)
+
+        // Generic headers LTR order: (device_info, username, password)
+        val genericLtr = "col1;col2;col3\n" +
+            "Branch Firewall;admin;Fw!Pass#1\n" +
+            "https://192.168.10.1:443;;Fw!Old#0\n" +
+            "Branch Switch;noc;Sw!Pass#2\n"
+        val parsedLtr = CsvVaultParser.parseText(genericLtr).getOrThrow()
+        assertEquals(';', parsedLtr.detectedDelimiter)
+        assertTrue(parsedLtr.usedPositionalFallback)
+        assertEquals(0, parsedLtr.suggestedMapping.titleCol)
+        assertEquals(1, parsedLtr.suggestedMapping.usernameCol)
+        assertEquals(2, parsedLtr.suggestedMapping.passwordCol)
+        val resLtr = CsvVaultParser.applyMappingWithSummary(parsedLtr.rows, parsedLtr.suggestedMapping)
+        assertEquals(2, resLtr.devices.size)
+        assertEquals(listOf("https://192.168.10.1:443"), resLtr.devices[0].addresses)
+        assertEquals(listOf("Fw!Pass#1", "Fw!Old#0"), resLtr.devices[0].users[0].passwords)
+        assertEquals(listOf("Sw!Pass#2"), resLtr.devices[1].users[0].passwords)
+    }
+
+    @Test
+    fun `leading orphan address creates placeholder device and duplicate device blocks merge losslessly`() {
+        val csv = """
+            device_info,username,password
+            172.16.10.5,ops,Orphan#1
+            [fe80::1]:22,,Orphan#2
+            "Core NAS
+            10.20.30.40",admin,Nas#1
+            ,,Nas#1
+            Other Device,user1,Oth#1
+            core nas,admin,Nas#2
+            10.20.30.41,backup,Bkp#1
+        """.trimIndent()
+        val parsed = CsvVaultParser.parseText(csv).getOrThrow()
+        val res = CsvVaultParser.applyMappingWithSummary(parsed.rows, parsed.suggestedMapping)
+
+        assertEquals(3, res.devices.size)
+        assertEquals(1, res.mergedDevicesCount)
+        assertTrue(res.partialRows.isNotEmpty())
+
+        val placeholder = res.devices[0]
+        assertTrue(placeholder.name.startsWith("دستگاه بدون نام"))
+        assertEquals(listOf("172.16.10.5", "[fe80::1]:22"), placeholder.addresses)
+        assertEquals(listOf("Orphan#1", "Orphan#2"), placeholder.users[0].passwords)
+
+        val nas = res.devices[1]
+        assertEquals("Core NAS", nas.name)
+        assertEquals(listOf("10.20.30.40", "10.20.30.41"), nas.addresses)
+        assertEquals(2, nas.users.size)
+        // All 3 passwords for admin (including duplicate Nas#1!) are preserved in order.
+        assertEquals(listOf("Nas#1", "Nas#1", "Nas#2"), nas.users[0].passwords)
+        assertEquals(listOf("Bkp#1"), nas.users[1].passwords)
+
+        // Verify duplicate-preserving pair projection & JSON round-trip.
+        val pairs = res.rows[1].effectiveCredentialPairs
+        assertEquals(4, pairs.size)
+    }
+
+    @Test
+    fun `mixed single-cell device_info extracts both name and embedded addresses without dropping either`() {
+        val csv = "device_info\tusername\tpassword\n" +
+            "\"MikroTik Edge - 192.168.88.1 https://192.168.88.2:8443\"\tadmin\tMt!Pass1\n" +
+            "\t\tMt!Pass2\n"
+        val parsed = CsvVaultParser.parseText(csv).getOrThrow()
+        assertEquals('\t', parsed.detectedDelimiter)
+        val res = CsvVaultParser.applyMappingWithSummary(parsed.rows, parsed.suggestedMapping)
+        assertEquals(1, res.devices.size)
+        assertEquals("MikroTik Edge", res.devices[0].name)
+        assertTrue(res.devices[0].addresses.contains("192.168.88.1"))
+        assertTrue(res.devices[0].addresses.contains("https://192.168.88.2:8443"))
+        assertEquals(listOf("Mt!Pass1", "Mt!Pass2"), res.devices[0].users[0].passwords)
+    }
 }

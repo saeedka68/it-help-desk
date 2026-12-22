@@ -48,11 +48,17 @@ data class VaultImportPreparedRow(
     val resolution: ImportConflictResolution = ImportConflictResolution.SKIP,
     val deviceId: String = "",
     val credentialPairs: List<VaultCredentialPair> = emptyList(),
-    val ips: List<String> = emptyList()
+    val ips: List<String> = emptyList(),
+    val deviceEntry: DeviceEntry? = null,
+    val preserveDuplicatePasswords: Boolean = false
 ) {
     val effectiveCredentialPairs: List<VaultCredentialPair>
         get() = if (credentialPairs.isNotEmpty()) {
-            VaultEntryCodec.normalizeCredentialPairs(credentialPairs)
+            if (preserveDuplicatePasswords) {
+                VaultEntryCodec.cleanCredentialPairsPreservingDuplicates(credentialPairs)
+            } else {
+                VaultEntryCodec.normalizeCredentialPairs(credentialPairs)
+            }
         } else {
             val cleanUser = username.trim()
             if (cleanUser.isNotEmpty() || password.isNotEmpty()) {
@@ -109,12 +115,20 @@ data class WorkspaceImportApplySummary(
     val skippedCount: Int,
     val mergedCredentialsCount: Int = 0,
     val totalCredentialsCount: Int = 0,
-    val skippedReasons: List<String> = emptyList()
+    val skippedReasons: List<String> = emptyList(),
+    val totalUsersCount: Int = 0,
+    val totalPasswordsCount: Int = 0,
+    val partialRowsCount: Int = 0,
+    val mergedDevicesCount: Int = 0
 ) {
     val summaryFa: String
         get() = buildString {
             append("درون‌ریزی انجام شد: $insertedCount جدید، $replacedCount جایگزین، $mergedCount ادغام، $skippedCount رد شده")
-            if (mergedCredentialsCount > 0) {
+            if (totalUsersCount > 0 || totalPasswordsCount > 0) {
+                append(" ($totalUsersCount کاربر، $totalPasswordsCount رمز")
+                if (partialRowsCount > 0) append("، $partialRowsCount ردیف ناقص")
+                append(")")
+            } else if (mergedCredentialsCount > 0) {
                 append(" ($mergedCredentialsCount حساب ادغام‌شده)")
             }
             append(".")
@@ -1136,7 +1150,9 @@ object WorkspaceCsvJsonExchange {
                 resolution = ImportConflictResolution.SKIP,
                 deviceId = row.deviceId,
                 credentialPairs = effectivePairs,
-                ips = effectiveIps
+                ips = effectiveIps,
+                deviceEntry = row.deviceEntry,
+                preserveDuplicatePasswords = row.preserveDuplicatePasswords
             )
         }
     }

@@ -267,16 +267,27 @@ class VaultRepository(
             var skipped = 0
             var mergedCredentialsCount = 0
             var totalCredentialsCount = 0
+            var totalUsersCount = 0
+            var totalPasswordsCount = 0
             val skippedReasons = mutableListOf<String>()
+
+            fun countDistinctUsers(pairs: List<VaultCredentialPair>): Int {
+                if (pairs.isEmpty()) return 0
+                return pairs.map { it.username.trim().lowercase(java.util.Locale.ROOT) }.distinct().size
+            }
 
             for ((idx, row) in rows.withIndex()) {
                 val incomingIps = row.effectiveIps
                 val incomingPairs = row.effectiveCredentialPairs
+                val preserveDuplicates = row.preserveDuplicatePasswords
                 val primaryUser = incomingPairs.firstOrNull()?.username.orEmpty()
                 val existing = row.matchedExistingId?.let { workingExisting[it] }
 
                 if (existing == null) {
-                    val (primaryEnc, multiEnc) = VaultEntryCodec.encryptCredentialPairs(incomingPairs).getOrElse {
+                    val (primaryEnc, multiEnc) = VaultEntryCodec.encryptCredentialPairs(
+                        incomingPairs,
+                        preserveDuplicates = preserveDuplicates
+                    ).getOrElse {
                         return@withContext Result.failure(
                             IllegalStateException("خطا در رمزنگاری رمز عبور ردیف ${idx + 1} با Keystore.")
                         )
@@ -292,7 +303,10 @@ class VaultRepository(
                         createdAt = now + idx,
                         updatedAt = now + idx,
                         ipsJson = VaultEntryCodec.encodeIps(incomingIps),
-                        credentialsMetaJson = VaultEntryCodec.encodeCredentialsMeta(incomingPairs),
+                        credentialsMetaJson = VaultEntryCodec.encodeCredentialsMeta(
+                            incomingPairs,
+                            preserveDuplicates = preserveDuplicates
+                        ),
                         encryptedCredentialsJson = multiEnc
                     )
                     toWriteById[entity.id] = entity
@@ -300,6 +314,9 @@ class VaultRepository(
                     inserted++
                     totalCredentialsCount += incomingPairs.size
                     mergedCredentialsCount += (incomingPairs.size - 1).coerceAtLeast(0)
+                    totalUsersCount += row.deviceEntry?.users?.size ?: countDistinctUsers(incomingPairs)
+                    totalPasswordsCount += row.deviceEntry?.users?.sumOf { it.passwords.size }
+                        ?: incomingPairs.count { it.password.isNotEmpty() }
                 } else {
                     when (row.resolution) {
                         ImportConflictResolution.SKIP -> {
@@ -308,7 +325,10 @@ class VaultRepository(
                             skippedReasons.add("«$label»: تکراری با «${existing.title}» (حالت: رد کردن)")
                         }
                         ImportConflictResolution.REPLACE -> {
-                            val (primaryEnc, multiEnc) = VaultEntryCodec.encryptCredentialPairs(incomingPairs).getOrElse {
+                            val (primaryEnc, multiEnc) = VaultEntryCodec.encryptCredentialPairs(
+                                incomingPairs,
+                                preserveDuplicates = preserveDuplicates
+                            ).getOrElse {
                                 return@withContext Result.failure(
                                     IllegalStateException("خطا در رمزنگاری رمز عبور جایگزین ردیف ${idx + 1} با Keystore.")
                                 )
@@ -324,7 +344,10 @@ class VaultRepository(
                                 createdAt = existing.createdAt,
                                 updatedAt = now + idx,
                                 ipsJson = VaultEntryCodec.encodeIps(incomingIps),
-                                credentialsMetaJson = VaultEntryCodec.encodeCredentialsMeta(incomingPairs),
+                                credentialsMetaJson = VaultEntryCodec.encodeCredentialsMeta(
+                                    incomingPairs,
+                                    preserveDuplicates = preserveDuplicates
+                                ),
                                 encryptedCredentialsJson = multiEnc,
                                 attachmentsJson = existing.attachmentsJson
                             )
@@ -333,6 +356,9 @@ class VaultRepository(
                             replaced++
                             totalCredentialsCount += incomingPairs.size
                             mergedCredentialsCount += (incomingPairs.size - 1).coerceAtLeast(0)
+                            totalUsersCount += row.deviceEntry?.users?.size ?: countDistinctUsers(incomingPairs)
+                            totalPasswordsCount += row.deviceEntry?.users?.sumOf { it.passwords.size }
+                                ?: incomingPairs.count { it.password.isNotEmpty() }
                         }
                         ImportConflictResolution.MERGE -> {
                             val existingPairs = VaultEntryCodec.decryptCredentialPairs(existing).getOrElse {
@@ -343,11 +369,20 @@ class VaultRepository(
                             val mergedIps = VaultEntryCodec.normalizeIps(
                                 VaultEntryCodec.extractIps(existing) + incomingIps
                             )
-                            val mergedPairs = VaultEntryCodec.normalizeCredentialPairs(
-                                existingPairs + incomingPairs
-                            )
+                            val mergedPairs = if (preserveDuplicates) {
+                                VaultEntryCodec.cleanCredentialPairsPreservingDuplicates(
+                                    existingPairs + incomingPairs
+                                )
+                            } else {
+                                VaultEntryCodec.normalizeCredentialPairs(
+                                    existingPairs + incomingPairs
+                                )
+                            }
                             val mergedNotes = VaultEntryCodec.mergeNotes(listOf(existing.notes, row.notes))
-                            val (primaryEnc, multiEnc) = VaultEntryCodec.encryptCredentialPairs(mergedPairs).getOrElse {
+                            val (primaryEnc, multiEnc) = VaultEntryCodec.encryptCredentialPairs(
+                                mergedPairs,
+                                preserveDuplicates = preserveDuplicates
+                            ).getOrElse {
                                 return@withContext Result.failure(
                                     IllegalStateException("خطا در رمزنگاری حساب ادغام‌شده «${existing.title}» با Keystore.")
                                 )
@@ -363,7 +398,10 @@ class VaultRepository(
                                 createdAt = existing.createdAt,
                                 updatedAt = now + idx,
                                 ipsJson = VaultEntryCodec.encodeIps(mergedIps),
-                                credentialsMetaJson = VaultEntryCodec.encodeCredentialsMeta(mergedPairs),
+                                credentialsMetaJson = VaultEntryCodec.encodeCredentialsMeta(
+                                    mergedPairs,
+                                    preserveDuplicates = preserveDuplicates
+                                ),
                                 encryptedCredentialsJson = multiEnc,
                                 attachmentsJson = existing.attachmentsJson
                             )
@@ -372,6 +410,8 @@ class VaultRepository(
                             merged++
                             totalCredentialsCount += mergedPairs.size
                             mergedCredentialsCount += (mergedPairs.size - existingPairs.size).coerceAtLeast(0)
+                            totalUsersCount += countDistinctUsers(mergedPairs)
+                            totalPasswordsCount += mergedPairs.count { it.password.isNotEmpty() }
                         }
                     }
                 }
@@ -389,7 +429,9 @@ class VaultRepository(
                     skippedCount = skipped,
                     mergedCredentialsCount = mergedCredentialsCount,
                     totalCredentialsCount = totalCredentialsCount,
-                    skippedReasons = skippedReasons
+                    skippedReasons = skippedReasons,
+                    totalUsersCount = totalUsersCount,
+                    totalPasswordsCount = totalPasswordsCount
                 )
             )
         }

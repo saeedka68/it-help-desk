@@ -2611,10 +2611,11 @@ fun ITCommandsApp(
                 }
             },
             existingEntries = vaultUiState.entries,
-            onConfirmPreparedImportWithMeta = { preparedRows, parserReasons ->
+            onConfirmPreparedImportWithSummary = { preparedRows, metaSummary ->
                 vaultViewModel.importPreparedCsvRows(
                     rows = preparedRows,
-                    parserSkippedReasons = parserReasons
+                    parserSkippedReasons = metaSummary.reasons,
+                    parserMeta = metaSummary
                 ) { res ->
                     res.onSuccess { summary ->
                         showToastMessage(summary.summaryFa)

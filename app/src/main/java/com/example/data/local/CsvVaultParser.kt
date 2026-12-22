@@ -22,7 +22,9 @@ data class ParsedCsvTable(
     val rows: List<List<String>>,
     val detectedDelimiter: Char,
     val suggestedMapping: VaultCsvColumnMapping,
-    val detectedPresetLabelFa: String? = null
+    val detectedPresetLabelFa: String? = null,
+    val usedHeaderlessFallback: Boolean = false,
+    val usedPositionalFallback: Boolean = false
 )
 
 data class MappedCsvVaultRow(
@@ -34,11 +36,17 @@ data class MappedCsvVaultRow(
     val notes: String,
     val deviceId: String = "",
     val credentialPairs: List<VaultCredentialPair> = emptyList(),
-    val ips: List<String> = emptyList()
+    val ips: List<String> = emptyList(),
+    val deviceEntry: DeviceEntry? = null,
+    val preserveDuplicatePasswords: Boolean = false
 ) {
     val effectiveCredentialPairs: List<VaultCredentialPair>
         get() = if (credentialPairs.isNotEmpty()) {
-            VaultEntryCodec.normalizeCredentialPairs(credentialPairs)
+            if (preserveDuplicatePasswords) {
+                VaultEntryCodec.cleanCredentialPairsPreservingDuplicates(credentialPairs)
+            } else {
+                VaultEntryCodec.normalizeCredentialPairs(credentialPairs)
+            }
         } else {
             val cleanUser = username.trim()
             if (cleanUser.isNotEmpty() || password.isNotEmpty()) {
@@ -63,13 +71,26 @@ data class CsvSkippedRowReason(
     val reasonFa: String
 )
 
+data class CsvImportMetaSummary(
+    val skippedRowsCount: Int = 0,
+    val partialRowsCount: Int = 0,
+    val mergedDevicesCount: Int = 0,
+    val reasons: List<String> = emptyList()
+)
+
 data class CsvVaultMappingResult(
     val rows: List<MappedCsvVaultRow>,
     val totalDataRows: Int,
     val mergedCredentialsCount: Int,
     val totalCredentialsCount: Int,
     val skippedRows: List<CsvSkippedRowReason>,
-    val warnings: List<String> = emptyList()
+    val warnings: List<String> = emptyList(),
+    val devices: List<DeviceEntry> = emptyList(),
+    val totalUsersCount: Int = 0,
+    val totalPasswordsCount: Int = 0,
+    val partialRows: List<CsvSkippedRowReason> = emptyList(),
+    val mergedDevicesCount: Int = 0,
+    val usedPositionalThreeColumnFallback: Boolean = false
 )
 
 private data class ParsedCredentialsJsonResult(
@@ -78,15 +99,74 @@ private data class ParsedCredentialsJsonResult(
     val malformed: Boolean = false
 )
 
-private data class GroupedVaultAccumulator(
+private data class DeviceInfoTokens(
+    val names: List<String>,
+    val addresses: List<String>
+)
+
+private const val DEFAULT_GENERAL_USER_KEY = "__default_general_user__"
+
+private class StatefulUserAccumulator(
+    val username: String,
+    val passwords: MutableList<String> = mutableListOf()
+)
+
+private class StatefulDeviceAccumulator(
+    val deviceKey: String,
     var deviceId: String = "",
     var title: String = "",
     var category: String = "",
-    val ips: MutableList<String> = mutableListOf(),
-    val credentialPairs: MutableList<VaultCredentialPair> = mutableListOf(),
+    val addresses: MutableList<String> = mutableListOf(),
+    val addressKeys: MutableSet<String> = LinkedHashSet(),
+    val users: LinkedHashMap<String, StatefulUserAccumulator> = LinkedHashMap(),
     val notesParts: MutableList<String> = mutableListOf(),
-    val firstRowIndex: Int
-)
+    val firstRowIndex: Int,
+    val isPlaceholder: Boolean = false
+) {
+    var activeUserKey: String? = null
+
+    fun addAddress(raw: String) {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return
+        val matchKey = VaultEntryCodec.normalizeHostOrIpForMatch(trimmed)
+            .ifBlank { trimmed.lowercase(Locale.ROOT) }
+        if (addressKeys.add(matchKey)) {
+            addresses.add(trimmed)
+        }
+    }
+
+    fun selectOrCreateUser(rawUsername: String, normalizeKey: (String) -> String): StatefulUserAccumulator {
+        val clean = rawUsername.trim()
+        val key = if (clean.isEmpty()) DEFAULT_GENERAL_USER_KEY else normalizeKey(clean)
+        val existing = users[key]
+        if (existing != null) {
+            activeUserKey = key
+            return existing
+        }
+        val created = StatefulUserAccumulator(username = clean)
+        users[key] = created
+        activeUserKey = key
+        return created
+    }
+
+    fun appendPasswordToActive(password: String, normalizeKey: (String) -> String) {
+        if (password.isEmpty()) return
+        val target = activeUserKey?.let { users[it] } ?: selectOrCreateUser("", normalizeKey)
+        target.passwords.add(password)
+    }
+
+    fun appendUserAndPassword(rawUsername: String, password: String, normalizeKey: (String) -> String) {
+        val cleanUser = rawUsername.trim()
+        if (cleanUser.isNotEmpty()) {
+            val userAcc = selectOrCreateUser(cleanUser, normalizeKey)
+            if (password.isNotEmpty()) {
+                userAcc.passwords.add(password)
+            }
+        } else if (password.isNotEmpty()) {
+            appendPasswordToActive(password, normalizeKey)
+        }
+    }
+}
 
 /**
  * RFC 4180 CSV parser & writer for Credential Vault imports/exports.
@@ -209,14 +289,26 @@ object CsvVaultParser {
             return Result.failure(IllegalArgumentException("هیچ ردیف معتبری در فایل CSV یافت نشد."))
         }
 
-        val rawHeaders = allRecords[headerIdx]
-        // Keep explicit empty delimiter-separated rows (e.g. ",,,,") so the importer reports them as skipped.
-        val bodyRecords = allRecords.drop(headerIdx + 1).filter { row ->
+        val rawFirstRow = allRecords[headerIdx]
+        val remainingRecords = allRecords.drop(headerIdx + 1).filter { row ->
             row.any { it.isNotBlank() } || row.size > 1
         }
-        val columnCount = (listOf(rawHeaders) + bodyRecords).maxOf { it.size }.coerceAtLeast(rawHeaders.size)
-        val headers = (0 until columnCount).map { idx ->
-            cleanHeaderToken(rawHeaders.getOrNull(idx).orEmpty()).ifBlank { "ستون ${idx + 1}" }
+        val treatAsHeaderless = looksLikeHeaderlessThreeColumnFirstRow(rawFirstRow, remainingRecords)
+
+        val bodyRecords = if (treatAsHeaderless) {
+            (listOf(rawFirstRow) + remainingRecords).filter { row ->
+                row.any { it.isNotBlank() } || row.size > 1
+            }
+        } else {
+            remainingRecords
+        }
+        val columnCount = (listOf(rawFirstRow) + bodyRecords).maxOf { it.size }.coerceAtLeast(rawFirstRow.size)
+        val headers = if (treatAsHeaderless) {
+            (0 until columnCount).map { idx -> "ستون ${idx + 1}" }
+        } else {
+            (0 until columnCount).map { idx ->
+                cleanHeaderToken(rawFirstRow.getOrNull(idx).orEmpty()).ifBlank { "ستون ${idx + 1}" }
+            }
         }
 
         val dataRows = bodyRecords.map { row ->
@@ -227,13 +319,17 @@ object CsvVaultParser {
             return Result.failure(IllegalArgumentException("فایل فقط ردیف سرستون دارد و هیچ ردیف داده‌ای در آن نیست."))
         }
 
+        val (suggestedMapping, usedPositionalFallback) = suggestColumnMappingWithMeta(headers, dataRows)
+
         return Result.success(
             ParsedCsvTable(
                 headers = headers,
                 rows = dataRows,
                 detectedDelimiter = delimiter,
-                suggestedMapping = suggestColumnMapping(headers),
-                detectedPresetLabelFa = detectSourcePresetFa(headers)
+                suggestedMapping = suggestedMapping,
+                detectedPresetLabelFa = detectSourcePresetFa(headers),
+                usedHeaderlessFallback = treatAsHeaderless,
+                usedPositionalFallback = usedPositionalFallback
             )
         )
     }
@@ -273,18 +369,24 @@ object CsvVaultParser {
 
     fun applyMappingWithSummary(
         rows: List<List<String>>,
-        mapping: VaultCsvColumnMapping
+        mapping: VaultCsvColumnMapping,
+        usedPositionalThreeColumnFallback: Boolean = false
     ): CsvVaultMappingResult {
-        val grouped = LinkedHashMap<String, GroupedVaultAccumulator>()
+        val grouped = LinkedHashMap<String, StatefulDeviceAccumulator>()
         val titleToIdGroupKey = HashMap<String, String>()
         val ambiguousTitles = HashSet<String>()
         val skippedRows = mutableListOf<CsvSkippedRowReason>()
+        val partialRows = mutableListOf<CsvSkippedRowReason>()
         val warnings = mutableListOf<String>()
+
+        var activeDeviceKey: String? = null
+        var placeholderCounter = 0
+        var mergedDevicesCount = 0
 
         rows.forEachIndexed { index, row ->
             val lineNumber = index + 2 // 1-based CSV row index including header
             val rawDeviceId = mapping.deviceIdCol?.let { row.getOrNull(it) }.orEmpty().trim()
-            val rawTitle = mapping.titleCol?.let { row.getOrNull(it) }.orEmpty().trim()
+            val rawDeviceInfo = mapping.titleCol?.let { row.getOrNull(it) }.orEmpty().trim()
             val category = mapping.categoryCol?.let { row.getOrNull(it) }.orEmpty().trim()
             val rawHost = mapping.hostCol?.let { row.getOrNull(it) }.orEmpty().trim()
             val username = mapping.usernameCol?.let { row.getOrNull(it) }.orEmpty().trim()
@@ -295,7 +397,8 @@ object CsvVaultParser {
 
             if (
                 rawDeviceId.isBlank() &&
-                rawTitle.isBlank() &&
+                rawDeviceInfo.isBlank() &&
+                category.isBlank() &&
                 rawHost.isBlank() &&
                 username.isBlank() &&
                 password.isBlank() &&
@@ -312,58 +415,128 @@ object CsvVaultParser {
                 return@forEachIndexed
             }
 
-            val normDeviceId = if (rawDeviceId.isNotBlank()) normalizeIdKey(rawDeviceId) else ""
-            val normTitle = if (rawTitle.isNotBlank()) normalizeNameKey(rawTitle) else ""
-
-            val groupKey = when {
-                normDeviceId.isNotEmpty() -> {
-                    val idKey = "id:$normDeviceId"
-                    if (normTitle.isNotEmpty() && normTitle !in ambiguousTitles) {
-                        val existingIdForTitle = titleToIdGroupKey[normTitle]
-                        if (existingIdForTitle == null) {
-                            titleToIdGroupKey[normTitle] = idKey
-                        } else if (existingIdForTitle != idKey) {
-                            titleToIdGroupKey.remove(normTitle)
-                            ambiguousTitles.add(normTitle)
-                        }
-                    }
-                    idKey
-                }
-                normTitle.isNotEmpty() -> {
-                    // Link blank device_id continuation rows to the unique matching device_id group when unambiguous.
-                    val linkedIdKey = titleToIdGroupKey[normTitle]
-                    linkedIdKey ?: "name:$normTitle"
-                }
-                else -> "row:$index"
+            // Classify device_info into device name(s) vs IPv4/IPv6/URL/host:port/FQDN address(es).
+            val deviceInfoTokens = splitDeviceInfoTokens(rawDeviceInfo)
+            val resolvedRowName = deviceInfoTokens.names.joinToString(" ").trim()
+            val rowAddresses = buildList {
+                addAll(deviceInfoTokens.addresses)
+                if (rawHost.isNotBlank()) addAll(splitHosts(rawHost))
             }
 
-            val acc = grouped.getOrPut(groupKey) {
-                GroupedVaultAccumulator(firstRowIndex = index)
+            val normDeviceId = if (rawDeviceId.isNotBlank()) normalizeIdKey(rawDeviceId) else ""
+            val normTitle = if (resolvedRowName.isNotBlank()) normalizeNameKey(resolvedRowName) else ""
+
+            val acc: StatefulDeviceAccumulator = when {
+                normDeviceId.isNotEmpty() || normTitle.isNotEmpty() -> {
+                    val groupKey = when {
+                        normDeviceId.isNotEmpty() -> {
+                            val idKey = "id:$normDeviceId"
+                            if (normTitle.isNotEmpty() && normTitle !in ambiguousTitles) {
+                                val existingIdForTitle = titleToIdGroupKey[normTitle]
+                                if (existingIdForTitle == null) {
+                                    titleToIdGroupKey[normTitle] = idKey
+                                } else if (existingIdForTitle != idKey) {
+                                    titleToIdGroupKey.remove(normTitle)
+                                    ambiguousTitles.add(normTitle)
+                                }
+                            }
+                            idKey
+                        }
+                        else -> {
+                            // Link blank device_id continuation rows to the unique matching device_id group when unambiguous.
+                            val linkedIdKey = titleToIdGroupKey[normTitle]
+                            linkedIdKey ?: "name:$normTitle"
+                        }
+                    }
+
+                    val existing = grouped[groupKey]
+                    if (existing != null) {
+                        if (activeDeviceKey != null && activeDeviceKey != groupKey) {
+                            mergedDevicesCount++
+                        }
+                        activeDeviceKey = groupKey
+                        existing
+                    } else {
+                        val created = StatefulDeviceAccumulator(
+                            deviceKey = groupKey,
+                            firstRowIndex = index
+                        )
+                        grouped[groupKey] = created
+                        activeDeviceKey = groupKey
+                        created
+                    }
+                }
+                else -> {
+                    // Continuation row (address-only, user-only, password-only, or notes-only).
+                    val current = activeDeviceKey?.let { grouped[it] }
+                    if (current != null) {
+                        current
+                    } else {
+                        // Orphan data before any device name: create a placeholder/fallback device so nothing is lost.
+                        placeholderCounter++
+                        val placeholderKey = "placeholder:$placeholderCounter"
+                        val placeholderTitle = "دستگاه بدون نام $placeholderCounter"
+                        val created = StatefulDeviceAccumulator(
+                            deviceKey = placeholderKey,
+                            title = placeholderTitle,
+                            firstRowIndex = index,
+                            isPlaceholder = true
+                        )
+                        grouped[placeholderKey] = created
+                        activeDeviceKey = placeholderKey
+                        partialRows.add(
+                            CsvSkippedRowReason(
+                                rowNumber = lineNumber,
+                                reasonFa = "ردیف $lineNumber: پیش از تعریف نام دستگاه ثبت شده و به دستگاه موقت «$placeholderTitle» افزوده شد."
+                            )
+                        )
+                        created
+                    }
+                }
             }
 
             if (acc.deviceId.isBlank() && rawDeviceId.isNotBlank()) acc.deviceId = rawDeviceId
-            if (acc.title.isBlank() && rawTitle.isNotBlank()) acc.title = rawTitle
+            if ((acc.title.isBlank() || acc.isPlaceholder) && resolvedRowName.isNotBlank()) {
+                acc.title = resolvedRowName
+            }
             if (acc.category.isBlank() && category.isNotBlank()) acc.category = category
 
-            if (rawHost.isNotBlank()) {
-                acc.ips.addAll(splitHosts(rawHost))
+            rowAddresses.forEach { acc.addAddress(it) }
+
+            // Track passwords appearing before any username in the current device (placed into default/general user group).
+            val hasPassword = password.isNotBlank()
+            val passwordBeforeAnyUser = username.isBlank() && hasPassword && acc.activeUserKey == null
+            if (passwordBeforeAnyUser) {
+                partialRows.add(
+                    CsvSkippedRowReason(
+                        rowNumber = lineNumber,
+                        reasonFa = "ردیف $lineNumber: رمز عبور بدون نام کاربری در دستگاه «${acc.title.ifBlank { acc.deviceKey }}» در گروه کاربر پیش‌فرض ثبت شد."
+                    )
+                )
             }
 
-            if (username.isNotBlank() || password.isNotEmpty()) {
-                acc.credentialPairs.add(VaultCredentialPair(username = username, password = password))
+            if (username.isNotBlank() || hasPassword) {
+                acc.appendUserAndPassword(username, if (hasPassword) password else "", ::normalizeNameKey)
             }
 
             if (rawCredentialsJson.isNotBlank()) {
                 val parsedCreds = parseCredentialsJson(rawCredentialsJson)
                 if (parsedCreds.malformed) {
-                    warnings.add("ردیف $lineNumber: ستون credentials_json ساختار JSON معتبری نداشت.")
+                    val msg = "ردیف $lineNumber: ستون credentials_json ساختار JSON معتبری نداشت."
+                    warnings.add(msg)
+                    partialRows.add(CsvSkippedRowReason(rowNumber = lineNumber, reasonFa = msg))
                 }
-                acc.credentialPairs.addAll(parsedCreds.pairs)
+                parsedCreds.pairs.forEach { pair ->
+                    acc.appendUserAndPassword(pair.username, pair.password, ::normalizeNameKey)
+                }
                 acc.notesParts.addAll(parsedCreds.oldPasswordNotes)
             }
 
             if (oldPassword.isNotBlank()) {
-                acc.notesParts.add(formatOldPasswordNote(oldPassword, username))
+                val effectiveUserForOldPass = username.ifBlank {
+                    acc.activeUserKey?.let { acc.users[it]?.username }.orEmpty()
+                }
+                acc.notesParts.add(formatOldPasswordNote(oldPassword, effectiveUserForOldPass))
             }
 
             if (notes.isNotBlank()) {
@@ -371,30 +544,57 @@ object CsvVaultParser {
             }
         }
 
-        val mappedRows = grouped.values.map { acc ->
-            val mergedIps = VaultEntryCodec.normalizeIps(acc.ips)
-            val mergedPairs = VaultEntryCodec.normalizeCredentialPairs(acc.credentialPairs)
+        val devices = ArrayList<DeviceEntry>(grouped.size)
+        val mappedRows = ArrayList<MappedCsvVaultRow>(grouped.size)
+
+        for (acc in grouped.values) {
+            val mergedIps = acc.addresses.toList()
+            val userList = acc.users.values.map { userAcc ->
+                UserCredentials(
+                    username = userAcc.username,
+                    passwords = userAcc.passwords.toList()
+                )
+            }
             val mergedNotes = VaultEntryCodec.mergeNotes(acc.notesParts)
-            val primaryPair = mergedPairs.firstOrNull()
             val resolvedTitle = acc.title
                 .ifBlank { acc.deviceId }
                 .ifBlank { mergedIps.firstOrNull().orEmpty() }
-                .ifBlank { primaryPair?.username.orEmpty() }
+                .ifBlank { userList.firstOrNull()?.username.orEmpty() }
                 .ifBlank { "حساب شماره ${acc.firstRowIndex + 1}" }
 
-            MappedCsvVaultRow(
-                title = resolvedTitle,
-                category = acc.category,
-                host = mergedIps.joinToString(" | "),
-                username = primaryPair?.username.orEmpty(),
-                password = primaryPair?.password.orEmpty(),
-                notes = mergedNotes,
+            val deviceEntry = DeviceEntry(
+                deviceKey = acc.deviceKey,
                 deviceId = acc.deviceId,
-                credentialPairs = mergedPairs,
-                ips = mergedIps
+                name = resolvedTitle,
+                category = acc.category,
+                addresses = mergedIps,
+                users = userList,
+                notes = mergedNotes
+            )
+            devices.add(deviceEntry)
+
+            val allPairs = deviceEntry.toCredentialPairs()
+            val primaryPair = allPairs.firstOrNull()
+
+            mappedRows.add(
+                MappedCsvVaultRow(
+                    title = resolvedTitle,
+                    category = acc.category,
+                    host = mergedIps.joinToString(" | "),
+                    username = primaryPair?.username.orEmpty(),
+                    password = primaryPair?.password.orEmpty(),
+                    notes = mergedNotes,
+                    deviceId = acc.deviceId,
+                    credentialPairs = allPairs,
+                    ips = mergedIps,
+                    deviceEntry = deviceEntry,
+                    preserveDuplicatePasswords = true
+                )
             )
         }
 
+        val totalUsers = devices.sumOf { it.users.size }
+        val totalPasswords = devices.sumOf { dev -> dev.users.sumOf { it.passwords.size } }
         val totalCredentials = mappedRows.sumOf { it.effectiveCredentialPairs.size }
         val mergedCredentials = mappedRows.sumOf { (it.effectiveCredentialPairs.size - 1).coerceAtLeast(0) }
 
@@ -404,7 +604,13 @@ object CsvVaultParser {
             mergedCredentialsCount = mergedCredentials,
             totalCredentialsCount = totalCredentials,
             skippedRows = skippedRows,
-            warnings = warnings
+            warnings = warnings,
+            devices = devices,
+            totalUsersCount = totalUsers,
+            totalPasswordsCount = totalPasswords,
+            partialRows = partialRows,
+            mergedDevicesCount = mergedDevicesCount,
+            usedPositionalThreeColumnFallback = usedPositionalThreeColumnFallback
         )
     }
 
@@ -629,7 +835,323 @@ object CsvVaultParser {
         return records
     }
 
-    fun suggestColumnMapping(headers: List<String>): VaultCsvColumnMapping {
+    private val urlSchemeRegex = Regex("^(?:https?|ssh|rdp|sftp|ftp|telnet|vnc|tcp|udp|wss?|rtsp|snmp)://\\S+$", RegexOption.IGNORE_CASE)
+    private val embeddedUrlRegex = Regex("(?:https?|ssh|rdp|sftp|ftp|telnet|vnc|tcp|udp|wss?|rtsp|snmp)://\\S+", RegexOption.IGNORE_CASE)
+    private val ipv4Regex = Regex("^(?:(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)\\.){3}(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)(:\\d{1,5}|/\\d{1,2})?$")
+    private val embeddedIpv4Regex = Regex("(?<![\\w.])((?:25[0-5]|2[0-4]\\d|1?\\d?\\d)\\.){3}(?:25[0-5]|2[0-4]\\d|1?\\d?\\d)(?::\\d{1,5}|/\\d{1,2})?(?![\\w.])")
+    private val bracketedIpv6Regex = Regex("^\\[([0-9a-fA-F:]+)](?::(\\d{1,5}))?$")
+    private val embeddedBracketedIpv6Regex = Regex("\\[[0-9a-fA-F:]+](?::\\d{1,5})?")
+    private val hostPortRegex = Regex("^[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?:(\\d{1,5})(?:/\\S*)?$")
+    private val fqdnRegex = Regex("^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+(?:/\\S*)?$")
+    private val commonUserTokens = setOf(
+        "admin", "administrator", "root", "user", "operator", "backup", "readonly", "ro",
+        "guest", "sa", "postgres", "mysql", "cisco", "enable", "support", "manager",
+        "ops", "noc", "dev", "monitor", "audit", "auditor", "service", "svc", "superadmin"
+    )
+    private val deviceHintTokens = listOf(
+        "switch", "router", "server", "firewall", "rack", "nas", "esxi", "vcenter",
+        "ilo", "idrac", "mikrotik", "fortigate", "cisco", "pfsense", "vmware", "proxmox",
+        "camera", "nvr", "dvr", "ap", "wifi", "printer", "ups", "core", "edge", "branch",
+        "سوئیچ", "سوییچ", "روتر", "سرور", "فایروال", "رک", "دوربین", "دستگاه", "مودم", "چاپگر", "اکسس"
+    )
+    private val allKnownHeaderKeywords: Set<String> by lazy {
+        setOf(
+            "credentials_json", "credentialsjson", "creds_json", "accounts_json", "credentials", "اطلاعات ورود",
+            "device_id", "deviceid", "device id", "device-id", "entry_id", "asset_id", "شناسه دستگاه", "کد دستگاه", "آیدی دستگاه",
+            "old_pass", "old pass", "old-pass", "oldpass", "old_password", "old password", "password_old", "pass_old",
+            "previous_password", "previous_pass", "prev_pass", "prev_password", "old_pwd", "رمز قبلی", "پسورد قبلی", "گذرواژه قبلی",
+            "device_info", "device info", "device-info", "اطلاعات دستگاه", "مشخصات دستگاه", "نام و آدرس",
+            "device_name", "devicename", "device name", "device-name", "device_title", "server_name", "system_name",
+            "title", "name", "عنوان", "نام", "نام دستگاه", "دستگاه", "نام سرور", "نام سیستم", "device", "سرویس", "service",
+            "login_username", "username", "user_name", "login_name", "نام کاربری", "user", "login", "email", "userid", "کاربر", "یوزرنیم", "یوزر",
+            "login_password", "password", "pass_word", "رمز عبور", "کلمه عبور", "گذرواژه", "پسورد", "رمز", "pass", "pwd", "secret",
+            "login_uri", "website", "url", "host", "ip", "ips", "ip_address", "server_ip", "server", "address", "domain", "endpoint",
+            "آدرس", "هاست", "سرور", "آی‌پی", "ای پی", "folder", "group", "category", "vault", "tags", "type",
+            "دسته‌بندی", "دسته بندی", "دسته", "گروه", "بخش", "notes", "note", "توضیحات", "یادداشت", "شرح", "ملاحظات", "comment", "description", "remarks"
+        )
+    }
+
+    private fun isValidPort(portStr: String): Boolean {
+        val port = portStr.toIntOrNull() ?: return false
+        return port in 1..65535
+    }
+
+    private fun isValidIpv6Address(raw: String): Boolean {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return false
+        val bracketMatch = bracketedIpv6Regex.matchEntire(trimmed)
+        if (bracketMatch != null) {
+            val port = bracketMatch.groupValues[2]
+            if (port.isNotEmpty() && !isValidPort(port)) return false
+            return isValidPlainIpv6(bracketMatch.groupValues[1])
+        }
+        val withoutPrefix = trimmed.substringBefore('/')
+        if (withoutPrefix != trimmed) {
+            val prefix = trimmed.substringAfter('/').toIntOrNull() ?: return false
+            if (prefix !in 0..128) return false
+        }
+        val withoutZone = withoutPrefix.substringBefore('%')
+        return isValidPlainIpv6(withoutZone)
+    }
+
+    private fun isValidPlainIpv6(raw: String): Boolean {
+        val colonCount = raw.count { it == ':' }
+        if (colonCount < 2) return false
+        val parts = raw.split("::")
+        if (parts.size > 2) return false
+        fun validSegments(seg: String): Int {
+            if (seg.isEmpty()) return 0
+            val groups = seg.split(':')
+            var count = 0
+            for ((idx, g) in groups.withIndex()) {
+                if (g.isEmpty()) return -1
+                if (g.contains('.') && idx == groups.lastIndex && ipv4Regex.matches(g)) {
+                    count += 2
+                } else if (g.length in 1..4 && g.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+                    count += 1
+                } else {
+                    return -1
+                }
+            }
+            return count
+        }
+        return if (parts.size == 2) {
+            val left = validSegments(parts[0])
+            val right = validSegments(parts[1])
+            left >= 0 && right >= 0 && (left + right) < 8
+        } else {
+            validSegments(parts[0]) == 8
+        }
+    }
+
+    private fun isPureAddressToken(raw: String): Boolean {
+        val s = normalizeBaseDigitsOnly(raw).trim()
+        if (s.isEmpty() || s.any { it.isWhitespace() }) return false
+        if (urlSchemeRegex.matches(s)) return true
+        val ipv4Match = ipv4Regex.matchEntire(s)
+        if (ipv4Match != null) {
+            val suffix = ipv4Match.groupValues[1]
+            return when {
+                suffix.isEmpty() -> true
+                suffix.startsWith(":") -> isValidPort(suffix.removePrefix(":"))
+                suffix.startsWith("/") -> (suffix.removePrefix("/").toIntOrNull() ?: -1) in 0..32
+                else -> false
+            }
+        }
+        if (isValidIpv6Address(s)) return true
+        val hpMatch = hostPortRegex.matchEntire(s)
+        if (hpMatch != null && isValidPort(hpMatch.groupValues[1])) {
+            return true
+        }
+        if (fqdnRegex.matches(s)) {
+            val hostOnly = s.substringBefore('/')
+            val lastLabel = hostOnly.substringAfterLast('.')
+            if (lastLabel.length in 2..24 && lastLabel.all { it in 'a'..'z' || it in 'A'..'Z' }) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun normalizeBaseDigitsOnly(raw: String): String {
+        val sb = StringBuilder(raw.length)
+        for (ch in raw) {
+            when (ch) {
+                in '۰'..'۹' -> sb.append(('0'.code + (ch.code - '۰'.code)).toChar())
+                in '٠'..'٩' -> sb.append(('0'.code + (ch.code - '٠'.code)).toChar())
+                '\uFEFF', '\u200D', '\u200E', '\u200F' -> Unit
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString()
+    }
+
+    private fun splitDeviceInfoTokens(raw: String): DeviceInfoTokens {
+        if (raw.isBlank()) return DeviceInfoTokens(emptyList(), emptyList())
+        val names = mutableListOf<String>()
+        val addresses = mutableListOf<String>()
+
+        val lines = raw.split('\n', '\r', '|', ';')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+
+        for (line in lines) {
+            if (isPureAddressToken(line)) {
+                addresses.add(line)
+                continue
+            }
+
+            // Extract unambiguous embedded addresses (URL, IPv4[:port|/cidr], [IPv6][:port]) from mixed lines.
+            val extracted = mutableListOf<String>()
+            var remainder = line
+            for (regex in listOf(embeddedUrlRegex, embeddedBracketedIpv6Regex, embeddedIpv4Regex)) {
+                remainder = regex.replace(remainder) { match ->
+                    val token = match.value.trimEnd(',', '،', ')', ']')
+                    if (isPureAddressToken(token)) {
+                        extracted.add(token)
+                        " "
+                    } else {
+                        match.value
+                    }
+                }
+            }
+            if (extracted.isNotEmpty()) {
+                addresses.addAll(extracted)
+                val cleanName = remainder
+                    .trim()
+                    .replace(Regex("^[-–—,:،/\\s]+|[-–—,:،/\\s]+$"), "")
+                    .replace(Regex("\\s+"), " ")
+                if (cleanName.any { it.isLetterOrDigit() }) {
+                    names.add(cleanName)
+                }
+            } else {
+                names.add(line)
+            }
+        }
+
+        return DeviceInfoTokens(names = names, addresses = addresses)
+    }
+
+    private fun isKnownHeaderCell(raw: String): Boolean {
+        val norm = normalizeHeaderForMatch(raw)
+        if (norm.isEmpty()) return false
+        val loose = normalizeHeaderLoose(norm)
+        return norm in allKnownHeaderKeywords || loose in allKnownHeaderKeywords
+    }
+
+    private fun looksLikePasswordData(raw: String): Boolean {
+        val s = raw.trim()
+        if (s.length < 4 || s.contains(' ')) return false
+        val hasDigit = s.any { it.isDigit() }
+        val hasSymbol = s.any { !it.isLetterOrDigit() }
+        return (hasDigit && hasSymbol) || (s.length >= 6 && hasDigit && s.any { it.isLetter() })
+    }
+
+    private fun looksLikeHeaderlessThreeColumnFirstRow(
+        rawFirstRow: List<String>,
+        remainingRecords: List<List<String>>
+    ): Boolean {
+        if (rawFirstRow.size != 3) return false
+        if (rawFirstRow.any { isKnownHeaderCell(it) }) return false
+        val c0 = rawFirstRow[0].trim()
+        val c1 = rawFirstRow[1].trim()
+        val c2 = rawFirstRow[2].trim()
+        val hasBlankCell = c0.isEmpty() || c1.isEmpty() || c2.isEmpty()
+        val hasAddress = isPureAddressToken(c0) || isPureAddressToken(c1) || isPureAddressToken(c2)
+        val hasCommonUser = rawFirstRow.any { it.trim().lowercase(Locale.ROOT) in commonUserTokens }
+        val hasPasswordLike = rawFirstRow.any { looksLikePasswordData(it) }
+        return hasBlankCell || hasAddress || (hasCommonUser && hasPasswordLike) ||
+            (remainingRecords.isNotEmpty() && remainingRecords.all { it.size <= 3 } && hasPasswordLike)
+    }
+
+    private fun inferThreeColumnMapping(sampleRows: List<List<String>>): VaultCsvColumnMapping {
+        val rows = sampleRows.take(200)
+        if (rows.isEmpty()) {
+            return VaultCsvColumnMapping(passwordCol = 0, usernameCol = 1, titleCol = 2)
+        }
+
+        val deviceScores = DoubleArray(3)
+        val userScores = DoubleArray(3)
+        val passScores = DoubleArray(3)
+        val nonEmptyCounts = IntArray(3)
+        val distinctValues = Array(3) { HashSet<String>() }
+
+        for (row in rows) {
+            val vals = Array(3) { idx -> row.getOrNull(idx).orEmpty().trim() }
+            val nonEmptyIndices = (0..2).filter { vals[it].isNotEmpty() }
+            for (c in nonEmptyIndices) {
+                val v = vals[c]
+                val lower = v.lowercase(Locale.ROOT)
+                nonEmptyCounts[c]++
+                distinctValues[c].add(lower)
+
+                val tokens = splitDeviceInfoTokens(v)
+                if (tokens.addresses.isNotEmpty()) {
+                    deviceScores[c] += 8.0
+                }
+                if (deviceHintTokens.any { lower.contains(it) }) {
+                    deviceScores[c] += 4.5
+                }
+                if (v.contains(' ') && !looksLikePasswordData(v)) {
+                    deviceScores[c] += 2.0
+                }
+                if (v.any { it in '\u0600'..'\u06FF' } && !looksLikePasswordData(v)) {
+                    deviceScores[c] += 1.5
+                }
+
+                if (lower in commonUserTokens) {
+                    userScores[c] += 6.0
+                }
+                if (!v.contains(' ') && v.length in 2..32 && v.all { it.isLetterOrDigit() || it in "_-.@" } && !isPureAddressToken(v)) {
+                    userScores[c] += 1.5
+                    if (v.none { it.isDigit() } || v.contains('@')) {
+                        userScores[c] += 1.0
+                    }
+                }
+
+                if (looksLikePasswordData(v)) {
+                    passScores[c] += 4.5
+                }
+                if (v.any { !it.isLetterOrDigit() && it !in "._-@:/ " }) {
+                    passScores[c] += 3.0
+                }
+                if (!v.contains(' ') && !isPureAddressToken(v) && lower !in commonUserTokens) {
+                    passScores[c] += 1.0
+                }
+            }
+            // Password-only continuation row is a strong signal that the sole populated column is password.
+            if (nonEmptyIndices.size == 1) {
+                val solo = nonEmptyIndices[0]
+                if (!isPureAddressToken(vals[solo]) && vals[solo].lowercase(Locale.ROOT) !in commonUserTokens) {
+                    passScores[solo] += 2.5
+                }
+            }
+        }
+
+        // Density & repetition signals: passwords are usually densest; usernames repeat; device_info is sparsest.
+        val maxCount = nonEmptyCounts.maxOrNull()?.coerceAtLeast(1) ?: 1
+        for (c in 0..2) {
+            val density = nonEmptyCounts[c].toDouble() / maxCount.toDouble()
+            passScores[c] += density * 4.0
+            deviceScores[c] += (1.0 - density) * 2.5
+            if (nonEmptyCounts[c] >= 2 && distinctValues[c].size < nonEmptyCounts[c]) {
+                userScores[c] += 2.0
+            }
+        }
+
+        // Evaluate all 6 permutations of (deviceInfo, username, password) to pick the globally best assignment.
+        val permutations = listOf(
+            Triple(2, 1, 0), // RTL visual default: password, username, device_info
+            Triple(0, 1, 2), // LTR visual: device_info, username, password
+            Triple(0, 2, 1),
+            Triple(1, 0, 2),
+            Triple(1, 2, 0),
+            Triple(2, 0, 1)
+        )
+        var bestPerm = permutations.first()
+        var bestScore = Double.NEGATIVE_INFINITY
+        for (perm in permutations) {
+            val (devCol, usrCol, pwdCol) = perm
+            val score = deviceScores[devCol] + userScores[usrCol] + passScores[pwdCol]
+            if (score > bestScore + 1e-6) {
+                bestScore = score
+                bestPerm = perm
+            }
+        }
+        return VaultCsvColumnMapping(
+            titleCol = bestPerm.first,
+            usernameCol = bestPerm.second,
+            passwordCol = bestPerm.third
+        )
+    }
+
+    fun suggestColumnMapping(headers: List<String>, sampleRows: List<List<String>> = emptyList()): VaultCsvColumnMapping =
+        suggestColumnMappingWithMeta(headers, sampleRows).first
+
+    private fun suggestColumnMappingWithMeta(
+        headers: List<String>,
+        sampleRows: List<List<String>>
+    ): Pair<VaultCsvColumnMapping, Boolean> {
         val used = mutableSetOf<Int>()
         val ignoredNonCredentialTokens = listOf("totp", "otpauth", "reprompt", "favorite")
 
@@ -694,12 +1216,14 @@ object CsvVaultParser {
         )
         val titleCol = findMatch(
             exactKeywords = listOf(
+                "device_info", "device info", "device-info", "اطلاعات دستگاه", "مشخصات دستگاه", "نام و آدرس",
                 "device_name", "devicename", "device name", "device-name",
                 "device_title", "server_name", "system_name", "title", "name",
                 "عنوان", "نام", "نام دستگاه", "دستگاه", "نام سرور", "نام سیستم",
                 "device", "سرویس", "service", "system", "account", "app", "label"
             ),
             partialKeywords = listOf(
+                "device_info", "device info", "اطلاعات دستگاه", "مشخصات دستگاه",
                 "device_name", "devicename", "device name", "نام دستگاه",
                 "device_title", "server_name", "system_name", "نام سرور", "نام سیستم",
                 "title", "عنوان", "سرویس", "service", "system", "account", "app"
@@ -723,7 +1247,7 @@ object CsvVaultParser {
             exactKeywords = listOf("notes", "note", "توضیحات", "یادداشت", "شرح", "ملاحظات", "comment", "description", "remarks")
         )
 
-        return VaultCsvColumnMapping(
+        val baseMapping = VaultCsvColumnMapping(
             titleCol = titleCol,
             categoryCol = categoryCol,
             hostCol = hostCol,
@@ -734,5 +1258,25 @@ object CsvVaultParser {
             credentialsJsonCol = credentialsJsonCol,
             oldPasswordCol = oldPasswordCol
         )
+
+        // Positional fallback for 3-column layouts (password, username, device_info in any RTL/LTR order).
+        val noSpecializedCols = deviceIdCol == null &&
+            credentialsJsonCol == null &&
+            oldPasswordCol == null &&
+            categoryCol == null &&
+            notesCol == null
+        val isCoreIncomplete = titleCol == null || usernameCol == null || passwordCol == null
+        val isHostOnly3Col = hostCol != null && titleCol == null && usernameCol != null && passwordCol != null
+        if (
+            headers.size == 3 &&
+            detectSourcePresetFa(headers) == null &&
+            noSpecializedCols &&
+            isCoreIncomplete &&
+            !isHostOnly3Col
+        ) {
+            return inferThreeColumnMapping(sampleRows) to true
+        }
+
+        return baseMapping to false
     }
 }

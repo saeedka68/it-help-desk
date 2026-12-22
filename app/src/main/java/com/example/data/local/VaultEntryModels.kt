@@ -10,6 +10,38 @@ data class VaultCredentialPair(
     val password: String = ""
 )
 
+data class UserCredentials(
+    val username: String = "",
+    val passwords: List<String> = emptyList()
+)
+
+data class DeviceEntry(
+    val deviceKey: String = "",
+    val deviceId: String = "",
+    val name: String = "",
+    val category: String = "",
+    val addresses: List<String> = emptyList(),
+    val users: List<UserCredentials> = emptyList(),
+    val notes: String = ""
+) {
+    fun toCredentialPairs(): List<VaultCredentialPair> = buildList {
+        users.forEach { user ->
+            val cleanUser = user.username.trim()
+            if (user.passwords.isEmpty()) {
+                if (cleanUser.isNotEmpty()) {
+                    add(VaultCredentialPair(username = cleanUser, password = ""))
+                }
+            } else {
+                user.passwords.forEach { pwd ->
+                    if (cleanUser.isNotEmpty() || pwd.isNotEmpty()) {
+                        add(VaultCredentialPair(username = cleanUser, password = pwd))
+                    }
+                }
+            }
+        }
+    }
+}
+
 data class VaultCredentialMeta(
     val username: String = "",
     val hasPassword: Boolean = false
@@ -242,8 +274,27 @@ object VaultEntryCodec {
         return seen.toList()
     }
 
-    fun encodeCredentialsMeta(pairs: List<VaultCredentialPair>): String {
-        val clean = normalizeCredentialPairs(pairs)
+    fun cleanCredentialPairsPreservingDuplicates(pairs: List<VaultCredentialPair>): List<VaultCredentialPair> {
+        val result = ArrayList<VaultCredentialPair>(pairs.size)
+        for (pair in pairs) {
+            val cleanUser = pair.username.trim()
+            val cleanPass = pair.password
+            if (cleanUser.isNotEmpty() || cleanPass.isNotEmpty()) {
+                result.add(VaultCredentialPair(username = cleanUser, password = cleanPass))
+            }
+        }
+        return result
+    }
+
+    fun encodeCredentialsMeta(
+        pairs: List<VaultCredentialPair>,
+        preserveDuplicates: Boolean = false
+    ): String {
+        val clean = if (preserveDuplicates) {
+            cleanCredentialPairsPreservingDuplicates(pairs)
+        } else {
+            normalizeCredentialPairs(pairs)
+        }
         if (clean.isEmpty()) return "[]"
         val arr = JSONArray()
         clean.forEach { pair ->
@@ -287,8 +338,15 @@ object VaultEntryCodec {
         }
     }
 
-    fun encodeCredentialPairsPlainJson(pairs: List<VaultCredentialPair>): String {
-        val clean = normalizeCredentialPairs(pairs)
+    fun encodeCredentialPairsPlainJson(
+        pairs: List<VaultCredentialPair>,
+        preserveDuplicates: Boolean = false
+    ): String {
+        val clean = if (preserveDuplicates) {
+            cleanCredentialPairsPreservingDuplicates(pairs)
+        } else {
+            normalizeCredentialPairs(pairs)
+        }
         if (clean.isEmpty()) return "[]"
         val arr = JSONArray()
         clean.forEach { pair ->
@@ -302,7 +360,10 @@ object VaultEntryCodec {
         return arr.toString()
     }
 
-    fun decodeCredentialPairsPlainJson(rawJson: String): List<VaultCredentialPair> {
+    fun decodeCredentialPairsPlainJson(
+        rawJson: String,
+        preserveDuplicates: Boolean = true
+    ): List<VaultCredentialPair> {
         val trimmed = rawJson.trim()
         if (trimmed.isEmpty() || trimmed == "[]") return emptyList()
         return runCatching {
@@ -316,12 +377,23 @@ object VaultEntryCodec {
                     list.add(VaultCredentialPair(username = u, password = p))
                 }
             }
-            normalizeCredentialPairs(list)
+            if (preserveDuplicates) {
+                cleanCredentialPairsPreservingDuplicates(list)
+            } else {
+                normalizeCredentialPairs(list)
+            }
         }.getOrDefault(emptyList())
     }
 
-    fun encryptCredentialPairs(pairs: List<VaultCredentialPair>): Result<Pair<String, String>> {
-        val clean = normalizeCredentialPairs(pairs)
+    fun encryptCredentialPairs(
+        pairs: List<VaultCredentialPair>,
+        preserveDuplicates: Boolean = false
+    ): Result<Pair<String, String>> {
+        val clean = if (preserveDuplicates) {
+            cleanCredentialPairsPreservingDuplicates(pairs)
+        } else {
+            normalizeCredentialPairs(pairs)
+        }
         val primaryPlain = clean.firstOrNull()?.password.orEmpty()
         val primaryEncrypted = VaultCrypto.encryptLocal(primaryPlain).getOrElse {
             return Result.failure(it)
@@ -329,7 +401,7 @@ object VaultEntryCodec {
         val multiEncrypted = if (clean.isEmpty()) {
             ""
         } else {
-            val plainJson = encodeCredentialPairsPlainJson(clean)
+            val plainJson = encodeCredentialPairsPlainJson(clean, preserveDuplicates = preserveDuplicates)
             VaultCrypto.encryptLocal(plainJson).getOrElse {
                 return Result.failure(it)
             }
