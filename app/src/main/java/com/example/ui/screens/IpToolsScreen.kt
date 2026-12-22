@@ -154,6 +154,13 @@ fun IpToolsScreen(
     },
     onDeleteSavedDevice: (String) -> Unit = {},
     onSyncSavedDeviceFromVault: (deviceId: String, preferredIp: String?) -> Unit = { _, _ -> },
+    onBulkImportSavedDevicesFromVault: (List<com.example.data.VaultDeviceLinkOption>) -> Unit = {},
+    onStartBulkPing: (List<String>?) -> Unit = {},
+    onStopBulkPing: () -> Unit = {},
+    onPingSingleSavedDevice: (String) -> Unit = {},
+    onToggleBulkPingSelection: (String) -> Unit = {},
+    onSelectAllBulkPing: (List<String>) -> Unit = {},
+    onClearBulkPingSelection: () -> Unit = {},
     onCopyText: (String, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -200,7 +207,20 @@ fun IpToolsScreen(
                     }
                 },
                 onDeleteDevice = onDeleteSavedDevice,
-                onSyncFromVault = onSyncSavedDeviceFromVault
+                onSyncFromVault = onSyncSavedDeviceFromVault,
+                onBulkImportFromVault = onBulkImportSavedDevicesFromVault,
+                bulkPingRunning = uiState.bulkPingRunning,
+                bulkPingResults = uiState.bulkPingResults,
+                bulkPingCheckedIds = uiState.bulkPingCheckedIds,
+                bulkPingTotalTargets = uiState.bulkPingTotalTargets,
+                bulkPingCompletedTargets = uiState.bulkPingCompletedTargets,
+                bulkPingLastCheckedAt = uiState.bulkPingLastCheckedAt,
+                onStartBulkPing = onStartBulkPing,
+                onStopBulkPing = onStopBulkPing,
+                onPingSingleDevice = onPingSingleSavedDevice,
+                onToggleBulkPingSelection = onToggleBulkPingSelection,
+                onSelectAllBulkPing = onSelectAllBulkPing,
+                onClearBulkPingSelection = onClearBulkPingSelection
             )
         }
 

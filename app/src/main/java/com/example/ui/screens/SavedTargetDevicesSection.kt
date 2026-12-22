@@ -1,14 +1,21 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -17,35 +24,46 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.NetworkPing
+import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Router
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -63,9 +81,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,12 +97,17 @@ import com.example.data.SavedTargetDeviceRepository
 import com.example.data.VaultDeviceLinkOption
 import com.example.data.VaultLinkStatus
 import com.example.data.local.PersianCalendarUtils
+import com.example.data.network.DevicePingResult
+import com.example.data.network.DevicePingState
 import com.example.data.network.IpToolsEngine
 import com.example.ui.components.CloudFormHeaderBar
 import com.example.ui.components.CloudPillButton
 import com.example.ui.components.CloudSurfaceCard
 import com.example.ui.theme.CodeTextStyle
 import com.example.ui.theme.LocalCloudTokens
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 internal fun SavedTargetDevicesCard(
@@ -100,12 +126,27 @@ internal fun SavedTargetDevicesCard(
         onDone: (Result<Unit>) -> Unit
     ) -> Unit,
     onDeleteDevice: (String) -> Unit,
-    onSyncFromVault: (deviceId: String, preferredIp: String?) -> Unit
+    onSyncFromVault: (deviceId: String, preferredIp: String?) -> Unit,
+    onBulkImportFromVault: (List<VaultDeviceLinkOption>) -> Unit = {},
+    bulkPingRunning: Boolean = false,
+    bulkPingResults: Map<String, DevicePingResult> = emptyMap(),
+    bulkPingCheckedIds: Set<String> = emptySet(),
+    bulkPingTotalTargets: Int = 0,
+    bulkPingCompletedTargets: Int = 0,
+    bulkPingLastCheckedAt: Long? = null,
+    onStartBulkPing: (List<String>?) -> Unit = {},
+    onStopBulkPing: () -> Unit = {},
+    onPingSingleDevice: (String) -> Unit = {},
+    onToggleBulkPingSelection: (String) -> Unit = {},
+    onSelectAllBulkPing: (List<String>) -> Unit = {},
+    onClearBulkPingSelection: () -> Unit = {}
 ) {
     val cloudTokens = LocalCloudTokens.current
     var isExpanded by remember { mutableStateOf(true) }
     var searchQuery by remember { mutableStateOf("") }
     var showEditor by remember { mutableStateOf(false) }
+    var showBulkVaultPicker by remember { mutableStateOf(false) }
+    var selectionMode by remember { mutableStateOf(false) }
     var editingTarget by remember { mutableStateOf<SavedTargetDeviceDisplay?>(null) }
     var deleteCandidate by remember { mutableStateOf<SavedTargetDeviceDisplay?>(null) }
 
@@ -122,6 +163,15 @@ internal fun SavedTargetDevicesCard(
             }
         }
     }
+
+    val reachableCount = remember(savedDevices, bulkPingResults) {
+        savedDevices.count { bulkPingResults[it.device.id]?.state == DevicePingState.REACHABLE }
+    }
+    val unreachableCount = remember(savedDevices, bulkPingResults) {
+        savedDevices.count { bulkPingResults[it.device.id]?.state == DevicePingState.UNREACHABLE }
+    }
+    val hasAnyPingResult = reachableCount > 0 || unreachableCount > 0 || bulkPingRunning
+    val effectiveSelectionMode = selectionMode || bulkPingCheckedIds.isNotEmpty()
 
     CloudSurfaceCard(
         cornerRadius = 26.dp,
@@ -248,6 +298,120 @@ internal fun SavedTargetDevicesCard(
                 )
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Action bar: Bulk Ping, Multi-select toggle, and Bulk Import from Password Manager
+                    if (savedDevices.isNotEmpty() || vaultLinkOptions.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (savedDevices.isNotEmpty()) {
+                                if (bulkPingRunning) {
+                                    CloudPillButton(
+                                        text = "توقف",
+                                        icon = Icons.Rounded.Stop,
+                                        isCompact = true,
+                                        containerColor = MaterialTheme.colorScheme.error,
+                                        contentColor = MaterialTheme.colorScheme.onError,
+                                        onClick = onStopBulkPing,
+                                        modifier = Modifier.testTag("stop_bulk_ping_btn")
+                                    )
+                                } else {
+                                    val pingLabel = if (bulkPingCheckedIds.isNotEmpty()) {
+                                        "پینگ انتخاب‌شده‌ها (${PersianCalendarUtils.toPersianDigits(bulkPingCheckedIds.size.toString())})"
+                                    } else {
+                                        "پینگ گروهی"
+                                    }
+                                    CloudPillButton(
+                                        text = pingLabel,
+                                        icon = Icons.Rounded.NetworkPing,
+                                        isCompact = true,
+                                        containerColor = cloudTokens.contractSpectrum.safe.indicatorColor,
+                                        contentColor = Color.White,
+                                        onClick = { onStartBulkPing(null) },
+                                        modifier = Modifier.testTag("start_bulk_ping_btn")
+                                    )
+                                }
+
+                                FilterChip(
+                                    selected = effectiveSelectionMode,
+                                    onClick = {
+                                        if (effectiveSelectionMode) {
+                                            selectionMode = false
+                                            onClearBulkPingSelection()
+                                        } else {
+                                            selectionMode = true
+                                        }
+                                    },
+                                    label = {
+                                        Text(
+                                            text = if (effectiveSelectionMode) "خروج از انتخاب" else "انتخاب چندتایی",
+                                            maxLines = 1
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Checklist,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("toggle_bulk_ping_selection_btn")
+                                )
+
+                                if (effectiveSelectionMode && filteredDevices.isNotEmpty()) {
+                                    val allFilteredSelected = filteredDevices.all { it.device.id in bulkPingCheckedIds }
+                                    TextButton(
+                                        onClick = {
+                                            if (allFilteredSelected) {
+                                                onClearBulkPingSelection()
+                                            } else {
+                                                onSelectAllBulkPing(filteredDevices.map { it.device.id })
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("select_all_bulk_ping_btn")
+                                    ) {
+                                        Text(if (allFilteredSelected) "لغو انتخاب" else "انتخاب همه")
+                                    }
+                                }
+                            }
+
+                            if (vaultLinkOptions.isNotEmpty()) {
+                                OutlinedButton(
+                                    onClick = { showBulkVaultPicker = true },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("open_bulk_vault_import_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlaylistAdd,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text("افزودن از خزانه", maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+
+                    if (hasAnyPingResult) {
+                        BulkPingSummaryBar(
+                            isRunning = bulkPingRunning,
+                            completedTargets = bulkPingCompletedTargets,
+                            totalTargets = bulkPingTotalTargets,
+                            reachableCount = reachableCount,
+                            unreachableCount = unreachableCount,
+                            lastCheckedAt = bulkPingLastCheckedAt
+                        )
+                    }
+
                     if (savedDevices.isEmpty()) {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
@@ -255,7 +419,7 @@ internal fun SavedTargetDevicesCard(
                             border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                         ) {
                             Text(
-                                text = "هنوز دستگاهی ذخیره نشده است. با دکمه «افزودن»، IP یا Host سرورها را ثبت کنید یا از Password Manager متصل نمایید.",
+                                text = "هنوز دستگاهی ذخیره نشده است. با دکمه «افزودن»، IP یا Host سرورها را ثبت کنید یا با «افزودن از خزانه» چند دستگاه را یکجا وارد نمایید.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier
@@ -314,6 +478,11 @@ internal fun SavedTargetDevicesCard(
                                     item = item,
                                     isSelected = isSelected,
                                     accentColor = accentColor,
+                                    selectionMode = effectiveSelectionMode,
+                                    isCheckedForBulkPing = item.device.id in bulkPingCheckedIds,
+                                    pingResult = bulkPingResults[item.device.id],
+                                    onToggleCheck = { onToggleBulkPingSelection(item.device.id) },
+                                    onPingSingle = { onPingSingleDevice(item.device.id) },
                                     onSelect = { onSelectDevice(item) },
                                     onEdit = {
                                         editingTarget = item
@@ -330,6 +499,21 @@ internal fun SavedTargetDevicesCard(
                 }
             }
         }
+    }
+
+    if (showBulkVaultPicker) {
+        VaultEntryPickerDialog(
+            options = vaultLinkOptions,
+            selectedEntryId = null,
+            allowMultiSelect = true,
+            bulkImportOnly = true,
+            onDismiss = { showBulkVaultPicker = false },
+            onSelectEntry = {},
+            onConfirmMultiSelect = { pickedList ->
+                showBulkVaultPicker = false
+                onBulkImportFromVault(pickedList)
+            }
+        )
     }
 
     if (showEditor) {
@@ -356,6 +540,11 @@ internal fun SavedTargetDevicesCard(
                     }
                     onDialogResult(res)
                 }
+            },
+            onBulkImportFromVault = { pickedList ->
+                showEditor = false
+                editingTarget = null
+                onBulkImportFromVault(pickedList)
             }
         )
     }
@@ -394,16 +583,236 @@ internal fun SavedTargetDevicesCard(
 }
 
 @Composable
+private fun BulkPingSummaryBar(
+    isRunning: Boolean,
+    completedTargets: Int,
+    totalTargets: Int,
+    reachableCount: Int,
+    unreachableCount: Int,
+    lastCheckedAt: Long?
+) {
+    val spectrum = LocalCloudTokens.current.contractSpectrum
+    val timeText = remember(lastCheckedAt) {
+        lastCheckedAt?.takeIf { it > 0L }?.let { millis ->
+            val fmt = SimpleDateFormat("HH:mm:ss", Locale.US)
+            PersianCalendarUtils.toPersianDigits(fmt.format(Date(millis)))
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.38f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("bulk_ping_summary_bar")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(spectrum.safe.indicatorColor)
+                    )
+                    Text(
+                        text = "در دسترس: ${PersianCalendarUtils.toPersianDigits(reachableCount.toString())}",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(spectrum.critical.indicatorColor)
+                    )
+                    Text(
+                        text = "عدم پاسخ: ${PersianCalendarUtils.toPersianDigits(unreachableCount.toString())}",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                Spacer(modifier = Modifier.weight(1f))
+
+                if (isRunning) {
+                    Text(
+                        text = "${PersianCalendarUtils.toPersianDigits(completedTargets.toString())}/${PersianCalendarUtils.toPersianDigits(totalTargets.toString())}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold
+                    )
+                } else if (timeText != null) {
+                    Text(
+                        text = "آخرین بررسی: $timeText",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            if (isRunning && totalTargets > 0) {
+                val progress = (completedTargets.toFloat() / totalTargets.toFloat()).coerceIn(0f, 1f)
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(50)),
+                    color = spectrum.safe.indicatorColor,
+                    trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DevicePingStatusCircle(
+    deviceId: String,
+    deviceName: String,
+    pingResult: DevicePingResult?,
+    onClick: () -> Unit
+) {
+    val spectrum = LocalCloudTokens.current.contractSpectrum
+    val state = pingResult?.state ?: DevicePingState.IDLE
+    val infiniteTransition = rememberInfiniteTransition(label = "ping_pulse_$deviceId")
+    val pulseScale by infiniteTransition.animateFloat(
+        initialValue = 0.88f,
+        targetValue = 1.18f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 750, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "ping_pulse_scale_$deviceId"
+    )
+
+    val accessibilityLabel = when (state) {
+        DevicePingState.IDLE -> "بررسی پینگ $deviceName"
+        DevicePingState.CHECKING -> "در حال پینگ $deviceName"
+        DevicePingState.REACHABLE -> {
+            val rttPart = pingResult?.rttMs?.let { "، ${IpToolsEngine.formatMs(it)} میلی‌ثانیه" }.orEmpty()
+            "$deviceName در دسترس است$rttPart. لمس برای بررسی مجدد"
+        }
+        DevicePingState.UNREACHABLE -> "$deviceName بدون پاسخ است. لمس برای بررسی مجدد"
+    }
+
+    Box(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = accessibilityLabel }
+            .testTag("ping_status_circle_$deviceId"),
+        contentAlignment = Alignment.Center
+    ) {
+        when (state) {
+            DevicePingState.IDLE -> {
+                Box(
+                    modifier = Modifier
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .border(
+                            width = 2.dp,
+                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+                            shape = CircleShape
+                        )
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                )
+            }
+            DevicePingState.CHECKING -> {
+                Box(contentAlignment = Alignment.Center) {
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .scale(pulseScale)
+                            .clip(CircleShape)
+                            .background(spectrum.caution.indicatorColor.copy(alpha = 0.22f))
+                    )
+                    CircularProgressIndicator(
+                        strokeWidth = 2.2.dp,
+                        color = spectrum.caution.indicatorColor,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+            DevicePingState.REACHABLE -> {
+                Box(contentAlignment = Alignment.Center) {
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(spectrum.safe.indicatorColor.copy(alpha = 0.22f))
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(14.dp)
+                            .clip(CircleShape)
+                            .background(spectrum.safe.indicatorColor)
+                            .border(1.2.dp, Color.White.copy(alpha = 0.75f), CircleShape)
+                    )
+                }
+            }
+            DevicePingState.UNREACHABLE -> {
+                Box(contentAlignment = Alignment.Center) {
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(spectrum.critical.indicatorColor.copy(alpha = 0.20f))
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(14.dp)
+                            .clip(CircleShape)
+                            .background(spectrum.critical.indicatorColor)
+                            .border(1.2.dp, Color.White.copy(alpha = 0.75f), CircleShape)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SavedTargetDeviceRow(
     item: SavedTargetDeviceDisplay,
     isSelected: Boolean,
     accentColor: Color,
+    selectionMode: Boolean = false,
+    isCheckedForBulkPing: Boolean = false,
+    pingResult: DevicePingResult? = null,
+    onToggleCheck: () -> Unit = {},
+    onPingSingle: () -> Unit = {},
     onSelect: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onSyncFromVault: (String?) -> Unit
 ) {
     val cloudTokens = LocalCloudTokens.current
+    val spectrum = cloudTokens.contractSpectrum
     val containerColor = if (isSelected) {
         accentColor.copy(alpha = if (cloudTokens.isDark) 0.22f else 0.12f)
     } else {
@@ -422,7 +831,7 @@ private fun SavedTargetDeviceRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onSelect)
+            .clickable(onClick = if (selectionMode) onToggleCheck else onSelect)
             .testTag("saved_device_card_${item.device.id}")
     ) {
         Column(
@@ -436,6 +845,16 @@ private fun SavedTargetDeviceRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
+                if (selectionMode) {
+                    Checkbox(
+                        checked = isCheckedForBulkPing,
+                        onCheckedChange = { onToggleCheck() },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("bulk_ping_checkbox_${item.device.id}")
+                    )
+                }
+
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(3.dp)
@@ -479,15 +898,68 @@ private fun SavedTargetDeviceRow(
                         }
                     }
 
-                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                        Text(
-                            text = item.effectiveHostOrIp,
-                            style = CodeTextStyle,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (isSelected) accentColor else MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Text(
+                                text = item.effectiveHostOrIp,
+                                style = CodeTextStyle,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isSelected) accentColor else MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                        }
+                        when (pingResult?.state) {
+                            DevicePingState.CHECKING -> {
+                                Text(
+                                    text = "در حال بررسی...",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = spectrum.caution.indicatorColor,
+                                    maxLines = 1
+                                )
+                            }
+                            DevicePingState.REACHABLE -> {
+                                val rtt = pingResult.rttMs
+                                val pillText = if (rtt != null) {
+                                    "${PersianCalendarUtils.toPersianDigits(IpToolsEngine.formatMs(rtt))} ms"
+                                } else {
+                                    "آنلاین"
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = spectrum.safe.indicatorColor.copy(alpha = 0.14f)
+                                ) {
+                                    Text(
+                                        text = pillText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = spectrum.safe.indicatorColor,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp),
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            DevicePingState.UNREACHABLE -> {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = spectrum.critical.indicatorColor.copy(alpha = 0.14f)
+                                ) {
+                                    Text(
+                                        text = "عدم پاسخ",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = spectrum.critical.indicatorColor,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp),
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            else -> Unit
+                        }
                     }
 
                     if (item.device.note.isNotBlank()) {
@@ -501,6 +973,7 @@ private fun SavedTargetDeviceRow(
                     }
                 }
 
+                // Action icons: Edit, Delete (trash), followed immediately by the Ping status circle
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
                         onClick = onEdit,
@@ -528,6 +1001,12 @@ private fun SavedTargetDeviceRow(
                             modifier = Modifier.size(19.dp)
                         )
                     }
+                    DevicePingStatusCircle(
+                        deviceId = item.device.id,
+                        deviceName = item.device.name,
+                        pingResult = pingResult,
+                        onClick = onPingSingle
+                    )
                 }
             }
 
@@ -638,7 +1117,8 @@ private fun SavedTargetDeviceEditorDialog(
         linkedVaultEntryId: String?,
         linkedVaultTitleSnapshot: String,
         onResult: (Result<Unit>) -> Unit
-    ) -> Unit
+    ) -> Unit,
+    onBulkImportFromVault: (List<VaultDeviceLinkOption>) -> Unit = {}
 ) {
     var name by remember(editingItem) { mutableStateOf(editingItem?.device?.name.orEmpty()) }
     var hostOrIp by remember(editingItem) { mutableStateOf(editingItem?.effectiveHostOrIp.orEmpty()) }
@@ -697,6 +1177,7 @@ private fun SavedTargetDeviceEditorDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .imePadding()
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -914,6 +1395,8 @@ private fun SavedTargetDeviceEditorDialog(
         VaultEntryPickerDialog(
             options = vaultLinkOptions,
             selectedEntryId = linkedVaultId,
+            allowMultiSelect = editingItem == null,
+            bulkImportOnly = false,
             onDismiss = { showVaultPicker = false },
             onSelectEntry = { picked ->
                 val prevOptionFirstIp = selectedVaultOption?.ips?.firstOrNull()
@@ -928,6 +1411,10 @@ private fun SavedTargetDeviceEditorDialog(
                 }
                 validationError = null
                 showVaultPicker = false
+            },
+            onConfirmMultiSelect = { pickedList ->
+                showVaultPicker = false
+                onBulkImportFromVault(pickedList)
             }
         )
     }
@@ -937,10 +1424,14 @@ private fun SavedTargetDeviceEditorDialog(
 private fun VaultEntryPickerDialog(
     options: List<VaultDeviceLinkOption>,
     selectedEntryId: String?,
+    allowMultiSelect: Boolean = true,
+    bulkImportOnly: Boolean = false,
     onDismiss: () -> Unit,
-    onSelectEntry: (VaultDeviceLinkOption) -> Unit
+    onSelectEntry: (VaultDeviceLinkOption) -> Unit,
+    onConfirmMultiSelect: ((List<VaultDeviceLinkOption>) -> Unit)? = null
 ) {
     var query by remember { mutableStateOf("") }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     val filtered = remember(options, query) {
         val q = query.trim()
         if (q.isEmpty()) {
@@ -953,14 +1444,46 @@ private fun VaultEntryPickerDialog(
             }
         }
     }
+    val selectedOptions = remember(options, selectedIds) {
+        options.filter { it.id in selectedIds }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("انتخاب از Password Manager") },
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "انتخاب از Password Manager",
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (allowMultiSelect && selectedIds.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.primary
+                    ) {
+                        Text(
+                            text = "${PersianCalendarUtils.toPersianDigits(selectedIds.size.toString())} انتخاب‌شده",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
+        },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .imePadding(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedTextField(
                     value = query,
@@ -984,6 +1507,51 @@ private fun VaultEntryPickerDialog(
                         .testTag("vault_link_search_input")
                 )
 
+                if (allowMultiSelect && filtered.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        val allFilteredChecked = filtered.all { it.id in selectedIds }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    selectedIds = if (allFilteredChecked) {
+                                        selectedIds - filtered.map { it.id }.toSet()
+                                    } else {
+                                        selectedIds + filtered.map { it.id }
+                                    }
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("vault_picker_select_all_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DoneAll,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(if (allFilteredChecked) "لغو فیلترشده‌ها" else "انتخاب همه")
+                            }
+                            if (selectedIds.isNotEmpty()) {
+                                TextButton(
+                                    onClick = { selectedIds = emptySet() },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("vault_picker_clear_all_btn")
+                                ) {
+                                    Text("لغو انتخاب")
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if (filtered.isEmpty()) {
                     Text(
                         text = "موردی یافت نشد.",
@@ -999,7 +1567,9 @@ private fun VaultEntryPickerDialog(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(filtered, key = { it.id }) { option ->
-                            val isChosen = option.id == selectedEntryId
+                            val isChecked = option.id in selectedIds
+                            val isChosen = (!bulkImportOnly && option.id == selectedEntryId) || isChecked
+                            val hasValidIp = option.ips.isNotEmpty()
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = if (isChosen) {
@@ -1018,53 +1588,88 @@ private fun VaultEntryPickerDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(14.dp))
-                                    .clickable { onSelectEntry(option) }
-                                    .testTag("vault_link_option_${option.id}")
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text(
-                                            text = option.title,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        if (option.category.isNotBlank()) {
-                                            Text(
-                                                text = option.category,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
+                                    .clickable {
+                                        if (allowMultiSelect && (bulkImportOnly || selectedIds.isNotEmpty())) {
+                                            selectedIds = if (isChecked) {
+                                                selectedIds - option.id
+                                            } else {
+                                                selectedIds + option.id
+                                            }
+                                        } else {
+                                            onSelectEntry(option)
                                         }
                                     }
-                                    if (option.ips.isNotEmpty()) {
-                                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                    .testTag("vault_link_option_${option.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    if (allowMultiSelect) {
+                                        Checkbox(
+                                            checked = isChecked,
+                                            onCheckedChange = { checked ->
+                                                selectedIds = if (checked) {
+                                                    selectedIds + option.id
+                                                } else {
+                                                    selectedIds - option.id
+                                                }
+                                            },
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("vault_link_checkbox_${option.id}")
+                                        )
+                                    }
+
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 6.dp, top = 4.dp, bottom = 4.dp),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
                                             Text(
-                                                text = option.ips.joinToString("  •  "),
-                                                style = CodeTextStyle,
-                                                color = MaterialTheme.colorScheme.primary,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
+                                                text = option.title,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            if (option.category.isNotBlank()) {
+                                                Text(
+                                                    text = option.category,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(start = 6.dp)
+                                                )
+                                            }
+                                        }
+                                        if (hasValidIp) {
+                                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                                Text(
+                                                    text = option.ips.joinToString("  •  "),
+                                                    style = CodeTextStyle,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        } else {
+                                            Text(
+                                                text = "بدون IP یا Host ثبت‌شده",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.error.copy(alpha = 0.85f)
                                             )
                                         }
-                                    } else {
-                                        Text(
-                                            text = "بدون IP یا Host ثبت‌شده",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
                                     }
                                 }
                             }
@@ -1074,8 +1679,25 @@ private fun VaultEntryPickerDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("بستن")
+            if (allowMultiSelect && onConfirmMultiSelect != null && (bulkImportOnly || selectedIds.isNotEmpty())) {
+                Button(
+                    onClick = { onConfirmMultiSelect(selectedOptions) },
+                    enabled = selectedOptions.isNotEmpty(),
+                    modifier = Modifier.testTag("vault_picker_confirm_multi_btn")
+                ) {
+                    Text("افزودن انتخاب‌شده‌ها (${PersianCalendarUtils.toPersianDigits(selectedIds.size.toString())})")
+                }
+            } else {
+                TextButton(onClick = onDismiss) {
+                    Text("بستن")
+                }
+            }
+        },
+        dismissButton = {
+            if (allowMultiSelect && onConfirmMultiSelect != null && (bulkImportOnly || selectedIds.isNotEmpty())) {
+                TextButton(onClick = onDismiss) {
+                    Text("انصراف")
+                }
             }
         }
     )

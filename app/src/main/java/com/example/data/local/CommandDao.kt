@@ -776,6 +776,9 @@ interface CommandDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertSavedTargetDevice(device: SavedTargetDeviceEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertSavedTargetDevices(devices: List<SavedTargetDeviceEntity>)
+
     @Query("DELETE FROM saved_target_devices WHERE id = :id")
     suspend fun deleteSavedTargetDeviceById(id: String)
 

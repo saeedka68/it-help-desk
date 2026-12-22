@@ -1946,6 +1946,21 @@ fun ITCommandsApp(
                                                 }
                                             }
                                         },
+                                        onBulkImportSavedDevicesFromVault = { selectedOptions ->
+                                            viewModel.bulkImportSavedDevicesFromVault(selectedOptions) { res ->
+                                                res.onSuccess { summary ->
+                                                    showToastMessage(summary.summaryFa)
+                                                }.onFailure { err ->
+                                                    showToastMessage(err.localizedMessage ?: "خطا در افزودن گروهی از Password Manager")
+                                                }
+                                            }
+                                        },
+                                        onStartBulkPing = viewModel::startBulkPing,
+                                        onStopBulkPing = viewModel::stopBulkPing,
+                                        onPingSingleSavedDevice = viewModel::pingSingleSavedDevice,
+                                        onToggleBulkPingSelection = viewModel::toggleSavedDevicePingSelection,
+                                        onSelectAllBulkPing = viewModel::selectAllSavedDevicesForPing,
+                                        onClearBulkPingSelection = viewModel::clearSavedDevicePingSelection,
                                         onCopyText = ::copyToClipboard
                                     )
                                 }

@@ -95,6 +95,22 @@ data class PingSummary(
     }
 }
 
+enum class DevicePingState {
+    IDLE,
+    CHECKING,
+    REACHABLE,
+    UNREACHABLE
+}
+
+data class DevicePingResult(
+    val deviceId: String,
+    val hostOrIp: String,
+    val state: DevicePingState,
+    val rttMs: Double? = null,
+    val checkedAt: Long = 0L,
+    val errorMessage: String? = null
+)
+
 data class DnsRecordResult(
     val name: String,
     val type: String,
@@ -802,6 +818,100 @@ object IpToolsEngine {
 
     fun parsePingSeq(line: String): Int? {
         return pingSeqRegex.find(line)?.groupValues?.getOrNull(1)?.toIntOrNull()
+    }
+
+    suspend fun runQuickReachabilityPing(
+        deviceId: String,
+        host: String,
+        timeoutSec: Int = 2
+    ): DevicePingResult = withContext(Dispatchers.IO) {
+        val cleanHost = host.trim()
+        val now = System.currentTimeMillis()
+        if (!isValidHostOrIp(cleanHost)) {
+            return@withContext DevicePingResult(
+                deviceId = deviceId,
+                hostOrIp = cleanHost,
+                state = DevicePingState.UNREACHABLE,
+                checkedAt = now,
+                errorMessage = "آدرس نامعتبر"
+            )
+        }
+        val safeTimeout = timeoutSec.coerceIn(1, 10)
+        var measuredRtt: Double? = null
+        val pingRes = runPing(
+            host = cleanHost,
+            count = 1,
+            timeoutSec = safeTimeout,
+            onLine = { line ->
+                if (line.isSuccess && line.rttMs != null) {
+                    measuredRtt = line.rttMs
+                }
+            }
+        )
+        val completedAt = System.currentTimeMillis()
+        pingRes.fold(
+            onSuccess = { summary ->
+                if (summary.received > 0) {
+                    DevicePingResult(
+                        deviceId = deviceId,
+                        hostOrIp = cleanHost,
+                        state = DevicePingState.REACHABLE,
+                        rttMs = summary.avgMs ?: measuredRtt,
+                        checkedAt = completedAt
+                    )
+                } else {
+                    DevicePingResult(
+                        deviceId = deviceId,
+                        hostOrIp = cleanHost,
+                        state = DevicePingState.UNREACHABLE,
+                        checkedAt = completedAt,
+                        errorMessage = "پاسخی دریافت نشد"
+                    )
+                }
+            },
+            onFailure = { err ->
+                if (err is CancellationException) throw err
+                DevicePingResult(
+                    deviceId = deviceId,
+                    hostOrIp = cleanHost,
+                    state = DevicePingState.UNREACHABLE,
+                    checkedAt = completedAt,
+                    errorMessage = err.localizedMessage ?: "ناموفق"
+                )
+            }
+        )
+    }
+
+    suspend fun runBulkPing(
+        targets: List<Pair<String, String>>,
+        timeoutSec: Int = 2,
+        maxConcurrency: Int = 6,
+        onDeviceUpdate: (DevicePingResult) -> Unit
+    ): List<DevicePingResult> = coroutineScope {
+        if (targets.isEmpty()) return@coroutineScope emptyList()
+        val semaphore = Semaphore(maxConcurrency.coerceIn(1, 16))
+        targets.map { (deviceId, host) ->
+            async(Dispatchers.IO) {
+                semaphore.withPermit {
+                    currentCoroutineContext().ensureActive()
+                    onDeviceUpdate(
+                        DevicePingResult(
+                            deviceId = deviceId,
+                            hostOrIp = host,
+                            state = DevicePingState.CHECKING
+                        )
+                    )
+                    val result = runQuickReachabilityPing(
+                        deviceId = deviceId,
+                        host = host,
+                        timeoutSec = timeoutSec
+                    )
+                    currentCoroutineContext().ensureActive()
+                    onDeviceUpdate(result)
+                    result
+                }
+            }
+        }.awaitAll()
     }
 
     suspend fun runDnsLookup(

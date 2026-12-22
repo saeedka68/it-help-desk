@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
+import com.example.data.BulkImportVaultDevicesResult
 import com.example.data.CommandRepository
 import com.example.data.OnlineUpdateResult
 import com.example.data.SavedTargetDeviceDisplay
@@ -48,6 +49,8 @@ import com.example.data.worker.PeriodicGitHubSyncWorker
 import com.example.data.worker.PeriodicLocalBackupWorker
 import com.example.data.network.BlacklistCheckResult
 import com.example.data.network.DeviceIpInfo
+import com.example.data.network.DevicePingResult
+import com.example.data.network.DevicePingState
 import com.example.data.network.DnsLookupResult
 import com.example.data.network.DnsRecordType
 import com.example.data.network.IpToolsEngine
@@ -294,7 +297,14 @@ data class IpToolsUiState(
     // Saved Target Devices & Safe Password Manager Link Options
     val savedDevices: List<SavedTargetDeviceDisplay> = emptyList(),
     val vaultLinkOptions: List<VaultDeviceLinkOption> = emptyList(),
-    val selectedSavedDeviceId: String? = null
+    val selectedSavedDeviceId: String? = null,
+    // Bulk Ping state for Saved Target Devices
+    val bulkPingRunning: Boolean = false,
+    val bulkPingResults: Map<String, DevicePingResult> = emptyMap(),
+    val bulkPingCheckedIds: Set<String> = emptySet(),
+    val bulkPingTotalTargets: Int = 0,
+    val bulkPingCompletedTargets: Int = 0,
+    val bulkPingLastCheckedAt: Long? = null
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -319,13 +329,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) { baseState, devices, vaultEntries ->
         val safeVaultOptions = SavedTargetDeviceRepository.toSafeVaultOptions(vaultEntries)
         val resolvedDevices = SavedTargetDeviceRepository.resolveDisplays(devices, safeVaultOptions)
-        val activeSelectedId = baseState.selectedSavedDeviceId?.takeIf { selId ->
-            resolvedDevices.any { it.device.id == selId }
-        }
+        val validDeviceIds = resolvedDevices.asSequence().map { it.device.id }.toSet()
+        val activeSelectedId = baseState.selectedSavedDeviceId?.takeIf { it in validDeviceIds }
+        val activeCheckedIds = baseState.bulkPingCheckedIds.filterTo(mutableSetOf()) { it in validDeviceIds }
+        val activePingResults = baseState.bulkPingResults.filterKeys { it in validDeviceIds }
         baseState.copy(
             savedDevices = resolvedDevices,
             vaultLinkOptions = safeVaultOptions,
-            selectedSavedDeviceId = activeSelectedId
+            selectedSavedDeviceId = activeSelectedId,
+            bulkPingCheckedIds = activeCheckedIds,
+            bulkPingResults = activePingResults
         )
     }.stateIn(
         scope = viewModelScope,
@@ -389,6 +402,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var commandSaveInProgress = false
     private var deviceIpJob: Job? = null
     private var pingJob: Job? = null
+    private var bulkPingJob: Job? = null
     private var dnsJob: Job? = null
     private var tracerouteJob: Job? = null
     private var portScanJob: Job? = null
@@ -1125,13 +1139,205 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             savedTargetDeviceRepository.deleteDevice(deviceId)
             _ipToolsState.update { cur ->
-                if (cur.selectedSavedDeviceId == deviceId) {
-                    cur.copy(selectedSavedDeviceId = null)
-                } else {
-                    cur
-                }
+                cur.copy(
+                    selectedSavedDeviceId = cur.selectedSavedDeviceId?.takeIf { it != deviceId },
+                    bulkPingCheckedIds = cur.bulkPingCheckedIds - deviceId,
+                    bulkPingResults = cur.bulkPingResults - deviceId
+                )
             }
             onDone()
+        }
+    }
+
+    fun bulkImportSavedDevicesFromVault(
+        options: List<VaultDeviceLinkOption>,
+        onDone: (Result<BulkImportVaultDevicesResult>) -> Unit = {}
+    ) {
+        if (options.isEmpty()) {
+            onDone(Result.success(BulkImportVaultDevicesResult()))
+            return
+        }
+        viewModelScope.launch {
+            val res = runCatching {
+                savedTargetDeviceRepository.bulkImportFromVaultOptions(options)
+            }
+            onDone(res)
+        }
+    }
+
+    fun toggleSavedDevicePingSelection(deviceId: String) {
+        _ipToolsState.update { cur ->
+            val updated = if (deviceId in cur.bulkPingCheckedIds) {
+                cur.bulkPingCheckedIds - deviceId
+            } else {
+                cur.bulkPingCheckedIds + deviceId
+            }
+            cur.copy(bulkPingCheckedIds = updated)
+        }
+    }
+
+    fun selectAllSavedDevicesForPing(deviceIds: List<String>) {
+        if (deviceIds.isEmpty()) return
+        _ipToolsState.update { cur ->
+            cur.copy(bulkPingCheckedIds = cur.bulkPingCheckedIds + deviceIds)
+        }
+    }
+
+    fun clearSavedDevicePingSelection() {
+        _ipToolsState.update { cur ->
+            if (cur.bulkPingCheckedIds.isEmpty()) cur else cur.copy(bulkPingCheckedIds = emptySet())
+        }
+    }
+
+    fun startBulkPing(targetIds: List<String>? = null) {
+        val currentState = ipToolsState.value
+        val devices = currentState.savedDevices
+        if (devices.isEmpty()) return
+
+        val filterSet: Set<String>? = when {
+            !targetIds.isNullOrEmpty() -> targetIds.toSet()
+            currentState.bulkPingCheckedIds.isNotEmpty() -> currentState.bulkPingCheckedIds
+            else -> null
+        }
+
+        val targets = devices
+            .asSequence()
+            .filter { filterSet == null || it.device.id in filterSet }
+            .map { it.device.id to it.effectiveHostOrIp.trim() }
+            .filter { (_, host) -> host.isNotEmpty() }
+            .toList()
+
+        if (targets.isEmpty()) return
+
+        bulkPingJob?.cancel()
+        val targetIdSet = targets.map { it.first }.toSet()
+        _ipToolsState.update { cur ->
+            val seededResults = cur.bulkPingResults.toMutableMap()
+            targets.forEach { (id, host) ->
+                seededResults[id] = DevicePingResult(
+                    deviceId = id,
+                    hostOrIp = host,
+                    state = DevicePingState.CHECKING
+                )
+            }
+            cur.copy(
+                bulkPingRunning = true,
+                bulkPingResults = seededResults,
+                bulkPingTotalTargets = targets.size,
+                bulkPingCompletedTargets = 0
+            )
+        }
+
+        bulkPingJob = viewModelScope.launch {
+            try {
+                IpToolsEngine.runBulkPing(
+                    targets = targets,
+                    timeoutSec = 2,
+                    maxConcurrency = 6,
+                    onDeviceUpdate = { result ->
+                        _ipToolsState.update { cur ->
+                            val updatedResults = cur.bulkPingResults + (result.deviceId to result)
+                            val completed = targetIdSet.count { id ->
+                                val st = updatedResults[id]?.state
+                                st == DevicePingState.REACHABLE || st == DevicePingState.UNREACHABLE
+                            }
+                            cur.copy(
+                                bulkPingResults = updatedResults,
+                                bulkPingCompletedTargets = completed
+                            )
+                        }
+                    }
+                )
+                val finishedAt = System.currentTimeMillis()
+                _ipToolsState.update { cur ->
+                    cur.copy(
+                        bulkPingRunning = false,
+                        bulkPingCompletedTargets = targets.size,
+                        bulkPingLastCheckedAt = finishedAt
+                    )
+                }
+            } catch (cancel: CancellationException) {
+                resetCheckingBulkPingEntries()
+                throw cancel
+            } catch (_: Throwable) {
+                resetCheckingBulkPingEntries()
+            } finally {
+                bulkPingJob = null
+            }
+        }
+    }
+
+    fun pingSingleSavedDevice(deviceId: String) {
+        val display = ipToolsState.value.savedDevices.find { it.device.id == deviceId } ?: return
+        val host = display.effectiveHostOrIp.trim()
+        if (host.isEmpty()) return
+
+        _ipToolsState.update { cur ->
+            cur.copy(
+                bulkPingResults = cur.bulkPingResults + (
+                    deviceId to DevicePingResult(
+                        deviceId = deviceId,
+                        hostOrIp = host,
+                        state = DevicePingState.CHECKING
+                    )
+                )
+            )
+        }
+
+        viewModelScope.launch {
+            try {
+                val result = IpToolsEngine.runQuickReachabilityPing(
+                    deviceId = deviceId,
+                    host = host,
+                    timeoutSec = 2
+                )
+                _ipToolsState.update { cur ->
+                    cur.copy(
+                        bulkPingResults = cur.bulkPingResults + (deviceId to result),
+                        bulkPingLastCheckedAt = result.checkedAt.takeIf { it > 0L } ?: System.currentTimeMillis()
+                    )
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (err: Throwable) {
+                val now = System.currentTimeMillis()
+                _ipToolsState.update { cur ->
+                    cur.copy(
+                        bulkPingResults = cur.bulkPingResults + (
+                            deviceId to DevicePingResult(
+                                deviceId = deviceId,
+                                hostOrIp = host,
+                                state = DevicePingState.UNREACHABLE,
+                                checkedAt = now,
+                                errorMessage = err.localizedMessage ?: "خطا در پینگ"
+                            )
+                        ),
+                        bulkPingLastCheckedAt = now
+                    )
+                }
+            }
+        }
+    }
+
+    fun stopBulkPing() {
+        bulkPingJob?.cancel()
+        bulkPingJob = null
+        resetCheckingBulkPingEntries()
+    }
+
+    private fun resetCheckingBulkPingEntries() {
+        _ipToolsState.update { cur ->
+            val cleaned = cur.bulkPingResults.mapValues { (_, res) ->
+                if (res.state == DevicePingState.CHECKING) {
+                    res.copy(state = DevicePingState.IDLE)
+                } else {
+                    res
+                }
+            }
+            cur.copy(
+                bulkPingRunning = false,
+                bulkPingResults = cleaned
+            )
         }
     }
 
@@ -2517,6 +2723,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _commandDraftSavedAt.value = now
             }
         }
+    }
+
+    override fun onCleared() {
+        bulkPingJob?.cancel()
+        super.onCleared()
     }
     // endregion
 }

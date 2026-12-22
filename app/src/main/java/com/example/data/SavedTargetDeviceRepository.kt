@@ -105,7 +105,136 @@ class SavedTargetDeviceRepository(private val dao: CommandDao) {
         dao.deleteSavedTargetDeviceById(deviceId)
     }
 
+    suspend fun bulkImportFromVaultOptions(
+        selectedOptions: List<VaultDeviceLinkOption>,
+        nowMillis: Long = System.currentTimeMillis()
+    ): BulkImportVaultDevicesResult {
+        if (selectedOptions.isEmpty()) {
+            return BulkImportVaultDevicesResult()
+        }
+        val existingDevices = dao.getAllSavedTargetDevicesOnce()
+        val result = planBulkImportFromVault(
+            selectedOptions = selectedOptions,
+            existingDevices = existingDevices,
+            nowMillis = nowMillis
+        )
+        if (result.entitiesToUpsert.isNotEmpty()) {
+            dao.upsertSavedTargetDevices(result.entitiesToUpsert)
+        }
+        return result
+    }
+
     companion object {
+        fun planBulkImportFromVault(
+            selectedOptions: List<VaultDeviceLinkOption>,
+            existingDevices: List<SavedTargetDeviceEntity>,
+            nowMillis: Long = System.currentTimeMillis()
+        ): BulkImportVaultDevicesResult {
+            if (selectedOptions.isEmpty()) {
+                return BulkImportVaultDevicesResult()
+            }
+
+            val existingByVaultId = mutableMapOf<String, SavedTargetDeviceEntity>()
+            val existingByNormalizedHost = mutableMapOf<String, SavedTargetDeviceEntity>()
+
+            existingDevices.forEach { dev ->
+                dev.linkedVaultEntryId?.trim()?.takeIf { it.isNotEmpty() }?.let { vaultId ->
+                    existingByVaultId.putIfAbsent(vaultId, dev)
+                }
+                val hostKey = VaultEntryCodec.normalizeHostOrIpForMatch(dev.hostOrIp)
+                if (hostKey.isNotEmpty()) {
+                    existingByNormalizedHost.putIfAbsent(hostKey, dev)
+                }
+            }
+
+            val toUpsert = mutableListOf<SavedTargetDeviceEntity>()
+            val addedDevices = mutableListOf<SavedTargetDeviceEntity>()
+            var addedCount = 0
+            var mergedCount = 0
+            var skippedDuplicateCount = 0
+            var skippedNoHostCount = 0
+
+            selectedOptions.forEachIndexed { index, option ->
+                val cleanId = option.id.trim()
+                val cleanTitle = option.title.trim()
+                if (cleanId.isEmpty() || cleanTitle.isEmpty()) {
+                    skippedNoHostCount++
+                    return@forEachIndexed
+                }
+
+                // Skip if this Password Manager entry is already linked to a saved device.
+                if (existingByVaultId.containsKey(cleanId)) {
+                    skippedDuplicateCount++
+                    return@forEachIndexed
+                }
+
+                val cleanHost = option.ips
+                    .asSequence()
+                    .map(::extractCleanHostCandidate)
+                    .firstOrNull { candidate ->
+                        candidate.isNotEmpty() && com.example.data.network.IpToolsEngine.isValidHostOrIp(candidate)
+                    }
+                    .orEmpty()
+
+                if (cleanHost.isEmpty()) {
+                    skippedNoHostCount++
+                    return@forEachIndexed
+                }
+
+                val hostKey = VaultEntryCodec.normalizeHostOrIpForMatch(cleanHost)
+                val existingHostMatch = if (hostKey.isNotEmpty()) existingByNormalizedHost[hostKey] else null
+
+                if (existingHostMatch != null) {
+                    val existingLinkedVault = existingHostMatch.linkedVaultEntryId?.trim().orEmpty()
+                    if (existingLinkedVault.isEmpty()) {
+                        // Safe merge: attach the Password Manager link to an existing unlinked device with the same host/IP.
+                        val merged = existingHostMatch.copy(
+                            linkedVaultEntryId = cleanId,
+                            linkedVaultTitleSnapshot = cleanTitle,
+                            note = existingHostMatch.note.ifBlank { option.category.trim() },
+                            updatedAt = nowMillis + index
+                        )
+                        toUpsert.add(merged)
+                        existingByVaultId[cleanId] = merged
+                        if (hostKey.isNotEmpty()) {
+                            existingByNormalizedHost[hostKey] = merged
+                        }
+                        mergedCount++
+                    } else {
+                        skippedDuplicateCount++
+                    }
+                    return@forEachIndexed
+                }
+
+                val created = SavedTargetDeviceEntity(
+                    id = "ip_dev_${UUID.randomUUID()}",
+                    name = cleanTitle,
+                    hostOrIp = cleanHost,
+                    note = option.category.trim(),
+                    linkedVaultEntryId = cleanId,
+                    linkedVaultTitleSnapshot = cleanTitle,
+                    createdAt = nowMillis + index,
+                    updatedAt = nowMillis + index
+                )
+                toUpsert.add(created)
+                addedDevices.add(created)
+                existingByVaultId[cleanId] = created
+                if (hostKey.isNotEmpty()) {
+                    existingByNormalizedHost[hostKey] = created
+                }
+                addedCount++
+            }
+
+            return BulkImportVaultDevicesResult(
+                addedCount = addedCount,
+                mergedCount = mergedCount,
+                skippedDuplicateCount = skippedDuplicateCount,
+                skippedNoHostCount = skippedNoHostCount,
+                addedDevices = addedDevices,
+                entitiesToUpsert = toUpsert
+            )
+        }
+
         fun extractCleanHostCandidate(raw: String): String {
             var value = PersianCalendarUtils.toAsciiDigits(raw)
                 .replace("\u200C", "")
@@ -223,4 +352,28 @@ class SavedTargetDeviceRepository(private val dao: CommandDao) {
             }
         }
     }
+}
+
+data class BulkImportVaultDevicesResult(
+    val addedCount: Int = 0,
+    val mergedCount: Int = 0,
+    val skippedDuplicateCount: Int = 0,
+    val skippedNoHostCount: Int = 0,
+    val addedDevices: List<SavedTargetDeviceEntity> = emptyList(),
+    val entitiesToUpsert: List<SavedTargetDeviceEntity> = emptyList()
+) {
+    val summaryFa: String
+        get() = buildString {
+            val parts = mutableListOf<String>()
+            if (addedCount > 0) parts.add("${PersianCalendarUtils.toPersianDigits(addedCount.toString())} دستگاه افزوده شد")
+            if (mergedCount > 0) parts.add("${PersianCalendarUtils.toPersianDigits(mergedCount.toString())} مورد ادغام (اتصال لینک) شد")
+            if (skippedDuplicateCount > 0) parts.add("${PersianCalendarUtils.toPersianDigits(skippedDuplicateCount.toString())} تکراری رد شد")
+            if (skippedNoHostCount > 0) parts.add("${PersianCalendarUtils.toPersianDigits(skippedNoHostCount.toString())} مورد بدون IP/Host معتبر رد شد")
+            if (parts.isEmpty()) {
+                append("هیچ دستگاه جدیدی برای افزودن انتخاب نشده بود.")
+            } else {
+                append(parts.joinToString(" • "))
+                append(".")
+            }
+        }
 }
